@@ -9,6 +9,10 @@ gives the network copyleft we wanted from OSL-3.0 without blocking GPL code. The
 server"); if teamspeak-go fails it, we fall back to **Rust + tsclientlib** without reopening the
 rest of this decision.
 
+**Gate passed** (2026-12-06, teamspeak-go `v1.0.0-beta.27` on our TS3 3.13.8 server): connect, join,
+3 minutes of clean FFmpeg-encoded `OpusMusic` with our own pacing, and reconnect after a kick.
+No Opus fallback was needed. See the spike's resolution (#20).
+
 Research: TS3 protocol libraries (#2), Panda as a fork base (#3), licence options (#4), SSH/TUI
 libraries (#5), stack round 2 (#18). Decided in "Licence, stack and fork vs. fresh" (#12).
 
