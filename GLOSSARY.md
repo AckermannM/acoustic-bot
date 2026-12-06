@@ -36,8 +36,12 @@ _Avoid_: Song, file, entry
 A named, ordered list of **Tracks** kept in the **Library** that any **Instance** can play.
 
 **Queue**:
-The ordered list of upcoming items one **Instance** will play next.
+The ordered list of upcoming **Tracks** and **Streams** one **Instance** will play next, ahead of any **Playlist** it is playing.
 _Avoid_: Playlist (a Playlist is stored; a Queue belongs to an Instance's current playback)
+
+**Stream**:
+Audio from a link that an **Instance** plays without adding it to the **Library**; it can be saved as a **Track** afterwards.
+_Avoid_: Track (a Track is stored), URL entry, radio
 
 ### Access
 
