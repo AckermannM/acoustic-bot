@@ -45,6 +45,30 @@ _Avoid_: Playlist (a Playlist is stored; a Queue belongs to an Instance's curren
 A person with an account on a **Host**, whose permissions decide what they may do there.
 _Avoid_: Account, member, client
 
+**Owner**:
+A **User** who holds every **Permission** on the **Host** regardless of **Grants**; a Host always has at least one.
+_Avoid_: Superuser, root, admin (Admin is a **Role**)
+
+**Permission**:
+The right to do one specific thing on a **Host** or an **Instance**, such as skipping the current item in a **Queue**.
+_Avoid_: Privilege, right, flag
+
+**Role**:
+A named set of **Permissions** (e.g. Admin, DJ, Listener) that is handed out through **Grants**.
+_Avoid_: Group (reserved for TeamSpeak server groups), rank
+
+**Grant**:
+The assignment of a **Role** to a **User**, a TeamSpeak server group or the **Guest**s, either Host-wide or for a single **Instance**.
+_Avoid_: Binding, assignment
+
+**Voice identity**:
+A **User**'s identity on a **Voice platform** (e.g. a TeamSpeak UID) linked to their **User**, so the bot recognises them in voice-server chat.
+_Avoid_: UID binding, account link
+
+**Guest**:
+Anyone on a **Voice server** who is neither a recognised **User** nor covered by a server-group **Grant**.
+_Avoid_: Anonymous, everyone
+
 **Companion App**:
 An external client (e.g. a Stream Deck plugin) that a **User** authorises to act on their behalf with a scoped subset of that **User**'s permissions.
 _Avoid_: Integration, bot, API client
