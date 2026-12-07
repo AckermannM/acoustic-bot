@@ -85,7 +85,7 @@ func (a *api) createRole(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	ro, err := a.o.Store.CreateRole(r.Context(), e.Name, e.Permissions, time.Now())
-	if !roleSaved(w, r, err) {
+	if !roleChanged(w, r, "save Role", err) {
 		return
 	}
 	slog.InfoContext(r.Context(), "Role created", "role_id", ro.ID, "by", c.user.ID)
@@ -102,7 +102,7 @@ func (a *api) editRole(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	ro, err := a.o.Store.UpdateRole(r.Context(), id, e.Name, e.Permissions)
-	if !roleSaved(w, r, err) {
+	if !roleChanged(w, r, "save Role", err) {
 		return
 	}
 	slog.InfoContext(r.Context(), "Role edited", "role_id", ro.ID, "by", c.user.ID)
@@ -119,16 +119,16 @@ func (a *api) deleteRole(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusConflict, "A shipped Role can be edited but not deleted.")
 		return
 	}
-	if !roleSaved(w, r, err) {
+	if !roleChanged(w, r, "delete Role", err) {
 		return
 	}
 	slog.InfoContext(r.Context(), "Role deleted", "role_id", id, "by", c.user.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// roleSaved answers for err from a change to a Role and reports whether
-// there was none.
-func roleSaved(w http.ResponseWriter, r *http.Request, err error) bool {
+// roleChanged reports whether a change to a Role succeeded, and otherwise
+// answers for err.
+func roleChanged(w http.ResponseWriter, r *http.Request, what string, err error) bool {
 	switch {
 	case err == nil:
 		return true
@@ -137,7 +137,7 @@ func roleSaved(w http.ResponseWriter, r *http.Request, err error) bool {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "No such Role.")
 	default:
-		internalError(w, r, "save Role", err)
+		internalError(w, r, what, err)
 	}
 	return false
 }
@@ -156,6 +156,13 @@ type subjectInfo struct {
 	UserID      int64              `json:"userId,omitempty"`
 	VoiceServer string             `json:"voiceServer,omitempty"`
 	ServerGroup int64              `json:"serverGroup,omitempty"`
+}
+
+// grantEdit is a request body for creating a Grant.
+type grantEdit struct {
+	RoleID     int64       `json:"roleId"`
+	Subject    subjectInfo `json:"subject"`
+	InstanceID *int64      `json:"instanceId"`
 }
 
 func newGrantInfo(g access.Grant) grantInfo {
@@ -191,7 +198,7 @@ func (a *api) listGrants(w http.ResponseWriter, r *http.Request, _ *caller) {
 // createGrant saves a Grant. A server-group Grant names its Voice server,
 // and when it is for one Instance, that Instance's Voice server.
 func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c *caller) {
-	var body grantInfo
+	var body grantEdit
 	if !readJSON(w, r, &body, "Send a JSON object with roleId, subject and instanceId.") {
 		return
 	}
@@ -244,9 +251,6 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusBadRequest, "The Role, User or Instance doesn't exist.")
-		return
-	case errors.Is(err, store.ErrNoVoiceServer):
-		writeError(w, http.StatusBadRequest, "A server-group Grant names its Voice server.")
 		return
 	case err != nil:
 		internalError(w, r, "create Grant", err)

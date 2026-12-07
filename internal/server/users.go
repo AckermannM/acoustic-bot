@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -78,7 +77,7 @@ func (a *api) editUser(w http.ResponseWriter, r *http.Request, c *caller) {
 			writeError(w, http.StatusForbidden, "Only an Owner can make or unmake Owners.")
 			return
 		}
-		if !a.lastOwnerRefused(w, r, "set Owner", a.o.Store.SetOwner(r.Context(), u.ID, *e.Owner)) {
+		if !userChanged(w, r, "set Owner", a.o.Store.SetOwner(r.Context(), u.ID, *e.Owner)) {
 			return
 		}
 		u.Owner = *e.Owner
@@ -98,16 +97,16 @@ func (a *api) deleteUser(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusForbidden, "Only an Owner can delete an Owner.")
 		return
 	}
-	if !a.lastOwnerRefused(w, r, "delete User", a.o.Store.DeleteUser(r.Context(), u.ID)) {
+	if !userChanged(w, r, "delete User", a.o.Store.DeleteUser(r.Context(), u.ID)) {
 		return
 	}
 	slog.InfoContext(r.Context(), "User deleted", "user_id", u.ID, "by", c.user.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// lastOwnerRefused answers for err from a change to a User and reports
-// whether there was none.
-func (a *api) lastOwnerRefused(w http.ResponseWriter, r *http.Request, what string, err error) bool {
+// userChanged reports whether a change to a User succeeded, and otherwise
+// answers for err: the last Owner, an unknown User, or an internal error.
+func userChanged(w http.ResponseWriter, r *http.Request, what string, err error) bool {
 	switch {
 	case err == nil:
 		return true
@@ -123,9 +122,8 @@ func (a *api) lastOwnerRefused(w http.ResponseWriter, r *http.Request, what stri
 
 // loadUser returns the User the path's {id} names, or answers 404.
 func (a *api) loadUser(w http.ResponseWriter, r *http.Request) (store.User, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "No such User.")
+	id, ok := pathID(w, r, "No such User.")
+	if !ok {
 		return store.User{}, false
 	}
 	u, err := a.o.Store.User(r.Context(), id)
