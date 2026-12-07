@@ -14,6 +14,7 @@ var lounge = store.InstanceSettings{
 	ServerPassword:  "server-secret",
 	Channel:         "Music/Lounge",
 	ChannelPassword: "channel-secret",
+	CommandPrefix:   ".",
 }
 
 func TestAnInstanceKeepsItsSettingsAndIdentity(t *testing.T) {

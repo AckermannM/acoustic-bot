@@ -67,6 +67,9 @@ type Options struct {
 	NewEncoder func() (audio.Encoder, error)
 	// Decode starts decoding an audio file to PCM; nil means FFmpeg.
 	Decode func(path string) (io.ReadCloser, error)
+	// Chat, if set, answers the chat messages an Instance receives, one
+	// at a time; the Instance sends back what it returns, unless "".
+	Chat func(ctx context.Context, id int64, m voice.Message) string
 }
 
 // Backoff is how long an Instance waits before attempt n+1 after n
@@ -555,6 +558,7 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	r.setStatus(s, Status{State: Connected})
+	go r.chat(ctx, s)
 	select {
 	case <-s.Done():
 		return true, s.Err()
@@ -562,6 +566,25 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 		_ = s.Disconnect(context.Background())
 		r.setStatus(nil, Status{State: Disconnected})
 		return true, nil
+	}
+}
+
+// chatReplyTimeout bounds handling and answering one chat message.
+const chatReplyTimeout = 10 * time.Second
+
+// chat answers the Session's chat messages until it ends.
+func (r *run) chat(ctx context.Context, s voice.Session) {
+	for m := range s.Messages() {
+		if r.m.o.Chat == nil {
+			continue
+		}
+		mctx, cancel := context.WithTimeout(ctx, chatReplyTimeout)
+		if reply := r.m.o.Chat(mctx, r.id, m); reply != "" {
+			if err := s.Reply(mctx, m, reply); err != nil {
+				r.m.log.Warn("Instance couldn't answer in chat", "instance", r.id, "err", err)
+			}
+		}
+		cancel()
 	}
 }
 

@@ -78,8 +78,9 @@ func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session,
 	if err != nil {
 		return nil, classify(err)
 	}
-	s := &session{c: c, done: make(chan struct{})}
+	s := &session{c: c, done: make(chan struct{}), messages: make(chan voice.Message, messageBuffer), log: log}
 	c.OnDisconnected(func(e client.DisconnectedEvent) { s.end(e.Err) })
+	c.OnTextMessage(s.heard)
 	if err := c.Connect(ctx); err != nil {
 		// An attempt abandoned mid-handshake may already have a session
 		// on the server; say goodbye so it doesn't linger as a ghost.
@@ -100,9 +101,15 @@ func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session,
 	return s, nil
 }
 
+// messageBuffer is how many chat messages wait to be answered before more
+// are dropped.
+const messageBuffer = 32
+
 type session struct {
-	c    *client.Client
-	done chan struct{}
+	c        *client.Client
+	done     chan struct{}
+	messages chan voice.Message
+	log      *slog.Logger
 
 	mu    sync.Mutex
 	err   error
@@ -117,6 +124,61 @@ func (s *session) end(err error) {
 	}
 	s.ended, s.err = true, classify(err)
 	close(s.done)
+	close(s.messages)
+}
+
+// heard passes on a private or channel message from someone else. It
+// never blocks teamspeak-go's event delivery: when too many messages wait,
+// it drops this one.
+func (s *session) heard(e client.TextMessageEvent) {
+	var private bool
+	switch e.TargetMode {
+	case teamspeak.TextMessageTargetClient:
+		private = true
+	case teamspeak.TextMessageTargetChannel:
+	default:
+		return
+	}
+	if e.InvokerID == s.c.ClientID() {
+		return
+	}
+	groups := make([]int64, len(e.InvokerGroups))
+	for i, g := range e.InvokerGroups {
+		groups[i] = int64(g)
+	}
+	m := voice.Message{
+		Text:    e.Message,
+		Private: private,
+		From: voice.Speaker{
+			ID:           strconv.FormatUint(uint64(e.InvokerID), 10),
+			UID:          string(e.InvokerUID),
+			Nickname:     e.InvokerName,
+			ServerGroups: groups,
+		},
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return
+	}
+	select {
+	case s.messages <- m:
+	default:
+		s.log.Warn("too many chat messages waiting; dropped one")
+	}
+}
+
+func (s *session) Messages() <-chan voice.Message { return s.messages }
+
+func (s *session) Reply(ctx context.Context, m voice.Message, text string) error {
+	if !m.Private {
+		return classify(s.c.SendChannelMessage(ctx, text))
+	}
+	clid, err := strconv.ParseUint(m.From.ID, 10, 16)
+	if err != nil {
+		return fmt.Errorf("no client %q", m.From.ID)
+	}
+	return classify(s.c.SendPrivateMessage(ctx, teamspeak.ClientID(clid), text))
 }
 
 func (s *session) Done() <-chan struct{} { return s.done }

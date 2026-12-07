@@ -280,7 +280,13 @@ func (a *api) deleteGrant(w http.ResponseWriter, r *http.Request, c *caller) {
 
 // pathID returns the path's {id}, or answers 404 with notFound.
 func pathID(w http.ResponseWriter, r *http.Request, notFound string) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return pathInt(w, r, "id", notFound)
+}
+
+// pathInt returns the path's integer wildcard name, or answers 404 with
+// notFound.
+func pathInt(w http.ResponseWriter, r *http.Request, name, notFound string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusNotFound, notFound)
 		return 0, false

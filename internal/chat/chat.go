@@ -1,0 +1,224 @@
+// Package chat answers chat commands sent to an Instance on its Voice
+// server (PRD 4.6). Every command starts with the Instance's command
+// prefix and is checked against the caller's effective Permissions on that
+// Instance: a recognised User's (through a linked Voice identity), a
+// server group's, or the Guests'.
+package chat
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
+)
+
+// Store is what commands need from the database.
+type Store interface {
+	Instance(ctx context.Context, id int64) (store.Instance, error)
+	Policy(ctx context.Context) (access.Policy, error)
+	UserByVoiceIdentity(ctx context.Context, uid string) (store.User, error)
+	RedeemLinkCode(ctx context.Context, code, uid string, now time.Time) (store.User, error)
+}
+
+// Options configures a Router.
+type Options struct {
+	Store Store
+	// SourceURL is the source-code link (AGPL-3.0 §13).
+	SourceURL string
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
+	Log *slog.Logger
+}
+
+// Command is one chat command.
+type Command struct {
+	// Name is what follows the prefix, in lower case.
+	Name    string
+	Aliases []string
+	// Args describes the arguments for help, such as "<code>".
+	Args    string
+	Summary string
+	// Needs lists Permissions on the Instance, any of which allows the
+	// command; none means everyone may use it.
+	Needs []access.Permission
+	// Run carries the command out and returns the answer.
+	Run func(Call) string
+}
+
+// Call is one use of a Command.
+type Call struct {
+	Ctx      context.Context
+	Instance store.Instance
+	Message  voice.Message
+	// User is the User the sender's Voice identity is linked to, or nil.
+	User *store.User
+	// Args is what follows the command's name, trimmed.
+	Args string
+	// Permissions are the sender's on the Instance.
+	Permissions access.Set
+}
+
+// Prefix is the Instance's command prefix.
+func (c Call) Prefix() string { return c.Instance.Settings.CommandPrefix }
+
+// Router finds the command a message names and runs it for a caller who
+// may.
+type Router struct {
+	o        Options
+	log      *slog.Logger
+	commands []Command
+}
+
+// New returns a Router with the built-in commands (help, link, source)
+// and extra.
+func New(o Options, extra ...Command) *Router {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	r := &Router{o: o, log: o.Log}
+	if r.log == nil {
+		r.log = slog.Default()
+	}
+	r.commands = append([]Command{
+		{Name: "help", Summary: "list the commands you may use", Run: r.help},
+		{Name: "link", Args: "<code>", Summary: "link your Voice identity to your account, with the code from the web UI", Run: r.link},
+		{Name: "source", Summary: "print the link to acoustic-bot's source code", Run: r.source},
+	}, extra...)
+	return r
+}
+
+// trouble is the answer when something went wrong on the Host.
+const trouble = "Something went wrong on the bot's side. Try again later."
+
+// Handle answers a chat message sent to the Instance with that ID, or
+// returns "" when there is nothing to say: the message isn't a command, or
+// is an unknown one in the channel, where other bots may share the
+// prefix.
+func (r *Router) Handle(ctx context.Context, instanceID int64, m voice.Message) string {
+	in, err := r.o.Store.Instance(ctx, instanceID)
+	if err != nil {
+		r.log.Error("chat: look up Instance", "instance", instanceID, "err", err)
+		return ""
+	}
+	prefix := in.Settings.CommandPrefix
+	text := strings.TrimSpace(m.Text)
+	if prefix == "" || !strings.HasPrefix(text, prefix) {
+		return ""
+	}
+	name, args, _ := strings.Cut(text[len(prefix):], " ")
+	name = strings.ToLower(name)
+	if name == "" || strings.ContainsFunc(name, unicode.IsSpace) {
+		return ""
+	}
+	cmd, ok := r.find(name)
+	if !ok {
+		if !m.Private {
+			return ""
+		}
+		return fmt.Sprintf("Unknown command %s%s. Send %shelp for the commands you may use.", prefix, name, prefix)
+	}
+
+	call := Call{Ctx: ctx, Instance: in, Message: m, Args: strings.TrimSpace(args)}
+	if call.Permissions, err = r.permissions(ctx, &call); err != nil {
+		r.log.Error("chat: look up Permissions", "instance", instanceID, "err", err)
+		return trouble
+	}
+	if !allowed(cmd, call.Permissions) {
+		msg := fmt.Sprintf("You may not use %s%s on this Instance.", prefix, cmd.Name)
+		if call.User == nil {
+			msg += fmt.Sprintf(" If you have an account, link this Voice identity with %slink and a code from the web UI.", prefix)
+		}
+		return msg
+	}
+	return cmd.Run(call)
+}
+
+func (r *Router) find(name string) (Command, bool) {
+	for _, c := range r.commands {
+		if c.Name == name || slices.Contains(c.Aliases, name) {
+			return c, true
+		}
+	}
+	return Command{}, false
+}
+
+// permissions recognises the sender, filling in call.User, and returns
+// their Permissions on the Instance.
+func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error) {
+	policy, err := r.o.Store.Policy(ctx)
+	if err != nil {
+		return access.Set{}, err
+	}
+	who := access.Principal{ServerGroups: call.Message.From.ServerGroups}
+	if uid := call.Message.From.UID; uid != "" {
+		u, err := r.o.Store.UserByVoiceIdentity(ctx, uid)
+		switch {
+		case err == nil:
+			call.User = &u
+			who.User, who.Owner = u.ID, u.Owner
+		case !errors.Is(err, store.ErrNotFound):
+			return access.Set{}, err
+		}
+	}
+	in := call.Instance
+	return policy.On(who, access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress}), nil
+}
+
+func allowed(c Command, perms access.Set) bool {
+	return len(c.Needs) == 0 || slices.ContainsFunc(c.Needs, perms.Has)
+}
+
+// help lists the commands the caller may use.
+func (r *Router) help(call Call) string {
+	prefix := call.Prefix()
+	var b strings.Builder
+	b.WriteString("Commands you may use:")
+	for _, c := range r.commands {
+		if !allowed(c, call.Permissions) {
+			continue
+		}
+		b.WriteString("\n" + prefix + c.Name)
+		if c.Args != "" {
+			b.WriteString(" " + c.Args)
+		}
+		b.WriteString(" – " + c.Summary)
+		if len(c.Aliases) > 0 {
+			b.WriteString(" (also " + prefix + strings.Join(c.Aliases, ", "+prefix) + ")")
+		}
+	}
+	return b.String()
+}
+
+func (r *Router) source(Call) string {
+	return "acoustic-bot is free software under the AGPL-3.0-or-later. Source code: " + r.o.SourceURL
+}
+
+// link links the sender's Voice identity to the User whose link code they
+// send.
+func (r *Router) link(c Call) string {
+	prefix := c.Prefix()
+	if c.Args == "" {
+		return fmt.Sprintf("Send %slink and the code the web UI shows you, such as %slink ABCD-1234.", prefix, prefix)
+	}
+	if c.Message.From.UID == "" {
+		return "The Voice server didn't say who you are, so there is nothing to link. Try again in a moment."
+	}
+	u, err := r.o.Store.RedeemLinkCode(c.Ctx, c.Args, c.Message.From.UID, r.o.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		return "That code is wrong, used or expired. Get a new one in the web UI."
+	}
+	if err != nil {
+		r.log.Error("chat: redeem link code", "err", err)
+		return trouble
+	}
+	r.log.Info("Voice identity linked", "user_id", u.ID, "uid", c.Message.From.UID)
+	return fmt.Sprintf("Linked: the bot now knows you as %s.", u.Username)
+}

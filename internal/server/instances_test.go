@@ -40,7 +40,8 @@ type instanceBody struct {
 			Title string `json:"title"`
 		} `json:"playing"`
 	} `json:"status"`
-	Volume int `json:"volume"`
+	Volume        int    `json:"volume"`
+	CommandPrefix string `json:"commandPrefix"`
 }
 
 // host is a signed-in Owner on a Host whose Voice server is a fake.

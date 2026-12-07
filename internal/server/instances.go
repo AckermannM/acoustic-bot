@@ -39,6 +39,7 @@ type instanceInfo struct {
 	Identity           string          `json:"identity"`
 	Connected          bool            `json:"connected"`
 	Volume             int             `json:"volume"`
+	CommandPrefix      string          `json:"commandPrefix"`
 	Status             instance.Status `json:"status"`
 	// Permissions are what the caller may do on this Instance.
 	Permissions []access.Permission `json:"permissions"`
@@ -57,6 +58,7 @@ func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 		Identity:           in.Identity.Public,
 		Connected:          in.Connected,
 		Volume:             in.Volume,
+		CommandPrefix:      in.Settings.CommandPrefix,
 		Status:             a.o.Instances.Status(in.ID),
 		Permissions:        c.on(in).List(),
 	}
@@ -72,6 +74,7 @@ type instanceEdit struct {
 	Channel         *string `json:"channel"`
 	ChannelID       *string `json:"channelId"`
 	ChannelPassword *string `json:"channelPassword"`
+	CommandPrefix   *string `json:"commandPrefix"`
 }
 
 func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
@@ -86,6 +89,7 @@ func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
 		{e.Channel, &set.Channel},
 		{e.ChannelID, &set.ChannelID},
 		{e.ChannelPassword, &set.ChannelPassword},
+		{e.CommandPrefix, &set.CommandPrefix},
 	} {
 		if f.src != nil {
 			*f.dst = *f.src
@@ -98,6 +102,12 @@ func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
 	set.ChannelID = strings.TrimSpace(set.ChannelID)
 	return set
 }
+
+// DefaultCommandPrefix starts chat commands on a new Instance.
+const DefaultCommandPrefix = "!"
+
+// maxPrefixLen bounds the command prefix.
+const maxPrefixLen = 8
 
 var channelIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
@@ -116,6 +126,8 @@ func validateInstance(set store.InstanceSettings) string {
 		return "Give the channel by path or by ID, not both."
 	case set.ChannelID != "" && !channelIDPattern.MatchString(set.ChannelID):
 		return "A channel ID is a number."
+	case set.CommandPrefix == "" || n(set.CommandPrefix) > maxPrefixLen || strings.ContainsFunc(set.CommandPrefix, unicode.IsSpace):
+		return fmt.Sprintf("A command prefix is 1 to %d characters, without spaces.", maxPrefixLen)
 	case len(set.Channel) > 255 || len(set.ServerPassword) > 255 || len(set.ChannelPassword) > 255:
 		return "A channel or password is at most 255 bytes."
 	}
@@ -195,7 +207,7 @@ func (a *api) createInstance(w http.ResponseWriter, r *http.Request, c *caller) 
 	if !ok {
 		return
 	}
-	set := e.apply(store.InstanceSettings{})
+	set := e.apply(store.InstanceSettings{CommandPrefix: DefaultCommandPrefix})
 	if msg := validateInstance(set); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return

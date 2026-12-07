@@ -73,6 +73,32 @@ type Session interface {
 	// 484 bytes: TeamSpeak drops a larger one without an error. It fails
 	// while the Session isn't connected.
 	SendOpus(frame []byte) error
+	// Messages delivers the chat messages sent to the Session privately or
+	// in its channel, not its own. It is closed when the Session ends.
+	Messages() <-chan Message
+	// Reply answers m where it was sent: privately to its sender, or in
+	// the channel.
+	Reply(ctx context.Context, m Message, text string) error
+}
+
+// Message is a chat message a Session received.
+type Message struct {
+	Text string
+	From Speaker
+	// Private is set for a message sent to the Session alone, unset for
+	// one sent to its channel.
+	Private bool
+}
+
+// Speaker is who sent a Message.
+type Speaker struct {
+	// ID names the sender's connection, for this session only.
+	ID string
+	// UID is the sender's Voice identity, such as a TeamSpeak UID.
+	UID      string
+	Nickname string
+	// ServerGroups are the sender's server groups on the Voice server.
+	ServerGroups []int64
 }
 
 // Errors an adapter wraps its failures in, so that the Instance can decide
