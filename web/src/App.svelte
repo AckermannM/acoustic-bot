@@ -3,6 +3,7 @@
   import ThemeMenu from "$lib/components/theme-menu.svelte";
   import SignInForm from "$lib/components/sign-in-form.svelte";
   import Instances from "$lib/components/instances.svelte";
+  import Library from "$lib/components/library.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import {
     getAbout,
@@ -11,6 +12,7 @@
     signOut,
     type About,
     type Session,
+    type Track,
   } from "$lib/api";
 
   // Shown only while /api/v1/about is unreachable, so the source link
@@ -26,6 +28,7 @@
   // undefined while loading; null when signed out.
   let session = $state<Session | null | undefined>(undefined);
   let setupRequired = $state(false);
+  let tracks = $state<Track[]>([]);
 
   async function loadSession() {
     const s = await getSession();
@@ -65,7 +68,12 @@
     {:else if session === null}
       <SignInForm setup={setupRequired} onSignedIn={(s) => (session = s)} />
     {:else if session}
-      <Instances permissions={session.permissions} />
+      <div class="grid gap-10">
+        <Instances permissions={session.permissions} {tracks} />
+        {#if session.permissions.includes("library.view")}
+          <Library permissions={session.permissions} bind:tracks />
+        {/if}
+      </div>
     {/if}
   </main>
 

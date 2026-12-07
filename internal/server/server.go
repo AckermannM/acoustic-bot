@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -31,7 +33,12 @@ type Store interface {
 	Instance(ctx context.Context, id int64) (store.Instance, error)
 	UpdateInstance(ctx context.Context, id int64, set store.InstanceSettings) error
 	SetInstanceConnected(ctx context.Context, id int64, connected bool) error
+	SetInstanceVolume(ctx context.Context, id int64, volume int) error
 	DeleteInstance(ctx context.Context, id int64) error
+
+	CreateTrack(ctx context.Context, blob string, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
+	Tracks(ctx context.Context) ([]store.Track, error)
+	Track(ctx context.Context, id int64) (store.Track, error)
 }
 
 // Options configures the handler.
@@ -40,6 +47,11 @@ type Options struct {
 	Store Store
 	// Instances runs the Host's Instances.
 	Instances *instance.Manager
+	// Blobs holds the Library's audio.
+	Blobs *blob.Store
+	// Probe reads an uploaded file's tags and length; audio.Probe in
+	// production.
+	Probe func(ctx context.Context, path string) (audio.Info, error)
 	// UI holds the built web UI, with index.html at its root.
 	UI fs.FS
 	// Version is the running release.
@@ -92,6 +104,12 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/disconnect", requires(access.InstanceConnect), a.disconnectInstance},
 		{"GET /api/v1/instances/{id}/channels", requires(access.InstanceConnect), a.instanceChannels},
 		{"POST /api/v1/instances/{id}/move", requires(access.InstanceConnect), a.moveInstance},
+		{"POST /api/v1/instances/{id}/play", requires(access.PlaybackControl), a.playOnInstance},
+		{"POST /api/v1/instances/{id}/stop", requires(access.PlaybackControl), a.stopInstance},
+		{"POST /api/v1/instances/{id}/volume", requires(access.PlaybackControl), a.setInstanceVolume},
+
+		{"GET /api/v1/tracks", requires(access.LibraryView), a.listTracks},
+		{"POST /api/v1/tracks", requires(access.LibraryAdd), a.uploadTracks},
 	}
 }
 

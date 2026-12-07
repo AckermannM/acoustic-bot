@@ -23,13 +23,15 @@ export class ApiError extends Error {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // A FormData body goes as multipart/form-data; fetch sets its boundary.
+  const form = body instanceof FormData;
   const res = await fetch(`/api/v1${path}`, {
     method,
     headers: {
       Accept: "application/json",
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(body === undefined || form ? {} : { "Content-Type": "application/json" }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : form ? body : JSON.stringify(body),
   });
   if (!res.ok) {
     let message = `${method} /api/v1${path}: ${res.status} ${res.statusText}`;
@@ -91,7 +93,15 @@ export type Instance = {
   identity: string;
   /** Whether a User wants it connected. */
   connected: boolean;
-  status: { state: InstanceState; channel: Channel | null; error?: string };
+  /** Playback volume in percent. */
+  volume: number;
+  status: {
+    state: InstanceState;
+    channel: Channel | null;
+    error?: string;
+    /** The Track it plays, paused while it reconnects. */
+    playing: { id: number; title: string } | null;
+  };
 };
 
 /** Settings to create or edit an Instance with. A field left out keeps its value; "" clears a password. */
@@ -123,3 +133,30 @@ export const listChannels = (id: number) => call<Channel[]>("GET", `/instances/$
 
 export const moveInstance = (id: number, channelId: string, channelPassword = "") =>
   call<Instance>("POST", `/instances/${id}/move`, { channelId, channelPassword });
+
+export const playOnInstance = (id: number, trackId: number) =>
+  call<Instance>("POST", `/instances/${id}/play`, { trackId });
+
+export const stopInstance = (id: number) => call<Instance>("POST", `/instances/${id}/stop`);
+
+export const setInstanceVolume = (id: number, volume: number) =>
+  call<Instance>("POST", `/instances/${id}/volume`, { volume });
+
+/** A Track in the Library: metadata only, never its audio. */
+export type Track = {
+  id: number;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  createdAt: string;
+};
+
+export const listTracks = () => call<Track[]>("GET", "/tracks");
+
+/** Uploads audio files to the Library, one Track each. */
+export function uploadTracks(files: Iterable<File>) {
+  const form = new FormData();
+  for (const f of files) form.append("file", f);
+  return call<Track[]>("POST", "/tracks", form);
+}

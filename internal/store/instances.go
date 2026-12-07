@@ -36,11 +36,13 @@ type Instance struct {
 	Identity InstanceIdentity
 	// Connected is whether a User wants the Instance connected.
 	Connected bool
+	// Volume is the playback volume in percent.
+	Volume    int
 	CreatedAt time.Time
 }
 
 const instanceColumns = `id, name, nickname, server_address, server_password, channel,
-	channel_id, channel_password, identity_secret, identity_public, connected, created_at`
+	channel_id, channel_password, identity_secret, identity_public, connected, volume, created_at`
 
 // CreateInstance adds an Instance with its identity. It starts out
 // disconnected.
@@ -58,7 +60,7 @@ func (s *Store) CreateInstance(ctx context.Context, set InstanceSettings, id Ins
 	if err != nil {
 		return Instance{}, err
 	}
-	return Instance{ID: n, Settings: set, Identity: id, CreatedAt: time.Unix(now.Unix(), 0)}, nil
+	return Instance{ID: n, Settings: set, Identity: id, Volume: DefaultVolume, CreatedAt: time.Unix(now.Unix(), 0)}, nil
 }
 
 // Instances returns every Instance, oldest first.
@@ -103,6 +105,14 @@ func (s *Store) SetInstanceConnected(ctx context.Context, id int64, connected bo
 	return one(s.db.ExecContext(ctx, `UPDATE instances SET connected = ? WHERE id = ?`, connected, id))
 }
 
+// DefaultVolume is a new Instance's volume in percent.
+const DefaultVolume = 50
+
+// SetInstanceVolume sets the Instance's playback volume in percent.
+func (s *Store) SetInstanceVolume(ctx context.Context, id int64, volume int) error {
+	return one(s.db.ExecContext(ctx, `UPDATE instances SET volume = ? WHERE id = ?`, volume, id))
+}
+
 // DeleteInstance removes the Instance, identity and all.
 func (s *Store) DeleteInstance(ctx context.Context, id int64) error {
 	return one(s.db.ExecContext(ctx, `DELETE FROM instances WHERE id = ?`, id))
@@ -129,7 +139,7 @@ func scanInstance(row interface{ Scan(...any) error }) (Instance, error) {
 	var created int64
 	err := row.Scan(&in.ID, &in.Settings.Name, &in.Settings.Nickname, &in.Settings.ServerAddress,
 		&in.Settings.ServerPassword, &in.Settings.Channel, &in.Settings.ChannelID, &in.Settings.ChannelPassword,
-		&in.Identity.Secret, &in.Identity.Public, &in.Connected, &created)
+		&in.Identity.Secret, &in.Identity.Public, &in.Connected, &in.Volume, &created)
 	if err != nil {
 		return Instance{}, err
 	}

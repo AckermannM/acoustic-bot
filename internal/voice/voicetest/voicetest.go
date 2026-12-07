@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
@@ -110,6 +111,8 @@ type Session struct {
 	err          error
 	ended        bool
 	disconnected bool
+
+	audio audiotest.Sink
 }
 
 // Config is what the Session connected with.
@@ -152,6 +155,17 @@ func (s *Session) Disconnect(context.Context) error {
 	s.end(nil, true)
 	return nil
 }
+
+// SendOpus records the frame; it fails once the Session has ended.
+func (s *Session) SendOpus(frame []byte) error {
+	if s.Ended() {
+		return errors.New("voicetest: not connected")
+	}
+	return s.audio.SendOpus(frame)
+}
+
+// Audio returns the audio frames the Session has sent, with when.
+func (s *Session) Audio() []audiotest.Frame { return s.audio.Audio() }
 
 // Drop ends the Session from the server's side, with err as the cause.
 func (s *Session) Drop(err error) { s.end(err, false) }

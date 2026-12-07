@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/password"
 	"github.com/AckermannM/acoustic-bot/internal/server"
@@ -33,7 +35,12 @@ type instanceBody struct {
 		State   string         `json:"state"`
 		Channel *voice.Channel `json:"channel"`
 		Error   string         `json:"error"`
+		Playing *struct {
+			ID    int64  `json:"id"`
+			Title string `json:"title"`
+		} `json:"playing"`
 	} `json:"status"`
+	Volume int `json:"volume"`
 }
 
 // host is a signed-in Owner on a Host whose Voice server is a fake.
@@ -43,6 +50,8 @@ type host struct {
 	platform *voicetest.Platform
 	h        http.Handler
 	owner    *client
+	// blobs is the blob store's directory.
+	blobs string
 }
 
 func newHost(t *testing.T) *host {
@@ -53,16 +62,20 @@ func newHost(t *testing.T) *host {
 		{ID: "2", Name: "Music", Path: "Music"},
 		{ID: "3", ParentID: "2", Name: "Lounge", Path: "Music/Lounge"},
 	}}
-	m := instance.NewManager(instance.Options{Platform: p})
+	m := instance.NewManager(instance.Options{
+		Platform:   p,
+		NewEncoder: audiotest.NewEncoderFunc(),
+		Decode:     func(string) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil },
+	})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })
-	o := options(db)
+	o := options(t, db)
 	o.Instances = m
 	h := server.New(o)
 	owner := newClient(t, h)
 	if res := owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("setup: status = %d", res.Code)
 	}
-	return &host{t: t, db: db, platform: p, h: h, owner: owner}
+	return &host{t: t, db: db, platform: p, h: h, owner: owner, blobs: o.Blobs.Dir()}
 }
 
 const loungeJSON = `{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts.example.org",

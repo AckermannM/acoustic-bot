@@ -6,9 +6,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -39,19 +45,46 @@ var ui = fstest.MapFS{
 	"assets/app-1.css": {Data: []byte("body{}")},
 }
 
-func options(db server.Store) server.Options {
+func options(t *testing.T, db server.Store) server.Options {
+	t.Helper()
+	dir := t.TempDir()
+	blobs, err := blob.Open(filepath.Join(dir, "blobs"), filepath.Join(dir, "staging"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return server.Options{
 		Store:     db,
 		Instances: instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
+		Blobs:     blobs,
+		Probe:     fakeProbe,
 		UI:        ui,
 		Version:   "1.2.3",
 		SourceURL: "https://git.example.org/fork",
 	}
 }
 
+// fakeProbe stands in for ffprobe. A file is audio unless it starts with
+// "not audio"; "tags:title|artist|album" gives it tags.
+func fakeProbe(_ context.Context, path string) (audio.Info, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return audio.Info{}, err
+	}
+	s := string(b)
+	if strings.HasPrefix(s, "not audio") {
+		return audio.Info{}, audio.ErrNotAudio
+	}
+	info := audio.Info{Duration: 3 * time.Second}
+	if tags, ok := strings.CutPrefix(s, "tags:"); ok {
+		f := strings.Split(tags, "|")
+		info.Title, info.Artist, info.Album = f[0], f[1], f[2]
+	}
+	return info, nil
+}
+
 func newServer(t *testing.T) http.Handler {
 	t.Helper()
-	return server.New(options(openStore(t)))
+	return server.New(options(t, openStore(t)))
 }
 
 func do(t *testing.T, h http.Handler, method, target string) *httptest.ResponseRecorder {
@@ -84,7 +117,7 @@ func TestHealthIsOKWhenTheDatabaseAnswers(t *testing.T) {
 }
 
 func TestHealthIsUnavailableWhenTheDatabaseFails(t *testing.T) {
-	res := do(t, server.New(options(failingPing{openStore(t), errors.New("disk on fire")})), http.MethodGet, "/api/v1/health")
+	res := do(t, server.New(options(t, failingPing{openStore(t), errors.New("disk on fire")})), http.MethodGet, "/api/v1/health")
 	if res.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", res.Code)
 	}

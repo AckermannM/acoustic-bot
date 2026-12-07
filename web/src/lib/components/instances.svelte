@@ -1,5 +1,6 @@
 <script lang="ts">
-  // The Host's Instances: create, edit, delete, connect, disconnect, move.
+  // The Host's Instances: create, edit, delete, connect, disconnect, move,
+  // and play Tracks on them.
   import { onDestroy } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
@@ -11,12 +12,16 @@
     listChannels,
     listInstances,
     moveInstance,
+    playOnInstance,
+    setInstanceVolume,
+    stopInstance,
     type Channel,
     type Instance,
     type InstanceState,
+    type Track,
   } from "$lib/api";
 
-  let { permissions }: { permissions: string[] } = $props();
+  let { permissions, tracks = [] }: { permissions: string[]; tracks?: Track[] } = $props();
   const can = (p: string) => permissions.includes(p);
 
   let instances = $state<Instance[] | null>(null);
@@ -27,6 +32,9 @@
   let moving = $state<{ id: number; channels: Channel[]; target: string; password: string } | null>(
     null,
   );
+
+  // The Track picked to play, per Instance.
+  let picked = $state<Record<number, number>>({});
 
   const show = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
@@ -173,6 +181,65 @@
             <dt class="text-muted-foreground">TeamSpeak UID</dt>
             <dd class="font-mono text-xs break-all">{i.identity}</dd>
           </dl>
+        {/if}
+
+        {#if can("playback.control") && i.status.state !== "disconnected"}
+          <div class="grid gap-2 text-sm">
+            <p>
+              {#if i.status.playing}
+                Playing <span class="font-medium">{i.status.playing.title}</span>{i.status.state ===
+                "reconnecting"
+                  ? " (paused while reconnecting)"
+                  : ""}
+              {:else}
+                <span class="text-muted-foreground">Nothing playing</span>
+              {/if}
+            </p>
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="grid gap-1">
+                Track
+                <select
+                  class="h-9 max-w-64 rounded-md border bg-background px-2 text-sm"
+                  bind:value={picked[i.id]}
+                >
+                  {#each tracks as t (t.id)}
+                    <option value={t.id}>{t.artist ? `${t.artist} – ${t.title}` : t.title}</option>
+                  {/each}
+                </select>
+              </label>
+              <Button
+                size="sm"
+                disabled={!tracks.length}
+                onclick={() =>
+                  act(async () => replace(await playOnInstance(i.id, picked[i.id] ?? tracks[0].id)))}
+              >
+                Play
+              </Button>
+              {#if i.status.playing}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onclick={() => act(async () => replace(await stopInstance(i.id)))}
+                >
+                  Stop
+                </Button>
+              {/if}
+              <label class="grid gap-1">
+                Volume {i.volume} %
+                <input
+                  class="h-9 w-40"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={i.volume}
+                  onchange={(e) =>
+                    act(async () =>
+                      replace(await setInstanceVolume(i.id, Number(e.currentTarget.value))),
+                    )}
+                />
+              </label>
+            </div>
+          </div>
         {/if}
 
         {#if moving?.id === i.id}

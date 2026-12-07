@@ -131,6 +131,10 @@ func (s *session) Disconnect(ctx context.Context) error {
 	return s.c.Disconnect(ctx)
 }
 
+func (s *session) SendOpus(frame []byte) error {
+	return s.c.SendVoice(frame, teamspeak.CodecOpusMusic, client.VoiceOptions{})
+}
+
 func (s *session) disconnectAfterFailure() {
 	ctx, cancel := context.WithTimeout(context.Background(), goodbyeTimeout)
 	defer cancel()
