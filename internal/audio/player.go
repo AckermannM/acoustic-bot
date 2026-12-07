@@ -32,6 +32,10 @@ type PlayerOptions struct {
 	// Volume is the gain to start with, 0 to 1.
 	Volume float64
 	Log    *slog.Logger
+	// OnEnd, if set, is called with a source's tag when the source ends
+	// on its own, not through Play, Stop or Close. It runs on a goroutine
+	// of its own.
+	OnEnd func(tag any)
 }
 
 // Stats are what the pacer has sent so far.
@@ -55,6 +59,7 @@ type Stats struct {
 type Player struct {
 	enc     Encoder
 	log     *slog.Logger
+	onEnd   func(tag any)
 	credits chan struct{}
 	frames  chan []byte
 	done    chan struct{}
@@ -83,6 +88,7 @@ func NewPlayer(o PlayerOptions) *Player {
 	p := &Player{
 		enc:      o.Encoder,
 		log:      log,
+		onEnd:    o.OnEnd,
 		credits:  make(chan struct{}, inFlight),
 		frames:   make(chan []byte, inFlight+flushFrames),
 		done:     make(chan struct{}),
@@ -247,10 +253,15 @@ func (p *Player) fill(buf []byte) bool {
 		n, err := io.ReadFull(src, buf)
 		p.mu.Lock()
 		replaced := p.src != src
+		var ended any
 		if err != nil && !replaced {
+			ended = p.tag
 			p.src, p.tag, p.tail = nil, nil, flushFrames
 		}
 		p.mu.Unlock()
+		if ended != nil && p.onEnd != nil {
+			go p.onEnd(ended)
+		}
 		if replaced {
 			// Play or Stop came while reading; this frame is stale.
 			continue

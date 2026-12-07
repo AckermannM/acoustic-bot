@@ -132,6 +132,12 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/play", onInstance(access.PlaybackControl), a.playOnInstance},
 		{"POST /api/v1/instances/{id}/stop", onInstance(access.PlaybackControl), a.stopInstance},
 		{"POST /api/v1/instances/{id}/volume", onInstance(access.PlaybackControl), a.setInstanceVolume},
+		{"POST /api/v1/instances/{id}/next", onInstance(access.PlaybackControl), a.next},
+		{"POST /api/v1/instances/{id}/queue", onInstance(access.QueueAdd), a.enqueue},
+		{"POST /api/v1/instances/{id}/queue/front", onInstance(access.QueueAddFront), a.enqueueFront},
+		{"DELETE /api/v1/instances/{id}/queue/{item}", onInstance(access.QueueManageOwn, access.QueueManageAny), a.removeFromQueue},
+		{"POST /api/v1/instances/{id}/queue/{item}/move", onInstance(access.QueueManageOwn, access.QueueManageAny), a.moveInQueue},
+		{"GET /api/v1/events", signedIn, a.events},
 
 		{"GET /api/v1/tracks", requires(access.LibraryView), a.listTracks},
 		{"POST /api/v1/tracks", requires(access.LibraryAdd), a.uploadTracks},

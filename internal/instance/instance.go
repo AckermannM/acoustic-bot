@@ -12,6 +12,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,14 +43,43 @@ type Status struct {
 	// Playing is the Track the Instance plays, paused while it
 	// reconnects.
 	Playing *Track `json:"playing"`
+	// Queue is what plays next, in order.
+	Queue []QueueItem `json:"queue"`
 }
 
 // Track is a Track as an Instance plays it.
 type Track struct {
-	ID    int64  `json:"id"`
-	Title string `json:"title"`
+	ID     int64  `json:"id"`
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
 	// Path is the file the Track's audio is in.
 	Path string `json:"-"`
+}
+
+// NewTrack is the Library's Track t, whose audio is in the file at path,
+// as an Instance plays it.
+func NewTrack(t store.Track, path string) Track {
+	return Track{ID: t.ID, Title: t.Title, Artist: t.Artist, Path: path}
+}
+
+// Name is how the Track is named in chat: "Artist – Title", or the title
+// alone.
+func (t Track) Name() string {
+	if t.Artist == "" {
+		return t.Title
+	}
+	return t.Artist + " – " + t.Title
+}
+
+// QueueItem is one entry in an Instance's Queue.
+type QueueItem struct {
+	// ID names the item for as long as it is queued.
+	ID    int64 `json:"id"`
+	Track Track `json:"track"`
+	// AddedBy is the User who added it, or 0 for someone who isn't one.
+	AddedBy int64 `json:"addedBy"`
+	// By names who added it, for people to read.
+	By string `json:"by"`
 }
 
 // Options configures a Manager.
@@ -70,6 +100,15 @@ type Options struct {
 	// Chat, if set, answers the chat messages an Instance receives, one
 	// at a time; the Instance sends back what it returns, unless "".
 	Chat func(ctx context.Context, id int64, m voice.Message) string
+	// Store, if set, counts each play of a Track and has the Instances'
+	// now-playing settings.
+	Store Store
+}
+
+// Store is what Instances need from the database.
+type Store interface {
+	Instance(ctx context.Context, id int64) (store.Instance, error)
+	CountPlay(ctx context.Context, trackID int64) error
 }
 
 // Backoff is how long an Instance waits before attempt n+1 after n
@@ -130,11 +169,26 @@ type Manager struct {
 	nextAttempt map[string]time.Time
 	// volumes are the Instances' volumes in percent, running or not.
 	volumes map[int64]int
+	// lastItem is the ID of the last Queue item added, on any Instance.
+	lastItem int64
+
+	// wmu guards watchers. It is taken after any other lock, never
+	// before.
+	wmu      sync.Mutex
+	watchers map[*Watcher]bool
 }
 
 // ErrNotConnected is returned for an Instance that isn't connected right
 // now.
 var ErrNotConnected = errors.New("the Instance isn't connected")
+
+var (
+	// ErrNoSuchItem is returned for a Queue item that isn't queued.
+	ErrNoSuchItem = errors.New("no such item in the Queue")
+	// ErrNotAllowed is returned when the caller may not change that
+	// Queue item.
+	ErrNotAllowed = errors.New("not allowed to change that Queue item")
+)
 
 // NewManager returns a Manager with no Instance running.
 func NewManager(o Options) *Manager {
@@ -154,6 +208,7 @@ func NewManager(o Options) *Manager {
 	return &Manager{
 		o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{},
 		nextAttempt: map[string]time.Time{}, volumes: map[int64]int{},
+		watchers: map[*Watcher]bool{},
 	}
 }
 
@@ -188,6 +243,7 @@ func (m *Manager) Connect(id int64, cfg voice.Config) {
 	r := &run{m: m, id: id, cfg: cfg, cancel: cancel, done: make(chan struct{}), status: Status{State: Connecting}}
 	m.runs[id] = r
 	go r.loop(ctx)
+	defer m.Changed(id)
 }
 
 // Disconnect stops the Instance and waits until it has left its Voice
@@ -260,13 +316,102 @@ func (m *Manager) Play(id int64, t Track) error {
 	return r.play(t)
 }
 
-// Stop stops what the Instance plays.
+// Stop stops what the Instance plays. The Queue stays.
 func (m *Manager) Stop(id int64) error {
 	r := m.running(id)
 	if r == nil {
 		return ErrNotConnected
 	}
-	r.withPlayer((*audio.Player).Stop)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.player != nil {
+		r.player.Stop()
+		r.nowPlayingLocked(nil)
+	}
+	return nil
+}
+
+// Next ends what the Instance plays and plays the first Queue item, if
+// any.
+func (m *Manager) Next(id int64) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return ErrNotConnected
+	}
+	r.nextLocked()
+	return nil
+}
+
+// Enqueue adds it to the Instance's Queue, at its end or, with front, at
+// position 1, and returns its position. While nothing plays it plays at
+// once instead, at position 0. The item's ID is assigned here.
+func (m *Manager) Enqueue(id int64, it QueueItem, front bool) (int, error) {
+	r := m.running(id)
+	if r == nil {
+		return 0, ErrNotConnected
+	}
+	m.mu.Lock()
+	m.lastItem++
+	it.ID = m.lastItem
+	m.mu.Unlock()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return 0, ErrNotConnected
+	}
+	if r.player == nil || r.player.Playing() == nil {
+		return 0, r.startLocked(it.Track)
+	}
+	defer m.Changed(id)
+	if front {
+		r.queue = slices.Insert(r.queue, 0, it)
+		return 1, nil
+	}
+	r.queue = append(r.queue, it)
+	return len(r.queue), nil
+}
+
+// RemoveFromQueue removes the Queue item with that ID, if may allows it.
+func (m *Manager) RemoveFromQueue(id, itemID int64, may func(QueueItem) bool) error {
+	return m.editQueue(id, itemID, may, func(q []QueueItem, i int) []QueueItem {
+		return slices.Delete(q, i, i+1)
+	})
+}
+
+// MoveInQueue moves the Queue item with that ID to position, counted from
+// 1 and kept within the Queue, if may allows it.
+func (m *Manager) MoveInQueue(id, itemID int64, position int, may func(QueueItem) bool) error {
+	return m.editQueue(id, itemID, may, func(q []QueueItem, i int) []QueueItem {
+		it := q[i]
+		q = slices.Delete(q, i, i+1)
+		return slices.Insert(q, min(max(position, 1), len(q)+1)-1, it)
+	})
+}
+
+// editQueue applies edit to the Instance's Queue and the index of the
+// item with that ID, if may allows it.
+func (m *Manager) editQueue(id, itemID int64, may func(QueueItem) bool, edit func([]QueueItem, int) []QueueItem) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.queue, func(it QueueItem) bool { return it.ID == itemID })
+	if i < 0 {
+		return ErrNoSuchItem
+	}
+	if !may(r.queue[i]) {
+		return ErrNotAllowed
+	}
+	r.queue = edit(r.queue, i)
+	m.Changed(id)
 	return nil
 }
 
@@ -281,6 +426,7 @@ func (m *Manager) SetVolume(id int64, percent int) {
 	if r != nil {
 		r.withPlayer(func(p *audio.Player) { p.SetVolume(gain(percent)) })
 	}
+	m.Changed(id)
 }
 
 func (m *Manager) volume(id int64) int {
@@ -356,6 +502,7 @@ func (m *Manager) forget(r *run, last *Status) {
 	if last != nil {
 		m.ended[r.id] = *last
 	}
+	defer m.Changed(r.id)
 }
 
 // session returns the Instance's run and its live Session, if any.
@@ -378,10 +525,11 @@ func (m *Manager) Status(id int64) Status {
 	ended, stopped := m.ended[id]
 	m.mu.Unlock()
 	if stopped {
+		ended.Queue = []QueueItem{}
 		return ended
 	}
 	if !ok {
-		return Status{State: Disconnected}
+		return Status{State: Disconnected, Queue: []QueueItem{}}
 	}
 	return r.getStatus()
 }
@@ -423,17 +571,60 @@ type run struct {
 	session voice.Session
 	// player is the audio pipeline, from the first Track on.
 	player *audio.Player
+	// queue is what plays next. It lasts while the run does, through
+	// reconnects.
+	queue []QueueItem
+	// announced counts the changes of what plays, so that only the
+	// latest is announced.
+	announced uint64
+	// announceMu keeps announcements in order.
+	announceMu sync.Mutex
 	// stopped is set once the run ends; nothing plays after it.
 	stopped bool
 }
 
-// play starts the audio pipeline if need be and plays t on it.
+// play plays t in place of what plays now.
 func (r *run) play(t Track) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.stopped {
 		return ErrNotConnected
 	}
+	return r.startLocked(t)
+}
+
+// ended plays the first Queue item after a Track ended on its own, unless
+// something else plays by now.
+func (r *run) ended() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped || r.player == nil || r.player.Playing() != nil {
+		return
+	}
+	r.nextLocked()
+}
+
+// nextLocked plays the first Queue item that starts, or stops playing
+// when there is none. r.mu is held.
+func (r *run) nextLocked() {
+	for len(r.queue) > 0 {
+		it := r.queue[0]
+		r.queue = r.queue[1:]
+		err := r.startLocked(it.Track)
+		if err == nil {
+			return
+		}
+		r.m.log.Warn("a queued Track didn't start", "instance", r.id, "track", it.Track.ID, "err", err)
+	}
+	if r.player != nil {
+		r.player.Stop()
+		r.nowPlayingLocked(nil)
+	}
+}
+
+// startLocked starts the audio pipeline if need be and plays t on it. r.mu
+// is held.
+func (r *run) startLocked(t Track) error {
 	if r.player == nil {
 		enc, err := r.m.o.NewEncoder()
 		if err != nil {
@@ -443,6 +634,7 @@ func (r *run) play(t Track) error {
 			Encoder: enc,
 			Volume:  gain(r.m.volume(r.id)),
 			Log:     r.m.log.With("instance", r.id),
+			OnEnd:   func(any) { r.ended() },
 		})
 		if r.session != nil {
 			r.player.Attach(r.session)
@@ -453,7 +645,62 @@ func (r *run) play(t Track) error {
 		return fmt.Errorf("decode the Track: %w", err)
 	}
 	r.player.Play(src, t)
+	r.nowPlayingLocked(&t)
 	return nil
+}
+
+// nowPlayingTimeout bounds counting a play and announcing it.
+const nowPlayingTimeout = 10 * time.Second
+
+// nowPlayingLocked counts a play of t, or of nothing for nil, and says so
+// on the Voice server as the Instance's settings ask, in the background.
+// When Tracks change quickly, only the last is announced; every one is
+// counted. r.mu is held.
+func (r *run) nowPlayingLocked(t *Track) {
+	r.m.Changed(r.id)
+	st := r.m.o.Store
+	if st == nil {
+		return
+	}
+	r.announced++
+	seq := r.announced
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), nowPlayingTimeout)
+		defer cancel()
+		log := r.m.log.With("instance", r.id)
+		if t != nil {
+			if err := st.CountPlay(ctx, t.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				log.Error("count a play", "track", t.ID, "err", err)
+			}
+		}
+		in, err := st.Instance(ctx, r.id)
+		if err != nil {
+			log.Error("look up now-playing settings", "err", err)
+			return
+		}
+		r.announceMu.Lock()
+		defer r.announceMu.Unlock()
+		r.mu.Lock()
+		s, latest := r.session, seq == r.announced
+		r.mu.Unlock()
+		if s == nil || !latest {
+			return
+		}
+		if in.Settings.NowPlayingInChat && t != nil {
+			if err := s.SendChannelMessage(ctx, "Now playing: "+t.Name()); err != nil {
+				log.Warn("couldn't announce a Track in chat", "err", err)
+			}
+		}
+		if in.Settings.NowPlayingInDescription {
+			desc := ""
+			if t != nil {
+				desc = "♪ " + t.Name()
+			}
+			if err := s.SetDescription(ctx, desc); err != nil {
+				log.Warn("couldn't set the description", "err", err)
+			}
+		}
+	}()
 }
 
 // withPlayer calls f with the audio pipeline, if it has started.
@@ -489,6 +736,10 @@ func (r *run) getStatus() Status {
 		if t, ok := r.player.Playing().(Track); ok {
 			st.Playing = &t
 		}
+	}
+	st.Queue = slices.Clone(r.queue)
+	if st.Queue == nil {
+		st.Queue = []QueueItem{}
 	}
 	return st
 }
@@ -605,6 +856,7 @@ func (r *run) setStatus(s voice.Session, st Status) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.session, r.status = s, st
+	r.m.Changed(r.id)
 	if r.player == nil {
 		return
 	}

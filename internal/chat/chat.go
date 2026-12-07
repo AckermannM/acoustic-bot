@@ -26,6 +26,9 @@ type Store interface {
 	Policy(ctx context.Context) (access.Policy, error)
 	UserByVoiceIdentity(ctx context.Context, uid string) (store.User, error)
 	RedeemLinkCode(ctx context.Context, code, uid string, now time.Time) (store.User, error)
+	Track(ctx context.Context, id int64) (store.Track, error)
+	SearchTracks(ctx context.Context, query string, limit int) ([]store.Track, error)
+	SetInstanceVolume(ctx context.Context, id int64, volume int) error
 }
 
 // Options configures a Router.
@@ -33,6 +36,11 @@ type Options struct {
 	Store Store
 	// SourceURL is the source-code link (AGPL-3.0 §13).
 	SourceURL string
+	// Player, if set, adds the playback commands, which play on it.
+	Player Player
+	// TrackPath returns the file a Track's blob is in; the playback
+	// commands need it.
+	TrackPath func(blob string) (string, error)
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	Log *slog.Logger
@@ -77,8 +85,8 @@ type Router struct {
 	commands []Command
 }
 
-// New returns a Router with the built-in commands (help, link, source)
-// and extra.
+// New returns a Router with the built-in commands (help, link, source),
+// the playback commands if o has a Player, and extra.
 func New(o Options, extra ...Command) *Router {
 	if o.Now == nil {
 		o.Now = time.Now
@@ -92,6 +100,9 @@ func New(o Options, extra ...Command) *Router {
 		{Name: "link", Args: "<code>", Summary: "link your Voice identity to your User, with the code from the web UI", Run: r.link},
 		{Name: "source", Summary: "print the link to acoustic-bot's source code", Run: r.source},
 	}, extra...)
+	if o.Player != nil {
+		r.commands = append(r.commands, r.playback()...)
+	}
 	return r
 }
 

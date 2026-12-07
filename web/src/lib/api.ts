@@ -108,15 +108,35 @@ export type Instance = {
   volume: number;
   /** What every chat command starts with, such as "!". */
   commandPrefix: string;
+  /** Whether a Track that starts is announced in the channel's chat. */
+  nowPlayingInChat: boolean;
+  /** Whether the Track playing is shown in the Instance's TeamSpeak description. */
+  nowPlayingInDescription: boolean;
   status: {
     state: InstanceState;
     channel: Channel | null;
     error?: string;
     /** The Track it plays, paused while it reconnects. */
-    playing: { id: number; title: string } | null;
+    playing: PlayingTrack | null;
+    /** What plays next, in order. */
+    queue: QueueItem[];
   };
   /** What the signed-in User may do on this Instance. */
   permissions: string[];
+};
+
+/** A Track as an Instance plays it. */
+export type PlayingTrack = { id: number; title: string; artist: string };
+
+/** One entry in an Instance's Queue. */
+export type QueueItem = {
+  /** Names the item while it is queued. */
+  id: number;
+  track: PlayingTrack;
+  /** The User who added it, or 0 for someone in voice chat who isn't one. */
+  addedBy: number;
+  /** Who added it, for people to read. */
+  by: string;
 };
 
 /** Settings to create or edit an Instance with. A field left out keeps its value; "" clears a password. */
@@ -129,6 +149,8 @@ export type InstanceSettings = Partial<{
   channelId: string;
   channelPassword: string;
   commandPrefix: string;
+  nowPlayingInChat: boolean;
+  nowPlayingInDescription: boolean;
 }>;
 
 export const listInstances = () => call<Instance[]>("GET", "/instances");
@@ -158,6 +180,63 @@ export const stopInstance = (id: number) => call<Instance>("POST", `/instances/$
 export const setInstanceVolume = (id: number, volume: number) =>
   call<Instance>("POST", `/instances/${id}/volume`, { volume });
 
+/** Skips to the first Queue item, or stops when the Queue is empty. */
+export const nextOnInstance = (id: number) => call<Instance>("POST", `/instances/${id}/next`);
+
+/** Adds a Track to the end of the Queue; while nothing plays, it plays at once. */
+export const enqueue = (id: number, trackId: number) =>
+  call<Instance>("POST", `/instances/${id}/queue`, { trackId });
+
+/** Adds a Track at position 1 of the Queue. */
+export const enqueueFront = (id: number, trackId: number) =>
+  call<Instance>("POST", `/instances/${id}/queue/front`, { trackId });
+
+export const removeFromQueue = (id: number, item: number) =>
+  call<Instance>("DELETE", `/instances/${id}/queue/${item}`);
+
+/** Moves a Queue item to a position, counted from 1. */
+export const moveInQueue = (id: number, item: number, position: number) =>
+  call<Instance>("POST", `/instances/${id}/queue/${item}/move`, { position });
+
+/** A live event from the Host. */
+export type LiveEvent =
+  | { type: "instances"; instances: Instance[] }
+  | { type: "instance"; instance: Instance }
+  | { type: "instanceRemoved"; id: number };
+
+/**
+ * Listens to the Host's live events over the /api/v1/events WebSocket,
+ * reconnecting with backoff when it drops; each connection starts with
+ * every Instance. Returns a function that stops listening.
+ */
+export function watchEvents(onEvent: (e: LiveEvent) => void, onLive?: (live: boolean) => void) {
+  let ws: WebSocket | null = null;
+  let stopped = false;
+  let retry = 1000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const open = () => {
+    const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(`${scheme}//${location.host}/api/v1/events`);
+    ws.onopen = () => {
+      retry = 1000;
+      onLive?.(true);
+    };
+    ws.onmessage = (m) => onEvent(JSON.parse(m.data as string) as LiveEvent);
+    ws.onclose = () => {
+      onLive?.(false);
+      if (stopped) return;
+      timer = setTimeout(open, retry);
+      retry = Math.min(retry * 2, 30000);
+    };
+  };
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    ws?.close();
+  };
+}
+
 /** A Track in the Library: metadata only, never its audio. */
 export type Track = {
   id: number;
@@ -166,6 +245,8 @@ export type Track = {
   album: string;
   durationMs: number;
   createdAt: string;
+  /** How often it has started playing, on any Instance. */
+  playCount: number;
 };
 
 export const listTracks = () => call<Track[]>("GET", "/tracks");

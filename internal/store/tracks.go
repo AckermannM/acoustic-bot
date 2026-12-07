@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -25,9 +26,11 @@ type Track struct {
 	// AddedBy is the User who added it, 0 if that User is gone.
 	AddedBy   int64
 	CreatedAt time.Time
+	// PlayCount is how often it has started playing, on any Instance.
+	PlayCount int64
 }
 
-const trackColumns = `id, blob, title, artist, album, duration_ms, added_by, created_at`
+const trackColumns = `id, blob, title, artist, album, duration_ms, added_by, created_at, play_count`
 
 // CreateTrack adds a Track on the blob with that hash.
 func (s *Store) CreateTrack(ctx context.Context, blob string, meta TrackMeta, addedBy int64, now time.Time) (Track, error) {
@@ -72,11 +75,41 @@ func (s *Store) Track(ctx context.Context, id int64) (Track, error) {
 	return t, err
 }
 
+// CountPlay counts one more play of the Track.
+func (s *Store) CountPlay(ctx context.Context, id int64) error {
+	return one(s.db.ExecContext(ctx, `UPDATE tracks SET play_count = play_count + 1 WHERE id = ?`, id))
+}
+
+// SearchTracks returns up to limit Tracks whose title, artist or album
+// contains query, ignoring case (ASCII only), oldest first.
+func (s *Store) SearchTracks(ctx context.Context, query string, limit int) ([]Track, error) {
+	pattern := "%" + likeEscaper.Replace(query) + "%"
+	rows, err := s.db.QueryContext(ctx, `SELECT `+trackColumns+` FROM tracks
+		WHERE title LIKE ?1 ESCAPE '\' OR artist LIKE ?1 ESCAPE '\' OR album LIKE ?1 ESCAPE '\'
+		ORDER BY id LIMIT ?2`, pattern, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Track{}
+	for rows.Next() {
+		t, err := scanTrack(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// likeEscaper makes LIKE's wildcards in a query match themselves.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 	var t Track
 	var durationMs, created int64
 	var addedBy sql.NullInt64
-	err := row.Scan(&t.ID, &t.Blob, &t.Title, &t.Artist, &t.Album, &durationMs, &addedBy, &created)
+	err := row.Scan(&t.ID, &t.Blob, &t.Title, &t.Artist, &t.Album, &durationMs, &addedBy, &created, &t.PlayCount)
 	if err != nil {
 		return Track{}, err
 	}

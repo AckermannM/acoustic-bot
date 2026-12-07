@@ -65,6 +65,7 @@ func newHost(t *testing.T) *host {
 	}}
 	m := instance.NewManager(instance.Options{
 		Platform:   p,
+		Store:      db,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     func(string) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil },
 	})

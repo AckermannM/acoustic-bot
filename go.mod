@@ -3,6 +3,7 @@ module github.com/AckermannM/acoustic-bot
 go 1.27
 
 require (
+	github.com/coder/websocket v1.8.14
 	github.com/honeybbq/teamspeak-go v1.0.0-beta.27
 	golang.org/x/crypto v0.60.0
 	modernc.org/sqlite v1.64.0

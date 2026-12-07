@@ -8,13 +8,15 @@ import (
 )
 
 var lounge = store.InstanceSettings{
-	Name:            "Lounge",
-	Nickname:        "Lounge Bot",
-	ServerAddress:   "ts.example.org:9987",
-	ServerPassword:  "server-secret",
-	Channel:         "Music/Lounge",
-	ChannelPassword: "channel-secret",
-	CommandPrefix:   ".",
+	Name:                    "Lounge",
+	Nickname:                "Lounge Bot",
+	ServerAddress:           "ts.example.org:9987",
+	ServerPassword:          "server-secret",
+	Channel:                 "Music/Lounge",
+	ChannelPassword:         "channel-secret",
+	CommandPrefix:           ".",
+	NowPlayingInChat:        true,
+	NowPlayingInDescription: true,
 }
 
 func TestAnInstanceKeepsItsSettingsAndIdentity(t *testing.T) {

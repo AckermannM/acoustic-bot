@@ -15,6 +15,6 @@ export default defineConfig({
   },
   server: {
     // `pnpm run dev` talks to a locally running acoustic-bot.
-    proxy: { "/api": "http://localhost:8080" },
+    proxy: { "/api": { target: "http://localhost:8080", ws: true } },
   },
 });

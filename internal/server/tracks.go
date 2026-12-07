@@ -30,6 +30,7 @@ type trackInfo struct {
 	Album      string    `json:"album"`
 	DurationMs int64     `json:"durationMs"`
 	CreatedAt  time.Time `json:"createdAt"`
+	PlayCount  int64     `json:"playCount"`
 }
 
 func newTrackInfo(t store.Track) trackInfo {
@@ -40,6 +41,7 @@ func newTrackInfo(t store.Track) trackInfo {
 		Album:      t.Album,
 		DurationMs: t.Duration.Milliseconds(),
 		CreatedAt:  t.CreatedAt,
+		PlayCount:  t.PlayCount,
 	}
 }
 
