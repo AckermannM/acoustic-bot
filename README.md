@@ -23,3 +23,7 @@ scripts/image-smoke-test.sh IMAGE  # checks a built image
 ```
 
 The web UI reloads by itself; Go changes need a restart of the Host. Inside [herdr](https://herdr.dev), `scripts/dev.sh` opens an "acoustic-bot dev" tab with one shell pane for the Host and one for the web UI, so restarting the Host is Ctrl+C, Up, Enter in its pane. Elsewhere (or with `--no-herdr`) it runs both in the current terminal, and Ctrl+C stops both. `scripts/dev.sh backend` and `scripts/dev.sh frontend` run one half each.
+
+## Publishing the image
+
+`main` only changes through pull requests, and CI runs on those. Publishing the image to GHCR is a separate, manual step: run the **Image** workflow on `main` ("Run workflow" in GitHub Actions, or `gh workflow run image.yml --ref main -f tag=v0.1.0`). It tags `main`, `sha-<commit>` and the optional `tag`.

@@ -1,22 +1,61 @@
 name: Image
 
 # Builds the acoustic-bot image natively on amd64 and arm64 runners and
-# smoke-tests each. Pushes to main publish both as one multi-arch image on
-# GHCR; other branches and pull requests only build and test.
+# smoke-tests each.
+#
+# - Pull requests build and test, unless they only touch docs.
+# - Publishing is a deliberate step: run this workflow by hand ("Run
+#   workflow") on main. It pushes one multi-arch image to GHCR, tagged main,
+#   sha-<commit> and, if given, the `tag` input. Run on another branch, it
+#   only builds and tests.
 
 on:
-  push:
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Extra image tag and version, e.g. v0.1.0 (optional)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   IMAGE: ghcr.io/ackermannm/acoustic-bot
+  PUBLISH: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then
+            echo "version=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          elif printf '%s' "$TAG" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::tag must look like v1.2.3 or 1.2.3-rc.1, got: $TAG"
+            exit 1
+          fi
+
   build:
     name: Build ${{ matrix.platform }}
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -29,8 +68,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    env:
-      PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -39,7 +76,7 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
-          build-args: VERSION=${{ github.sha }}
+          build-args: VERSION=${{ needs.version.outputs.version }}
           load: true
           tags: acoustic-bot:ci
           cache-from: type=gha,scope=${{ matrix.platform }}
@@ -59,7 +96,7 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
-          build-args: VERSION=${{ github.sha }}
+          build-args: VERSION=${{ needs.version.outputs.version }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.platform }}
       - name: Export digest
@@ -81,8 +118,8 @@ jobs:
 
   publish:
     name: Publish multi-arch image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [version, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -101,8 +138,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Create manifest list
         working-directory: ${{ runner.temp }}/digests
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          docker buildx imagetools create \
-            -t "$IMAGE:main" -t "$IMAGE:sha-${GITHUB_SHA::12}" \
-            $(printf "$IMAGE@sha256:%s " *)
+          tags="-t $IMAGE:main -t $IMAGE:sha-${GITHUB_SHA::12}"
+          if [ -n "$TAG" ]; then tags="$tags -t $IMAGE:$TAG"; fi
+          # shellcheck disable=SC2086 # split tags and digests into arguments
+          docker buildx imagetools create $tags $(printf "$IMAGE@sha256:%s " *)
       - run: docker buildx imagetools inspect "$IMAGE:main"
