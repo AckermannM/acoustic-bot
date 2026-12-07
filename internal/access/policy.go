@@ -97,7 +97,8 @@ func (p Policy) On(who Principal, in Instance) Set {
 	}
 	s := Set{}
 	for _, g := range applying {
-		if !g.Subject.covers(who, in) && !(guest && g.Subject.Kind == SubjectGuests) {
+		applies := g.Subject.covers(who, in) || (guest && g.Subject.Kind == SubjectGuests)
+		if !applies {
 			continue
 		}
 		var keep func(Permission) bool
