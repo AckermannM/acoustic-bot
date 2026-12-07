@@ -1,0 +1,224 @@
+// Package ts3 is the TeamSpeak 3 adapter behind the voice seam. It is the
+// only package that imports teamspeak-go (PRD 3.6), pinned to an exact
+// version in go.mod: its API is still beta.
+package ts3
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/voice"
+	"github.com/honeybbq/teamspeak-go"
+	"github.com/honeybbq/teamspeak-go/client"
+	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/identity"
+)
+
+// IdentityLevel is the security level of a new identity: what TeamSpeak
+// servers ask for by default, and quick to generate.
+const IdentityLevel = 8
+
+// goodbyeTimeout bounds how long a Session that ended on its own may take to
+// close.
+const goodbyeTimeout = 5 * time.Second
+
+// Platform is TeamSpeak 3.
+type Platform struct {
+	// Log receives teamspeak-go's log; nil means slog.Default.
+	Log *slog.Logger
+}
+
+var _ voice.Platform = Platform{}
+
+// NewIdentity generates a fresh TeamSpeak identity.
+func (p Platform) NewIdentity(ctx context.Context) (voice.Identity, error) {
+	id, err := identity.Generate(ctx, IdentityLevel)
+	if err != nil {
+		return voice.Identity{}, fmt.Errorf("generate TeamSpeak identity: %w", err)
+	}
+	return voice.Identity{
+		Secret: id.Export(),
+		Public: string(id.UID(identity.UIDAlgorithmForVersion("3"))),
+	}, nil
+}
+
+// Connect connects to a TeamSpeak 3 server. teamspeak-go's own reconnect
+// stays off: the Instance decides when to try again.
+func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session, error) {
+	log := p.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	id, err := identity.Parse(cfg.Identity)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the stored identity is unreadable: %w", voice.ErrRefused, err)
+	}
+	opts := []client.Option{client.WithLogger(log.With("lib", "teamspeak-go"))}
+	if cfg.ServerPassword != "" {
+		opts = append(opts, client.WithServerPassword(cfg.ServerPassword))
+	}
+	if cfg.Channel != "" {
+		opts = append(opts, client.WithDefaultChannel(cfg.Channel))
+		if cfg.ChannelPassword != "" {
+			opts = append(opts, client.WithDefaultChannelPassword(cfg.ChannelPassword))
+		}
+	}
+	c, err := client.New(id, cfg.Address, cfg.Nickname, opts...)
+	if err != nil {
+		return nil, classify(err)
+	}
+	s := &session{c: c, done: make(chan struct{})}
+	c.OnDisconnected(func(e client.DisconnectedEvent) { s.end(e.Err) })
+	if err := c.Connect(ctx); err != nil {
+		return nil, classify(err)
+	}
+	// The channel is known only once the server has sent its view, not
+	// when the connection is ready: ChannelID reads 0 until then.
+	if err := c.WaitView(ctx); err != nil {
+		s.disconnectAfterFailure()
+		return nil, classify(err)
+	}
+	if cfg.Channel != "" && s.Channel().Path != cfg.Channel {
+		if err := s.join(ctx, cfg.Channel, cfg.ChannelPassword); err != nil {
+			// Stay connected where the server put us; the status shows it.
+			log.Warn("Instance couldn't join its channel", "channel", cfg.Channel, "err", err)
+		}
+	}
+	return s, nil
+}
+
+type session struct {
+	c    *client.Client
+	done chan struct{}
+
+	mu    sync.Mutex
+	err   error
+	ended bool
+}
+
+func (s *session) end(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return
+	}
+	s.ended, s.err = true, classify(err)
+	close(s.done)
+}
+
+func (s *session) Done() <-chan struct{} { return s.done }
+
+func (s *session) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+func (s *session) Disconnect(ctx context.Context) error {
+	return s.c.Disconnect(ctx)
+}
+
+func (s *session) disconnectAfterFailure() {
+	ctx, cancel := context.WithTimeout(context.Background(), goodbyeTimeout)
+	defer cancel()
+	_ = s.c.Disconnect(ctx)
+}
+
+func (s *session) Channel() voice.Channel {
+	v := s.c.View()
+	return channel(v, s.c.ChannelID())
+}
+
+func (s *session) Channels() []voice.Channel {
+	v := s.c.View()
+	chs := v.Channels()
+	out := make([]voice.Channel, 0, len(chs))
+	for _, ch := range chs {
+		out = append(out, channel(v, ch.ID))
+	}
+	return out
+}
+
+func (s *session) Move(ctx context.Context, channelID, password string) error {
+	cid, err := strconv.ParseUint(channelID, 10, 64)
+	if err != nil {
+		return fmt.Errorf("no channel %q", channelID)
+	}
+	if err := s.c.MoveClient(ctx, s.c.ClientID(), teamspeak.ChannelID(cid), teamspeak.ClientMoveOptions{Password: password}); err != nil {
+		return classify(err)
+	}
+	return nil
+}
+
+// join moves to the channel with that path.
+func (s *session) join(ctx context.Context, path, password string) error {
+	for _, ch := range s.Channels() {
+		if ch.Path == path {
+			return s.Move(ctx, ch.ID, password)
+		}
+	}
+	return fmt.Errorf("the server has no channel %q", path)
+}
+
+// channel describes the channel with that ID as the view has it.
+func channel(v client.ServerView, id teamspeak.ChannelID) voice.Channel {
+	path := v.Path(id)
+	if len(path) == 0 {
+		return voice.Channel{ID: strconv.FormatUint(uint64(id), 10)}
+	}
+	names := make([]string, len(path))
+	for i, ch := range path {
+		names[i] = ch.Name
+	}
+	ch := path[len(path)-1]
+	out := voice.Channel{
+		ID:   strconv.FormatUint(uint64(ch.ID), 10),
+		Name: ch.Name,
+		Path: strings.Join(names, "/"),
+	}
+	if ch.ParentID != 0 {
+		out.ParentID = strconv.FormatUint(uint64(ch.ParentID), 10)
+	}
+	return out
+}
+
+// permanent maps the server errors that trying again won't fix.
+var permanent = map[errcode.Code]error{
+	errcode.ConnectFailedBanned:           voice.ErrBanned,
+	errcode.BanFlooding:                   voice.ErrBanned,
+	errcode.ServerInvalidPassword:         voice.ErrRefused,
+	errcode.ChannelInvalidPassword:        voice.ErrRefused,
+	errcode.PermissionsClientInsufficient: voice.ErrRefused,
+}
+
+// classify wraps err in the voice error that says whether it is worth
+// another attempt. Errors it doesn't know, such as 521 for a session the
+// server hasn't reaped yet, are left as they are: worth retrying.
+func classify(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, client.ErrInvalidAddress) {
+		return fmt.Errorf("%w: %w", voice.ErrRefused, err)
+	}
+	if removed, ok := errors.AsType[*client.RemovedError](err); ok {
+		switch removed.Reason {
+		case teamspeak.ReasonKickServerBan:
+			return fmt.Errorf("%w: %w", voice.ErrBanned, err)
+		case teamspeak.ReasonKickServer:
+			return fmt.Errorf("%w: %w", voice.ErrKicked, err)
+		}
+	}
+	if serverErr, ok := errors.AsType[*teamspeak.ServerError](err); ok {
+		if kind, ok := permanent[serverErr.Code]; ok {
+			return fmt.Errorf("%w: %w", kind, err)
+		}
+	}
+	return err
+}

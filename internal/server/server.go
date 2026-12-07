@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -23,12 +25,21 @@ type Store interface {
 	CreateSession(ctx context.Context, userID int64, now, expires time.Time) (string, error)
 	SessionUser(ctx context.Context, token string, now time.Time) (store.User, error)
 	DeleteSession(ctx context.Context, token string) error
+
+	CreateInstance(ctx context.Context, set store.InstanceSettings, id store.InstanceIdentity, now time.Time) (store.Instance, error)
+	Instances(ctx context.Context) ([]store.Instance, error)
+	Instance(ctx context.Context, id int64) (store.Instance, error)
+	UpdateInstance(ctx context.Context, id int64, set store.InstanceSettings) error
+	SetInstanceConnected(ctx context.Context, id int64, connected bool) error
+	DeleteInstance(ctx context.Context, id int64) error
 }
 
 // Options configures the handler.
 type Options struct {
 	// Store is the Host's database.
 	Store Store
+	// Instances runs the Host's Instances.
+	Instances *instance.Manager
 	// UI holds the built web UI, with index.html at its root.
 	UI fs.FS
 	// Version is the running release.
@@ -71,6 +82,16 @@ func (a *api) routes() []route {
 		{"POST /api/v1/session", public, a.signIn},
 		{"GET /api/v1/session", signedIn, a.session},
 		{"DELETE /api/v1/session", public, a.signOut},
+
+		{"GET /api/v1/instances", signedIn, a.listInstances},
+		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
+		{"GET /api/v1/instances/{id}", signedIn, a.getInstance},
+		{"PATCH /api/v1/instances/{id}", requires(access.InstanceSettings), a.editInstance},
+		{"DELETE /api/v1/instances/{id}", requires(access.ManageInstances), a.deleteInstance},
+		{"POST /api/v1/instances/{id}/connect", requires(access.InstanceConnect), a.connectInstance},
+		{"POST /api/v1/instances/{id}/disconnect", requires(access.InstanceConnect), a.disconnectInstance},
+		{"GET /api/v1/instances/{id}/channels", requires(access.InstanceConnect), a.instanceChannels},
+		{"POST /api/v1/instances/{id}/move", requires(access.InstanceConnect), a.moveInstance},
 	}
 }
 

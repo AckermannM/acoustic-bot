@@ -1,0 +1,310 @@
+package server_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/password"
+	"github.com/AckermannM/acoustic-bot/internal/server"
+	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
+	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
+)
+
+type instanceBody struct {
+	ID                 int64  `json:"id"`
+	Name               string `json:"name"`
+	Nickname           string `json:"nickname"`
+	ServerAddress      string `json:"serverAddress"`
+	HasServerPassword  bool   `json:"hasServerPassword"`
+	Channel            string `json:"channel"`
+	HasChannelPassword bool   `json:"hasChannelPassword"`
+	Identity           string `json:"identity"`
+	Connected          bool   `json:"connected"`
+	Status             struct {
+		State   string         `json:"state"`
+		Channel *voice.Channel `json:"channel"`
+		Error   string         `json:"error"`
+	} `json:"status"`
+}
+
+// host is a signed-in Owner on a Host whose Voice server is a fake.
+type host struct {
+	t        *testing.T
+	db       *store.Store
+	platform *voicetest.Platform
+	h        http.Handler
+	owner    *client
+}
+
+func newHost(t *testing.T) *host {
+	t.Helper()
+	db := openStore(t)
+	p := &voicetest.Platform{Channels: []voice.Channel{
+		{ID: "1", Name: "Spacer", Path: "Spacer"},
+		{ID: "2", Name: "Music", Path: "Music"},
+		{ID: "3", ParentID: "2", Name: "Lounge", Path: "Music/Lounge"},
+	}}
+	m := instance.NewManager(instance.Options{Platform: p})
+	t.Cleanup(func() { m.Shutdown(t.Context()) })
+	o := options(db)
+	o.Instances = m
+	h := server.New(o)
+	owner := newClient(t, h)
+	if res := owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
+		t.Fatalf("setup: status = %d", res.Code)
+	}
+	return &host{t: t, db: db, platform: p, h: h, owner: owner}
+}
+
+const loungeJSON = `{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts.example.org",
+	"serverPassword":"server-secret","channel":"Music","channelPassword":"channel-secret"}`
+
+func decodeInstance(t *testing.T, res *httptest.ResponseRecorder) instanceBody {
+	t.Helper()
+	var b instanceBody
+	if err := json.NewDecoder(res.Body).Decode(&b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func (h *host) create(body string) instanceBody {
+	h.t.Helper()
+	res := h.owner.do(http.MethodPost, "/api/v1/instances", body)
+	if res.Code != http.StatusCreated {
+		h.t.Fatalf("create: status = %d, body %s", res.Code, res.Body)
+	}
+	return decodeInstance(h.t, res)
+}
+
+func (h *host) get(id int64) instanceBody {
+	h.t.Helper()
+	res := h.owner.do(http.MethodGet, fmt.Sprintf("/api/v1/instances/%d", id), "")
+	if res.Code != http.StatusOK {
+		h.t.Fatalf("get: status = %d, body %s", res.Code, res.Body)
+	}
+	return decodeInstance(h.t, res)
+}
+
+// waitFor polls the Instance until its state is want.
+func (h *host) waitFor(id int64, want string) instanceBody {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		in := h.get(id)
+		if in.Status.State == want {
+			return in
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatalf("Instance %d: state = %q, want %q", id, in.Status.State, want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestCreatingAnInstanceGivesItAFreshIdentityKeptSecret(t *testing.T) {
+	h := newHost(t)
+
+	res := h.owner.do(http.MethodPost, "/api/v1/instances", loungeJSON)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body %s", res.Code, res.Body)
+	}
+	raw := res.Body.String()
+	in := decodeInstance(t, res)
+	if in.ID == 0 || in.Name != "Lounge" || in.Nickname != "Lounge Bot" || in.ServerAddress != "ts.example.org" ||
+		in.Channel != "Music" || !in.HasServerPassword || !in.HasChannelPassword || in.Connected ||
+		in.Status.State != "disconnected" {
+		t.Errorf("created = %+v", in)
+	}
+	if in.Identity != "uid-1" {
+		t.Errorf("identity = %q, want the public UID uid-1", in.Identity)
+	}
+	stored, err := h.db.Instance(t.Context(), in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Identity.Secret != "secret-1" {
+		t.Errorf("stored identity = %q, want the freshly generated secret-1", stored.Identity.Secret)
+	}
+	second := h.create(strings.Replace(loungeJSON, "Lounge", "Gaming", 1))
+	if second.Identity == in.Identity {
+		t.Errorf("two Instances share identity %q", in.Identity)
+	}
+
+	list := h.owner.do(http.MethodGet, "/api/v1/instances", "")
+	if list.Code != http.StatusOK {
+		t.Fatalf("list: status = %d", list.Code)
+	}
+	for _, body := range []string{raw, list.Body.String()} {
+		for _, secret := range []string{"secret-1", "server-secret", "channel-secret"} {
+			if strings.Contains(body, secret) {
+				t.Errorf("response leaks %q: %s", secret, body)
+			}
+		}
+	}
+	var all []instanceBody
+	if err := json.Unmarshal(list.Body.Bytes(), &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 || all[0].Name != "Lounge" || all[1].Name != "Gaming" {
+		t.Errorf("list = %+v", all)
+	}
+}
+
+func TestInstanceSettingsAreValidated(t *testing.T) {
+	h := newHost(t)
+	cases := map[string]string{
+		"not JSON":          `nope`,
+		"no name":           `{"nickname":"Lounge Bot","serverAddress":"ts.example.org"}`,
+		"blank name":        `{"name":"  ","nickname":"Lounge Bot","serverAddress":"ts.example.org"}`,
+		"short nickname":    `{"name":"Lounge","nickname":"DJ","serverAddress":"ts.example.org"}`,
+		"long nickname":     `{"name":"Lounge","nickname":"` + strings.Repeat("x", 31) + `","serverAddress":"ts.example.org"}`,
+		"no address":        `{"name":"Lounge","nickname":"Lounge Bot"}`,
+		"spaces in address": `{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts example org"}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			if res := h.owner.do(http.MethodPost, "/api/v1/instances", body); res.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want 400", res.Code)
+			}
+		})
+	}
+	if all, _ := h.db.Instances(t.Context()); len(all) != 0 {
+		t.Errorf("refused creates made %d Instances", len(all))
+	}
+}
+
+func TestEditingSettingsKeepsPasswordsLeftOut(t *testing.T) {
+	h := newHost(t)
+	in := h.create(loungeJSON)
+	target := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+
+	res := h.owner.do(http.MethodPatch, target, `{"nickname":"Renamed Bot","channelPassword":""}`)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", res.Code, res.Body)
+	}
+	got := decodeInstance(t, res)
+	if got.Nickname != "Renamed Bot" || got.Name != "Lounge" || !got.HasServerPassword || got.HasChannelPassword {
+		t.Errorf("after edit = %+v", got)
+	}
+	stored, _ := h.db.Instance(t.Context(), in.ID)
+	if stored.Settings.ServerPassword != "server-secret" || stored.Settings.ChannelPassword != "" {
+		t.Errorf("stored settings = %+v", stored.Settings)
+	}
+	if res := h.owner.do(http.MethodPatch, target, `{"nickname":"x"}`); res.Code != http.StatusBadRequest {
+		t.Errorf("invalid edit: status = %d, want 400", res.Code)
+	}
+	if res := h.owner.do(http.MethodPatch, "/api/v1/instances/999", `{"nickname":"Renamed Bot"}`); res.Code != http.StatusNotFound {
+		t.Errorf("editing a missing Instance: status = %d, want 404", res.Code)
+	}
+}
+
+func TestConnectMoveAndDisconnectFromTheAPI(t *testing.T) {
+	h := newHost(t)
+	in := h.create(loungeJSON)
+	base := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+
+	if res := h.owner.do(http.MethodGet, base+"/channels", ""); res.Code != http.StatusConflict {
+		t.Errorf("channels while disconnected: status = %d, want 409", res.Code)
+	}
+	if res := h.owner.do(http.MethodPost, base+"/connect", ""); res.Code != http.StatusAccepted {
+		t.Fatalf("connect: status = %d, body %s", res.Code, res.Body)
+	}
+	got := h.waitFor(in.ID, "connected")
+	if !got.Connected || got.Status.Channel == nil || got.Status.Channel.Path != "Music" {
+		t.Errorf("after connect = %+v", got)
+	}
+	want := voice.Config{
+		Identity: "secret-1", Address: "ts.example.org", ServerPassword: "server-secret",
+		Nickname: "Lounge Bot", Channel: "Music", ChannelPassword: "channel-secret",
+	}
+	if a := h.platform.Attempts(); len(a) != 1 || a[0].Config != want {
+		t.Errorf("attempts = %+v, want one with %+v", a, want)
+	}
+
+	res := h.owner.do(http.MethodGet, base+"/channels", "")
+	var chs []voice.Channel
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &chs) != nil || len(chs) != 3 {
+		t.Fatalf("channels: status = %d, body %s", res.Code, res.Body)
+	}
+	if res := h.owner.do(http.MethodPost, base+"/move", `{"channelId":"3"}`); res.Code != http.StatusOK {
+		t.Fatalf("move: status = %d, body %s", res.Code, res.Body)
+	}
+	if got := h.get(in.ID); got.Status.Channel == nil || got.Status.Channel.Path != "Music/Lounge" {
+		t.Errorf("after move = %+v", got.Status)
+	}
+	if res := h.owner.do(http.MethodPost, base+"/move", `{"channelId":"99"}`); res.Code != http.StatusBadRequest {
+		t.Errorf("move to a missing channel: status = %d, want 400", res.Code)
+	}
+
+	if res := h.owner.do(http.MethodPost, base+"/disconnect", ""); res.Code != http.StatusOK {
+		t.Fatalf("disconnect: status = %d", res.Code)
+	}
+	got = h.get(in.ID)
+	if got.Connected || got.Status.State != "disconnected" {
+		t.Errorf("after disconnect = %+v", got)
+	}
+	if s := h.platform.Sessions(); len(s) != 1 || !s[0].Disconnected() {
+		t.Errorf("the session didn't disconnect cleanly")
+	}
+	if res := h.owner.do(http.MethodPost, base+"/move", `{"channelId":"3"}`); res.Code != http.StatusConflict {
+		t.Errorf("move while disconnected: status = %d, want 409", res.Code)
+	}
+}
+
+func TestDeletingAConnectedInstanceDisconnectsItFirst(t *testing.T) {
+	h := newHost(t)
+	in := h.create(loungeJSON)
+	base := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+	h.owner.do(http.MethodPost, base+"/connect", "")
+	h.waitFor(in.ID, "connected")
+
+	if res := h.owner.do(http.MethodDelete, base, ""); res.Code != http.StatusNoContent {
+		t.Fatalf("delete: status = %d", res.Code)
+	}
+	if s := h.platform.Sessions(); len(s) != 1 || !s[0].Disconnected() {
+		t.Errorf("the session didn't disconnect cleanly")
+	}
+	if res := h.owner.do(http.MethodGet, base, ""); res.Code != http.StatusNotFound {
+		t.Errorf("get after delete: status = %d, want 404", res.Code)
+	}
+	if res := h.owner.do(http.MethodDelete, base, ""); res.Code != http.StatusNotFound {
+		t.Errorf("delete twice: status = %d, want 404", res.Code)
+	}
+}
+
+func TestAUserWithoutGrantsCantManageInstances(t *testing.T) {
+	h := newHost(t)
+	in := h.create(loungeJSON)
+	hash, err := password.Hash("correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.CreateUser(t.Context(), "bob", hash, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	bob := newClient(t, h.h)
+	bob.do(http.MethodPost, "/api/v1/session", credentials("bob", "correct horse"))
+
+	base := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+	for _, r := range []struct{ method, target, body string }{
+		{http.MethodPost, "/api/v1/instances", loungeJSON},
+		{http.MethodPatch, base, `{"nickname":"Bob's Bot"}`},
+		{http.MethodDelete, base, ""},
+		{http.MethodPost, base + "/connect", ""},
+	} {
+		if res := bob.do(r.method, r.target, r.body); res.Code != http.StatusForbidden {
+			t.Errorf("%s %s: status = %d, want 403", r.method, r.target, res.Code)
+		}
+	}
+	if len(h.platform.Attempts()) != 0 {
+		t.Error("a refused connect reached the Voice server")
+	}
+}

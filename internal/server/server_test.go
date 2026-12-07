@@ -9,8 +9,10 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
 // failingPing is a Store whose database doesn't answer.
@@ -40,6 +42,7 @@ var ui = fstest.MapFS{
 func options(db server.Store) server.Options {
 	return server.Options{
 		Store:     db,
+		Instances: instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
 		UI:        ui,
 		Version:   "1.2.3",
 		SourceURL: "https://git.example.org/fork",

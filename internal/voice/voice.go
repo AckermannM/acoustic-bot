@@ -1,0 +1,87 @@
+// Package voice is the voice-platform seam: what an Instance needs from a
+// Voice platform, whatever that platform is. The TeamSpeak 3 adapter
+// (internal/ts3) is its only implementation in v1; TeamSpeak 6 and Discord
+// adapters plug in here later (PRD 3.6, ADR-0001).
+package voice
+
+import (
+	"context"
+	"errors"
+)
+
+// Platform connects Instances to the Voice servers of one Voice platform.
+type Platform interface {
+	// NewIdentity generates a fresh identity for a new Instance.
+	NewIdentity(ctx context.Context) (Identity, error)
+	// Connect connects to a Voice server and returns once the server view
+	// is ready, with the Session in cfg.Channel if the server has it. It
+	// doesn't retry: a failed attempt returns its cause.
+	Connect(ctx context.Context, cfg Config) (Session, error)
+}
+
+// Identity is an Instance's identity on a Voice platform.
+type Identity struct {
+	// Secret is the exported identity, private key included. It is a secret:
+	// it never leaves the Host.
+	Secret string
+	// Public is what the Voice server shows of it, such as a TeamSpeak UID.
+	Public string
+}
+
+// Config is what a Session connects with.
+type Config struct {
+	// Identity is Identity.Secret.
+	Identity       string
+	Address        string
+	ServerPassword string
+	Nickname       string
+	// Channel is the path of the channel to join, its parents first,
+	// separated by "/". Empty means the server's default channel.
+	Channel         string
+	ChannelPassword string
+}
+
+// Channel is a channel on a Voice server.
+type Channel struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parentId,omitempty"`
+	Name     string `json:"name"`
+	// Path is the channel's name after its parents' names, separated by "/".
+	Path string `json:"path"`
+}
+
+// Session is one connection to a Voice server.
+type Session interface {
+	// Channel returns the channel the Session is in.
+	Channel() Channel
+	// Channels returns the server's channels in the order it shows them.
+	Channels() []Channel
+	// Move moves the Session to the channel with that ID.
+	Move(ctx context.Context, channelID, password string) error
+	// Done is closed when the Session has ended.
+	Done() <-chan struct{}
+	// Err says why the Session ended: nil after Disconnect.
+	Err() error
+	// Disconnect leaves the server cleanly, so no ghost session is left.
+	Disconnect(ctx context.Context) error
+}
+
+// Errors an adapter wraps its failures in, so that the Instance can decide
+// whether to try again without knowing the platform.
+var (
+	// ErrBanned is a ban. It is never retried.
+	ErrBanned = errors.New("banned from the Voice server")
+	// ErrKicked is a kick from the server, someone removing the Instance on
+	// purpose.
+	ErrKicked = errors.New("kicked from the Voice server")
+	// ErrRefused is a refusal that trying again won't fix, such as a wrong
+	// password or an address that can't be one.
+	ErrRefused = errors.New("refused by the Voice server")
+)
+
+// Permanent reports whether err is a failure that trying again won't fix.
+// Everything else, such as a timeout or a session the server hasn't reaped
+// yet, is worth another attempt after a pause.
+func Permanent(err error) bool {
+	return errors.Is(err, ErrBanned) || errors.Is(err, ErrKicked) || errors.Is(err, ErrRefused)
+}

@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/config"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/ts3"
 	"github.com/AckermannM/acoustic-bot/web"
 )
 
@@ -71,10 +73,26 @@ func serve() error {
 	}
 	defer db.Close()
 
+	instances := instance.NewManager(instance.Options{
+		Platform: ts3.Platform{Log: log},
+		Log:      log,
+		// An Instance that gave up, after a ban for example, stays
+		// disconnected after a restart too.
+		OnGiveUp: func(id int64, _ error) {
+			if err := db.SetInstanceConnected(context.Background(), id, false); err != nil {
+				log.Error("mark Instance disconnected", "instance", id, "err", err)
+			}
+		},
+	})
+	if err := resumeInstances(ctx, db, instances); err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: server.New(server.Options{
 			Store:     db,
+			Instances: instances,
 			UI:        web.UI(),
 			Version:   version,
 			SourceURL: cfg.SourceURL,
@@ -87,14 +105,35 @@ func serve() error {
 
 	select {
 	case err := <-errc:
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		instances.Shutdown(shutdownCtx)
 		return err
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
+	// Leave the Voice servers first: an Instance that just vanishes leaves
+	// a ghost session, and the restarted Host would meet error 521.
+	instances.Shutdown(shutdownCtx)
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	return nil
+}
+
+// resumeInstances connects the Instances that were connected when the Host
+// last stopped.
+func resumeInstances(ctx context.Context, db *store.Store, m *instance.Manager) error {
+	all, err := db.Instances(ctx)
+	if err != nil {
+		return fmt.Errorf("list Instances: %w", err)
+	}
+	for _, in := range all {
+		if in.Connected {
+			m.Connect(in.ID, instance.Config(in))
+		}
 	}
 	return nil
 }

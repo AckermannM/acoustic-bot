@@ -1,0 +1,362 @@
+// Package instance runs Instances: it connects each one to its Voice
+// server through the voice seam, keeps it connected and disconnects it
+// cleanly.
+package instance
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math/rand/v2"
+	"sync"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
+)
+
+// State is where an Instance's connection stands.
+type State string
+
+const (
+	Disconnected State = "disconnected"
+	Connecting   State = "connecting"
+	Connected    State = "connected"
+	Reconnecting State = "reconnecting"
+)
+
+// Status is an Instance's connection as of now.
+type Status struct {
+	State State `json:"state"`
+	// Channel is the channel the Instance is in while connected.
+	Channel *voice.Channel `json:"channel"`
+	// Error is why the last attempt failed or the connection ended, if it
+	// did on its own.
+	Error string `json:"error,omitempty"`
+}
+
+// Options configures a Manager.
+type Options struct {
+	Platform voice.Platform
+	Log      *slog.Logger
+	// Backoff is the pause before each new attempt; the zero value means
+	// DefaultBackoff.
+	Backoff Backoff
+	// OnGiveUp, if set, is called when an Instance stops trying after a
+	// failure that trying again won't fix, such as a ban.
+	OnGiveUp func(id int64, err error)
+}
+
+// Backoff is how long an Instance waits before attempt n+1 after n
+// consecutive failures: Initial, multiplied by Factor after each failure,
+// never more than Max, randomised by up to Jitter (a fraction) either way.
+//
+// A pause matters twice over on TeamSpeak: the server bans an IP that opens
+// several connections in quick succession, and it answers 521 ("too many
+// clones") for about a minute while a ghost session of the same identity
+// lingers.
+type Backoff struct {
+	Initial time.Duration
+	Max     time.Duration
+	Factor  float64
+	Jitter  float64
+}
+
+// DefaultBackoff starts at 2 s and doubles up to a minute, with 20 %
+// jitter so that Instances dropped together don't retry in lockstep.
+var DefaultBackoff = Backoff{Initial: 2 * time.Second, Max: time.Minute, Factor: 2, Jitter: 0.2}
+
+// Delay returns the pause after n consecutive failures, n >= 1.
+func (b Backoff) Delay(n int) time.Duration {
+	d := float64(b.Initial)
+	for i := 1; i < n && d < float64(b.Max); i++ {
+		d *= b.Factor
+	}
+	d = min(d, float64(b.Max))
+	if b.Jitter > 0 {
+		d *= 1 + b.Jitter*(2*rand.Float64()-1)
+	}
+	return time.Duration(d)
+}
+
+// AttemptTimeout bounds one attempt to connect, so that a server that
+// never answers shows up as a failure and is tried again.
+const AttemptTimeout = 30 * time.Second
+
+// Manager runs the Host's Instances, by Instance ID.
+type Manager struct {
+	o    Options
+	log  *slog.Logger
+	mu   sync.Mutex
+	runs map[int64]*run
+	// ended holds the last Status of Instances that stopped on their own.
+	ended map[int64]Status
+	// closed is set by Shutdown; nothing connects after it.
+	closed bool
+}
+
+// ErrNotConnected is returned for an Instance that isn't connected right
+// now.
+var ErrNotConnected = errors.New("the Instance isn't connected")
+
+// NewManager returns a Manager with no Instance running.
+func NewManager(o Options) *Manager {
+	log := o.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	if o.Backoff == (Backoff{}) {
+		o.Backoff = DefaultBackoff
+	}
+	return &Manager{o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{}}
+}
+
+// Config is what the Instance connects with.
+func Config(in store.Instance) voice.Config {
+	return voice.Config{
+		Identity:        in.Identity.Secret,
+		Address:         in.Settings.ServerAddress,
+		ServerPassword:  in.Settings.ServerPassword,
+		Nickname:        in.Settings.Nickname,
+		Channel:         in.Settings.Channel,
+		ChannelPassword: in.Settings.ChannelPassword,
+	}
+}
+
+// NewIdentity generates a fresh identity for a new Instance.
+func (m *Manager) NewIdentity(ctx context.Context) (voice.Identity, error) {
+	return m.o.Platform.NewIdentity(ctx)
+}
+
+// Connect starts connecting the Instance with cfg and keeps it connected
+// until Disconnect. It does nothing while the Instance is already running.
+func (m *Manager) Connect(id int64, cfg voice.Config) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.runs[id]; ok || m.closed {
+		return
+	}
+	delete(m.ended, id)
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &run{m: m, id: id, cfg: cfg, cancel: cancel, done: make(chan struct{}), status: Status{State: Connecting}}
+	m.runs[id] = r
+	go r.loop(ctx)
+}
+
+// Disconnect stops the Instance and waits until it has left its Voice
+// server, or until ctx ends. Disconnecting an Instance that isn't running
+// does nothing.
+func (m *Manager) Disconnect(ctx context.Context, id int64) error {
+	m.mu.Lock()
+	r, ok := m.runs[id]
+	delete(m.ended, id)
+	m.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	r.cancel()
+	select {
+	case <-r.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Move moves the connected Instance to the channel with that ID. Should
+// the connection drop, the Instance comes back to that channel.
+func (m *Manager) Move(ctx context.Context, id int64, channelID, password string) error {
+	r, s := m.session(id)
+	if s == nil {
+		return ErrNotConnected
+	}
+	if err := s.Move(ctx, channelID, password); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.cfg.Channel, r.cfg.ChannelPassword = s.Channel().Path, password
+	r.mu.Unlock()
+	return nil
+}
+
+// Channels returns the channels on the connected Instance's Voice server.
+func (m *Manager) Channels(id int64) ([]voice.Channel, error) {
+	_, s := m.session(id)
+	if s == nil {
+		return nil, ErrNotConnected
+	}
+	return s.Channels(), nil
+}
+
+// session returns the Instance's run and its live Session, if any.
+func (m *Manager) session(id int64) (*run, voice.Session) {
+	m.mu.Lock()
+	r, ok := m.runs[id]
+	m.mu.Unlock()
+	if !ok {
+		return nil, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r, r.session
+}
+
+// Status returns the Instance's connection status.
+func (m *Manager) Status(id int64) Status {
+	m.mu.Lock()
+	r, ok := m.runs[id]
+	ended, stopped := m.ended[id]
+	m.mu.Unlock()
+	if stopped {
+		return ended
+	}
+	if !ok {
+		return Status{State: Disconnected}
+	}
+	return r.getStatus()
+}
+
+// Shutdown disconnects every Instance cleanly and waits until they have
+// left their Voice servers, or until ctx ends.
+func (m *Manager) Shutdown(ctx context.Context) {
+	m.mu.Lock()
+	m.closed = true
+	runs := make([]*run, 0, len(m.runs))
+	for _, r := range m.runs {
+		runs = append(runs, r)
+	}
+	m.mu.Unlock()
+	for _, r := range runs {
+		r.cancel()
+	}
+	for _, r := range runs {
+		select {
+		case <-r.done:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// run is one running Instance: a loop that connects it and stays with it.
+type run struct {
+	m      *Manager
+	id     int64
+	cancel context.CancelFunc
+	done   chan struct{}
+
+	mu sync.Mutex
+	// cfg is what the next attempt connects with; Move changes its
+	// channel.
+	cfg     voice.Config
+	status  Status
+	session voice.Session
+}
+
+func (r *run) getStatus() Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.status
+	if r.session != nil {
+		ch := r.session.Channel()
+		st.Channel = &ch
+	}
+	return st
+}
+
+// errAttemptTimedOut is an attempt that took longer than AttemptTimeout.
+var errAttemptTimedOut = errors.New("the Voice server didn't answer in time")
+
+// errSessionEnded stands in for a Session that ended without a cause.
+var errSessionEnded = errors.New("the connection ended")
+
+// loop connects the Instance and reconnects it after each failure that
+// is worth another attempt, until the run is cancelled.
+func (r *run) loop(ctx context.Context) {
+	defer func() {
+		r.m.mu.Lock()
+		if r.m.runs[r.id] == r {
+			delete(r.m.runs, r.id)
+		}
+		r.m.mu.Unlock()
+		close(r.done)
+	}()
+	log := r.m.log.With("instance", r.id)
+	failures := 0
+	for {
+		connected, err := r.connectOnce(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if connected {
+			// It was connected until now, so this is a fresh failure.
+			failures = 0
+		}
+		failures++
+		if err == nil {
+			err = errSessionEnded
+		}
+		if voice.Permanent(err) {
+			r.giveUp(err)
+			return
+		}
+		delay := r.m.o.Backoff.Delay(failures)
+		log.Warn("Instance lost its connection; trying again", "err", err, "attempt", failures, "delay", delay)
+		r.setStatus(nil, Status{State: Reconnecting, Error: err.Error()})
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// connectOnce makes one attempt and, if it connects, stays with the Session
+// until it ends. It reports whether it connected, and why the attempt
+// failed or the Session ended: nil only for a Session that ended without a
+// cause, or when ctx ended.
+func (r *run) connectOnce(ctx context.Context) (bool, error) {
+	r.mu.Lock()
+	cfg := r.cfg
+	r.mu.Unlock()
+	attemptCtx, cancel := context.WithTimeoutCause(ctx, AttemptTimeout, errAttemptTimedOut)
+	s, err := r.m.o.Platform.Connect(attemptCtx, cfg)
+	cancel()
+	if err != nil {
+		if errors.Is(context.Cause(attemptCtx), errAttemptTimedOut) {
+			err = errAttemptTimedOut
+		}
+		return false, err
+	}
+	r.setStatus(s, Status{State: Connected})
+	select {
+	case <-s.Done():
+		return true, s.Err()
+	case <-ctx.Done():
+		_ = s.Disconnect(context.Background())
+		r.setStatus(nil, Status{State: Disconnected})
+		return true, nil
+	}
+}
+
+// giveUp stops the run for good after err.
+func (r *run) giveUp(err error) {
+	r.m.log.Error("Instance stopped trying to connect", "instance", r.id, "err", err)
+	st := Status{State: Disconnected, Error: err.Error()}
+	r.setStatus(nil, st)
+	r.m.mu.Lock()
+	if r.m.runs[r.id] == r {
+		delete(r.m.runs, r.id)
+		r.m.ended[r.id] = st
+	}
+	r.m.mu.Unlock()
+	if r.m.o.OnGiveUp != nil {
+		r.m.o.OnGiveUp(r.id, err)
+	}
+}
+
+func (r *run) setStatus(s voice.Session, st Status) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.session, r.status = s, st
+}
