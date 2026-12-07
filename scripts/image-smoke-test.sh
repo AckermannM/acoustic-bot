@@ -30,13 +30,13 @@ ffmpeg_encodes_opus() { run ffmpeg -hide_banner -encoders | grep -q libopus; }
 check "ffmpeg reports the LGPL" ffmpeg_reports_lgpl
 check "ffmpeg can encode Opus" ffmpeg_encodes_opus
 check "ffprobe runs" run ffprobe -hide_banner -version
-check "yt-dlp runs" run yt-dlp --version
 
 # --- yt-dlp at the pinned version -------------------------------------------
-want=$(sed -n 's/^yt-dlp==\([^ ]*\).*/\1/p' "$repo/docker/yt-dlp-requirements.txt")
-# The installed distribution's version, as pip pinned it: `yt-dlp --version`
-# zero-pads (2026.12.06) where PyPI normalises (2026.12.6).
-got=$(run /opt/yt-dlp/bin/python -c 'import importlib.metadata as m; print(m.version("yt-dlp"))')
+# yt-dlp zero-pads its version (2026.12.06) where the pin is normalised
+# (2026.12.6); compare them with leading zeros stripped.
+normalise() { awk -F. -v OFS=. '{ for (i = 1; i <= NF; i++) $i += 0; print }'; }
+want=$(sed -n 's/^yt-dlp==\([^ ]*\).*/\1/p' "$repo/docker/yt-dlp-requirements.txt" | normalise)
+got=$(run yt-dlp --version | normalise)
 if [ "$got" = "$want" ]; then pass "yt-dlp is the pinned $want"; else fail "yt-dlp is $got, want the pinned $want"; fi
 
 # --- Notices ----------------------------------------------------------------
