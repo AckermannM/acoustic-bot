@@ -1,2 +1,6 @@
 .sandbox/
 .claude/worktrees/
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+/data/

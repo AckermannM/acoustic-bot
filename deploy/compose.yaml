@@ -1,0 +1,45 @@
+# acoustic-bot behind an existing Traefik. See docs/deployment.md.
+#
+#   ACOUSTIC_BOT_HOSTNAME=music.example.org docker compose up -d
+#
+# Assumes Traefik is attached to the external network "traefik" and has a
+# "websecure" entrypoint and a "production" certificate resolver.
+
+services:
+  acoustic-bot:
+    image: ghcr.io/ackermannm/acoustic-bot:main
+    restart: unless-stopped
+    # Room for every Instance to leave its Voice server cleanly on shutdown.
+    stop_grace_period: 30s
+    environment:
+      # AGPL-3.0 §13: if you run modified code, point this at your source.
+      ACOUSTIC_BOT_SOURCE_URL: https://github.com/AckermannM/acoustic-bot
+      # Any ACOUSTIC_BOT_* setting can come from a secret instead: set
+      # ACOUSTIC_BOT_<NAME>_FILE to the mounted path, e.g.
+      #   ACOUSTIC_BOT_SOURCE_URL_FILE: /run/secrets/source_url
+    # secrets:
+    #   - source_url
+    volumes:
+      # All state: the database and, later, the Library's audio.
+      - data:/data
+    networks:
+      - traefik
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik
+      # The web UI and /api/v1 share one router.
+      traefik.http.routers.acoustic-bot.rule: Host(`${ACOUSTIC_BOT_HOSTNAME:?set ACOUSTIC_BOT_HOSTNAME}`)
+      traefik.http.routers.acoustic-bot.entrypoints: websecure
+      traefik.http.routers.acoustic-bot.tls.certresolver: production
+      traefik.http.services.acoustic-bot.loadbalancer.server.port: "8080"
+
+# secrets:
+#   source_url:
+#     file: ./secrets/source_url
+
+volumes:
+  data:
+
+networks:
+  traefik:
+    external: true

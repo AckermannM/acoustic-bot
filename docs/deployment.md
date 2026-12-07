@@ -1,0 +1,39 @@
+# Deploying acoustic-bot
+
+acoustic-bot ships as one Docker image, `ghcr.io/ackermannm/acoustic-bot`, for linux/amd64 and linux/arm64. It contains the Host with its web UI, an LGPL build of FFmpeg and yt-dlp from PyPI. The notices for all three are in `/usr/share/doc/acoustic-bot/` inside the image.
+
+## With Compose behind Traefik
+
+[`deploy/compose.yaml`](../deploy/compose.yaml) runs acoustic-bot behind an existing Traefik that has a `websecure` entrypoint and a `production` certificate resolver, on the external Docker network `traefik`:
+
+```sh
+cd deploy
+ACOUSTIC_BOT_HOSTNAME=music.example.org docker compose up -d
+```
+
+The web UI is served at `https://music.example.org/`, and the API at `https://music.example.org/api/v1/`. `GET /api/v1/health` returns `{"status":"ok"}` once the database answers. The image's Docker health check (`acoustic-bot healthcheck`) calls that endpoint.
+
+## Configuration
+
+Configuration comes from environment variables. You can also set any of them as `<NAME>_FILE`, pointing at a file that holds the value, which is how Docker and Compose secrets are mounted. Setting both `<NAME>` and `<NAME>_FILE` is an error.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ACOUSTIC_BOT_LISTEN` | `:8080` | Address the HTTP server listens on. |
+| `ACOUSTIC_BOT_DATA_DIR` | `/data` | The data volume. All state lives here. |
+| `ACOUSTIC_BOT_SOURCE_URL` | `https://github.com/AckermannM/acoustic-bot` | The source-code link shown in the web UI. AGPL-3.0 §13: **if you run modified code, point this at your modified source.** |
+
+## State and backups
+
+All state lives on the one data volume mounted at `/data`:
+
+- `acoustic-bot.db`, an SQLite database in WAL mode, plus its `-wal` and `-shm` files. Migrations run on every start, and acoustic-bot refuses to start on a database written by a newer release. To roll back, restore a backup.
+- Later, the Library's audio as opaque files named by their SHA-256 ([ADR-0002](adr/0002-third-party-terms-stance.md)).
+
+Back up the whole volume, either with the container stopped or after `sqlite3 /data/acoustic-bot.db ".backup /backup/acoustic-bot.db"`. Only one acoustic-bot may use a volume at a time.
+
+**Encrypt the disk and the backups.** acoustic-bot doesn't encrypt its data at rest ([ADR-0002](adr/0002-third-party-terms-stance.md)), so use disk or volume encryption on the machine that runs acoustic-bot (e.g. LUKS) and an encrypting backup tool (e.g. restic or Borg).
+
+## Third-party terms
+
+Some features sit against third-party terms (YouTube, Spotify, Deezer). acoustic-bot is self-hosted and non-commercial, and complying with those terms is the operator's responsibility. See [ADR-0002](adr/0002-third-party-terms-stance.md).

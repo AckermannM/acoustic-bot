@@ -1,0 +1,5 @@
+# yt-dlp from PyPI (Unlicense), not the GPLv3+ standalone binary (PRD 3.4).
+# Pinned with hashes; bump both when updating. Hashes: https://pypi.org/project/yt-dlp/#files
+yt-dlp==2026.12.6 \
+    --hash=sha256:68889fa4cd4a5fc89487cd0c53bb7e33ec1ec8213df249604a6a6bb7adde1992 \
+    --hash=sha256:3001cfa50c0f272c708a4c4b309fbfd0548334ae85b09d5488e338d878c62a75
