@@ -44,6 +44,9 @@ type Stats struct {
 	MaxLate time.Duration
 	// Dropped counts frames larger than MaxFrameSize, never sent.
 	Dropped int
+	// Stalls counts the times no frame was ready a frame after it was
+	// due while a source played.
+	Stalls int
 }
 
 // Player plays one source at a time through its encoder into whichever
@@ -327,6 +330,12 @@ func (p *Player) pace() {
 			case f = <-p.frames:
 				t.Stop()
 			case <-t.C:
+				p.mu.Lock()
+				if p.src != nil || p.tail > 0 {
+					// The encoder fell behind while there was audio.
+					p.stats.Stalls++
+				}
+				p.mu.Unlock()
 				p.endRun()
 				next = time.Time{}
 				continue
@@ -359,9 +368,14 @@ func (p *Player) send(f []byte, next time.Time) (time.Time, bool) {
 		if sink == nil {
 			return next, false
 		}
-		now := time.Now()
-		if waited || next.IsZero() || now.Sub(next) > FrameDuration {
-			next = now
+		// How late f is, against the schedule it was due on. A frame too
+		// late to catch up starts a new run, but still counts as late.
+		var late time.Duration
+		if !waited && !next.IsZero() {
+			late = time.Since(next)
+		}
+		if waited || next.IsZero() || late > FrameDuration {
+			next = time.Now()
 		}
 		if err := sink.SendOpus(f); err != nil {
 			if !failing {
@@ -374,7 +388,7 @@ func (p *Player) send(f []byte, next time.Time) (time.Time, bool) {
 			next = time.Time{}
 			continue
 		}
-		late := time.Since(next)
+		late = max(late, time.Since(next))
 		p.mu.Lock()
 		p.stats.Sent++
 		if late > lateThreshold {

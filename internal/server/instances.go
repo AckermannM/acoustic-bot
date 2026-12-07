@@ -393,6 +393,7 @@ func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, _ *caller) 
 	writeJSON(w, http.StatusOK, a.instanceInfo(in))
 }
 
+// stopInstance stops what the Instance plays.
 func (a *api) stopInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {

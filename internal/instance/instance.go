@@ -262,12 +262,7 @@ func (m *Manager) Stop(id int64) error {
 	if r == nil {
 		return ErrNotConnected
 	}
-	r.mu.Lock()
-	p := r.player
-	r.mu.Unlock()
-	if p != nil {
-		p.Stop()
-	}
+	r.withPlayer((*audio.Player).Stop)
 	return nil
 }
 
@@ -279,14 +274,8 @@ func (m *Manager) SetVolume(id int64, percent int) {
 	m.volumes[id] = percent
 	r := m.runs[id]
 	m.mu.Unlock()
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	p := r.player
-	r.mu.Unlock()
-	if p != nil {
-		p.SetVolume(gain(percent))
+	if r != nil {
+		r.withPlayer(func(p *audio.Player) { p.SetVolume(gain(percent)) })
 	}
 }
 
@@ -451,6 +440,16 @@ func (r *run) play(t Track) error {
 	}
 	r.player.Play(src, t)
 	return nil
+}
+
+// withPlayer calls f with the audio pipeline, if it has started.
+func (r *run) withPlayer(f func(*audio.Player)) {
+	r.mu.Lock()
+	p := r.player
+	r.mu.Unlock()
+	if p != nil {
+		f(p)
+	}
 }
 
 // stopPlayer ends the audio pipeline for good.

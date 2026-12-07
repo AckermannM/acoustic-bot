@@ -85,8 +85,17 @@ func TestFFmpegPlaysAFileInSmallFramesOnTime(t *testing.T) {
 	}
 	st := p.Stats()
 	t.Logf("stats: %+v", st)
-	if st.Late != 0 || st.Dropped != 0 {
-		t.Errorf("stats = %+v; want no frame more than 5 ms late and none dropped", st)
+	if st.Late != 0 || st.Dropped != 0 || st.Stalls != 0 {
+		t.Errorf("stats = %+v; want no frame more than 5 ms late, none dropped, no stall", st)
+	}
+	// Against the clock: frame n goes out within 5 ms of the first frame
+	// plus n × 20 ms.
+	start := fs[0].At
+	for i, f := range fs {
+		due := start.Add(time.Duration(i) * audio.FrameDuration)
+		if late := f.At.Sub(due); late > 5*time.Millisecond || late < -time.Millisecond {
+			t.Fatalf("frame %d went out %s off its due time", i, late)
+		}
 	}
 }
 

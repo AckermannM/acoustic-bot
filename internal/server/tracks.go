@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -96,8 +97,8 @@ func (a *api) uploadTracks(w http.ResponseWriter, r *http.Request, c *caller) {
 
 // addTrack stores one uploaded file and adds its Track, or answers with
 // what went wrong.
-func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, part io.Reader) (store.Track, bool) {
-	name := baseName(part)
+func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, part *multipart.Part) (store.Track, bool) {
+	name := baseName(part.FileName())
 	staged, err := a.o.Blobs.Stage(part)
 	if err != nil {
 		uploadError(w, r, err)
@@ -139,14 +140,8 @@ func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, part i
 	return t, true
 }
 
-// baseName returns the file name a multipart part was sent with, without
-// any directory.
-func baseName(part io.Reader) string {
-	p, ok := part.(interface{ FileName() string })
-	if !ok {
-		return ""
-	}
-	name := p.FileName()
+// baseName returns an uploaded file's name without any directory.
+func baseName(name string) string {
 	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 		name = name[i+1:]
 	}
