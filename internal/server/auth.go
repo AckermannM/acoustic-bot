@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,10 +29,14 @@ const (
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
 
 // need is what an endpoint asks of its caller: nothing (public), a session,
-// or a session whose User holds a Permission.
+// or a session whose User holds one of some Permissions, on the Host or on
+// the Instance the path names.
 type need struct {
 	signedIn bool
-	perm     access.Permission
+	perms    []access.Permission
+	// onInstance checks perms on the Instance named by the path's {id},
+	// so Grants for that Instance count.
+	onInstance bool
 }
 
 var (
@@ -37,12 +44,27 @@ var (
 	signedIn = need{signedIn: true}
 )
 
-func requires(p access.Permission) need { return need{signedIn: true, perm: p} }
+// requires asks for a session whose User holds any of ps on the Host.
+func requires(ps ...access.Permission) need { return need{signedIn: true, perms: ps} }
+
+// onInstance asks for a session whose User holds p on the Instance the
+// path's {id} names.
+func onInstance(p access.Permission) need {
+	return need{signedIn: true, perms: []access.Permission{p}, onInstance: true}
+}
 
 func (n need) String() string {
 	switch {
-	case n.perm != "":
-		return string(n.perm)
+	case len(n.perms) > 0:
+		names := make([]string, len(n.perms))
+		for i, p := range n.perms {
+			names[i] = string(p)
+		}
+		s := strings.Join(names, " or ")
+		if n.onInstance {
+			s += " on the Instance"
+		}
+		return s
 	case n.signedIn:
 		return "signed-in"
 	default:
@@ -52,8 +74,33 @@ func (n need) String() string {
 
 // caller is the signed-in User making a request.
 type caller struct {
-	user  store.User
+	user   store.User
+	policy access.Policy
+	// perms are the User's Permissions on the Host.
 	perms access.Set
+}
+
+// principal is the caller as the Policy sees them. The web UI doesn't know
+// which server groups a User is in: that needs a linked Voice identity
+// and is worked out in voice-server chat.
+func (c *caller) principal() access.Principal {
+	return access.Principal{Owner: c.user.Owner, User: c.user.ID}
+}
+
+// on returns the caller's Permissions on in.
+func (c *caller) on(in store.Instance) access.Set {
+	return c.policy.On(c.principal(), access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress})
+}
+
+// callerFor looks up what u may do.
+func (a *api) callerFor(ctx context.Context, u store.User) (*caller, error) {
+	p, err := a.o.Store.Policy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := &caller{user: u, policy: p}
+	c.perms = p.Host(c.principal())
+	return c, nil
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, c *caller)
@@ -82,8 +129,21 @@ func (a *api) guard(rt route) http.Handler {
 			internalError(w, r, "look up session", err)
 			return
 		}
-		if rt.need.perm != "" && !c.perms.Has(rt.need.perm) {
-			writeError(w, http.StatusForbidden, "You lack the Permission "+string(rt.need.perm)+".")
+		perms := c.perms
+		if rt.need.onInstance {
+			// An unknown Instance is checked against the Host-wide
+			// Permissions, so a refusal doesn't tell whether it exists.
+			in, err := a.pathInstance(r)
+			switch {
+			case err == nil:
+				perms = c.on(in)
+			case !errors.Is(err, store.ErrNotFound):
+				internalError(w, r, "look up Instance", err)
+				return
+			}
+		}
+		if len(rt.need.perms) > 0 && !slices.ContainsFunc(rt.need.perms, perms.Has) {
+			writeError(w, http.StatusForbidden, "You lack the Permission "+rt.need.String()+".")
 			return
 		}
 		rt.h(w, r, c)
@@ -101,11 +161,7 @@ func (a *api) caller(r *http.Request) (*caller, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &caller{user: u, perms: effective(u)}, nil
-}
-
-func effective(u store.User) access.Set {
-	return access.Effective(access.Principal{Owner: u.Owner})
+	return a.callerFor(r.Context(), u)
 }
 
 type credentials struct {
@@ -124,10 +180,10 @@ type sessionInfo struct {
 	Permissions []access.Permission `json:"permissions"`
 }
 
-func newSessionInfo(u store.User) sessionInfo {
+func newSessionInfo(c *caller) sessionInfo {
 	return sessionInfo{
-		User:        sessionUser{ID: u.ID, Username: u.Username, Owner: u.Owner},
-		Permissions: effective(u).List(),
+		User:        sessionUser{ID: c.user.ID, Username: c.user.Username, Owner: c.user.Owner},
+		Permissions: c.perms.List(),
 	}
 }
 
@@ -147,17 +203,8 @@ func (a *api) setup(w http.ResponseWriter, r *http.Request, _ *caller) {
 	if !ok {
 		return
 	}
-	if !usernamePattern.MatchString(creds.Username) {
-		writeError(w, http.StatusBadRequest, "A username is 1 to 32 letters, digits, dots, dashes or underscores.")
-		return
-	}
-	if len(creds.Password) < minPasswordLen {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("A password has at least %d characters.", minPasswordLen))
-		return
-	}
-	hash, err := password.Hash(creds.Password)
-	if err != nil {
-		internalError(w, r, "hash password", err)
+	hash, ok := newCredentials(w, r, creds)
+	if !ok {
 		return
 	}
 	u, err := a.o.Store.CreateFirstOwner(r.Context(), creds.Username, hash, time.Now())
@@ -210,7 +257,7 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request, _ *caller) {
 }
 
 func (a *api) session(w http.ResponseWriter, _ *http.Request, c *caller) {
-	writeJSON(w, http.StatusOK, newSessionInfo(c.user))
+	writeJSON(w, http.StatusOK, newSessionInfo(c))
 }
 
 // signOut ends the caller's session, if any, and clears the cookie. It is
@@ -233,8 +280,13 @@ func (a *api) startSession(w http.ResponseWriter, r *http.Request, u store.User,
 		internalError(w, r, "create session", err)
 		return
 	}
+	c, err := a.callerFor(r.Context(), u)
+	if err != nil {
+		internalError(w, r, "look up Permissions", err)
+		return
+	}
 	setSessionCookie(w, r, token, int(sessionLifetime/time.Second))
-	writeJSON(w, status, newSessionInfo(u))
+	writeJSON(w, status, newSessionInfo(c))
 }
 
 // setSessionCookie sets the session cookie, or clears it for maxAge < 0.
@@ -250,6 +302,25 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxA
 		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
 		SameSite: http.SameSiteStrictMode,
 	})
+}
+
+// newCredentials checks the username and password for a new User and
+// hashes the password, or answers 400.
+func newCredentials(w http.ResponseWriter, r *http.Request, creds credentials) (hash string, ok bool) {
+	if !usernamePattern.MatchString(creds.Username) {
+		writeError(w, http.StatusBadRequest, "A username is 1 to 32 letters, digits, dots, dashes or underscores.")
+		return "", false
+	}
+	if len(creds.Password) < minPasswordLen {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("A password has at least %d characters.", minPasswordLen))
+		return "", false
+	}
+	hash, err := password.Hash(creds.Password)
+	if err != nil {
+		internalError(w, r, "hash password", err)
+		return "", false
+	}
+	return hash, true
 }
 
 func readCredentials(w http.ResponseWriter, r *http.Request) (credentials, bool) {

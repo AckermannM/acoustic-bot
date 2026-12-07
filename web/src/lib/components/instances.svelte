@@ -22,7 +22,10 @@
   } from "$lib/api";
 
   let { permissions, tracks = [] }: { permissions: string[]; tracks?: Track[] } = $props();
+  // Host-wide Permissions, and those on one Instance, where Grants for that
+  // Instance count too.
   const can = (p: string) => permissions.includes(p);
+  const canOn = (i: Instance, p: string) => i.permissions.includes(p);
 
   let instances = $state<Instance[] | null>(null);
   let error = $state<string | null>(null);
@@ -183,7 +186,7 @@
           </dl>
         {/if}
 
-        {#if can("playback.control") && i.status.state !== "disconnected"}
+        {#if canOn(i, "playback.control") && i.status.state !== "disconnected"}
           <div class="grid gap-2 text-sm">
             <p>
               {#if i.status.playing}
@@ -278,7 +281,7 @@
         {/if}
       </Card.Content>
       <Card.Footer class="flex flex-wrap gap-2">
-        {#if can("instance.connect")}
+        {#if canOn(i, "instance.connect")}
           {#if i.status.state === "disconnected"}
             <Button size="sm" onclick={() => act(() => connectInstance(i.id))}>Connect</Button>
           {:else}
@@ -290,7 +293,7 @@
             <Button size="sm" variant="outline" onclick={() => startMove(i)}>Move</Button>
           {/if}
         {/if}
-        {#if can("instance.settings") && editing !== i.id}
+        {#if canOn(i, "instance.settings") && editing !== i.id}
           <Button size="sm" variant="outline" onclick={() => (editing = i.id)}>Edit</Button>
         {/if}
         {#if can("instances.manage")}
