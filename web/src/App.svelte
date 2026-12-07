@@ -1,14 +1,12 @@
 <script lang="ts">
-  import { getAbout, type About } from "./lib/api";
+  import { ModeWatcher } from "mode-watcher";
+  import ThemeMenu from "$lib/components/theme-menu.svelte";
+  import { getAbout, type About } from "$lib/api";
 
   // Shown only while /api/v1/about is unreachable, so the source link
   // (AGPL-3.0 §13) never disappears. Keep in step with
   // config.DefaultSourceURL.
   const upstreamSourceUrl = "https://github.com/AckermannM/acoustic-bot";
-  import { applyTheme, loadTheme, type Theme } from "./lib/theme";
-
-  let theme = $state<Theme>(loadTheme());
-  $effect(() => applyTheme(theme));
 
   let about = $state<About | null>(null);
   let error = $state<string | null>(null);
@@ -18,105 +16,33 @@
   );
 </script>
 
-<div class="shell">
-  <header>
-    <span class="brand">acoustic-bot</span>
-    <label>
-      <span class="visually-hidden">Theme</span>
-      <select bind:value={theme} aria-label="Theme">
-        <option value="system">System theme</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
+<ModeWatcher />
+
+<div class="grid min-h-svh grid-rows-[auto_1fr_auto]">
+  <header class="flex items-center justify-between border-b px-4 py-2">
+    <span class="font-semibold">acoustic-bot</span>
+    <ThemeMenu />
   </header>
 
-  <main>
+  <main class="mx-auto w-full max-w-5xl px-4 py-6">
     {#if error}
-      <p class="error" role="alert">The Host isn't answering: {error}</p>
+      <p class="text-destructive" role="alert">The Host isn't answering: {error}</p>
     {:else}
-      <p class="muted">Nothing here yet. The Library, Playlists and Instances will live here.</p>
+      <p class="text-muted-foreground">
+        Nothing here yet. The Library, Playlists and Instances will live here.
+      </p>
     {/if}
   </main>
 
-  <footer>
+  <footer class="flex flex-wrap items-center gap-2 border-t px-4 py-3 text-sm text-muted-foreground">
     {#if about}
       <span>{about.name} {about.version}</span>
       <span aria-hidden="true">·</span>
       <span>{about.licence}</span>
       <span aria-hidden="true">·</span>
-      <a href={about.sourceUrl} rel="noopener noreferrer">Source code</a>
+      <a class="underline-offset-4 hover:underline" href={about.sourceUrl} rel="noopener noreferrer">Source code</a>
     {:else if error}
-      <a href={upstreamSourceUrl} rel="noopener noreferrer">Source code</a>
+      <a class="underline-offset-4 hover:underline" href={upstreamSourceUrl} rel="noopener noreferrer">Source code</a>
     {/if}
   </footer>
 </div>
-
-<style>
-  .shell {
-    display: grid;
-    grid-template-rows: auto 1fr auto;
-    min-height: 100vh;
-  }
-
-  header,
-  footer {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1rem;
-    background: var(--surface);
-    border-color: var(--border);
-    border-style: solid;
-    border-width: 0;
-  }
-
-  header {
-    justify-content: space-between;
-    border-bottom-width: 1px;
-  }
-
-  footer {
-    flex-wrap: wrap;
-    border-top-width: 1px;
-    color: var(--muted);
-    font-size: 0.875rem;
-  }
-
-  .brand {
-    font-weight: 600;
-  }
-
-  select {
-    font: inherit;
-    color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.25rem 0.5rem;
-  }
-
-  main {
-    padding: 1.5rem 1rem;
-    max-width: 60rem;
-    width: 100%;
-    margin: 0 auto;
-  }
-
-  .muted {
-    color: var(--muted);
-  }
-
-  .error {
-    color: var(--error);
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-</style>

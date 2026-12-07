@@ -21,6 +21,10 @@ LGPL-2.1 LGPL-2.1-only LGPL-2.1-or-later LGPL-3.0 LGPL-3.0-only LGPL-3.0-or-late
 GPL-2.0-or-later GPL-3.0 GPL-3.0-only GPL-3.0-or-later
 AGPL-3.0 AGPL-3.0-only AGPL-3.0-or-later"
 
+# Allowed for fonts only (scripts/web-licences.mjs): a font ships alongside
+# the program as a separate work. The image ships the OFL text with it.
+fonts_allowed="OFL-1.1"
+
 echo "== Go modules"
 go run github.com/google/go-licenses/v2@v2.0.1 check ./... \
 	--ignore github.com/AckermannM/acoustic-bot \
@@ -29,4 +33,4 @@ go run github.com/google/go-licenses/v2@v2.0.1 check ./... \
 echo "== npm packages in the web UI"
 # shellcheck disable=SC2086 # split the list into arguments
 (cd web && pnpm licenses list --prod --json) |
-	node scripts/web-licences.mjs $allowed
+	node scripts/web-licences.mjs $allowed $(printf 'font:%s ' $fonts_allowed)

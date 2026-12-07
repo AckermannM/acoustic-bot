@@ -4,14 +4,24 @@
 // allow-list exactly, so "GPL-2.0-only AND MIT" fails even though MIT is
 // allowed.
 //
-// usage: pnpm licenses list --prod --json | node scripts/web-licences.mjs ID [ID...]
+// Licences given as font:ID are allowed only for font packages (@fontsource):
+// a font is a separate work shipped alongside the program, not combined with
+// its code.
+//
+// usage: pnpm licenses list --prod --json | node scripts/web-licences.mjs ID [ID...] [font:ID...]
 import { readFileSync } from "node:fs";
 
-const allowed = new Set(process.argv.slice(2));
+const args = process.argv.slice(2);
+const codeLicences = new Set(args.filter((a) => !a.startsWith("font:")));
+const fontLicences = new Set([
+  ...codeLicences,
+  ...args.filter((a) => a.startsWith("font:")).map((a) => a.slice("font:".length)),
+]);
+const isFont = (name) => /^@fontsource(-variable)?\//.test(name);
 // pnpm groups packages by licence: { "MIT": [{ name, versions, license }] }.
 const groups = JSON.parse(readFileSync(0, "utf8"));
 
-function permitted(expression) {
+function permitted(expression, allowed) {
   const tokens = expression.replace(/[()]/g, " $& ").trim().split(/\s+/);
   let i = 0;
   const or = () => {
@@ -39,7 +49,7 @@ let failed = false;
 for (const [group, packages] of Object.entries(groups)) {
   for (const p of packages) {
     const licence = p.license ?? group;
-    const ok = permitted(licence);
+    const ok = permitted(licence, isFont(p.name) ? fontLicences : codeLicences);
     console.log(`${ok ? "ok  " : "FAIL"}  ${p.name}@${p.versions.join(",")}: ${licence}`);
     if (!ok) failed = true;
   }

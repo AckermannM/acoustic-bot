@@ -41,7 +41,7 @@ if [ "$got" = "$want" ]; then pass "yt-dlp is the pinned $want"; else fail "yt-d
 
 # --- Notices ----------------------------------------------------------------
 ffmpeg_version=$(sed -n 's/^ARG FFMPEG_VERSION=//p' "$repo/Dockerfile")
-for f in LICENSE NOTICE ffmpeg/COPYING.LGPLv2.1 ffmpeg/LICENSE.md ffmpeg/SOURCE "ffmpeg/ffmpeg-$ffmpeg_version.tar.xz" yt-dlp/LICENSE yt-dlp/VERSION; do
+for f in LICENSE NOTICE ffmpeg/COPYING.LGPLv2.1 ffmpeg/LICENSE.md ffmpeg/SOURCE "ffmpeg/ffmpeg-$ffmpeg_version.tar.xz" yt-dlp/LICENSE yt-dlp/VERSION fonts/Inter-OFL.txt; do
 	check "ships /usr/share/doc/acoustic-bot/$f" run test -s "/usr/share/doc/acoustic-bot/$f"
 done
 

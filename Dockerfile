@@ -19,7 +19,10 @@ RUN corepack enable
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN pnpm run build
+# The bundled Inter font is OFL-1.1, whose text must ship with it.
+RUN pnpm run build \
+    && mkdir -p /out/notice \
+    && cp -L node_modules/@fontsource-variable/inter/LICENSE /out/notice/Inter-OFL.txt
 
 # --- Go binary --------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS go
@@ -94,6 +97,7 @@ COPY --from=go /out/acoustic-bot /usr/local/bin/acoustic-bot
 COPY LICENSE docker/NOTICE /usr/share/doc/acoustic-bot/
 COPY --from=ffmpeg /opt/notice/ /usr/share/doc/acoustic-bot/ffmpeg/
 COPY --from=ytdlp /opt/notice/ /usr/share/doc/acoustic-bot/yt-dlp/
+COPY --from=web /out/notice/ /usr/share/doc/acoustic-bot/fonts/
 
 USER acoustic
 ENV ACOUSTIC_BOT_DATA_DIR=/data \
