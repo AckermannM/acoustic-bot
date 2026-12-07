@@ -11,6 +11,7 @@
     getAbout,
     getSession,
     getSetupRequired,
+    onForbidden,
     signOut,
     type About,
     type Session,
@@ -51,6 +52,12 @@
     session = s;
   }
   loadSession().catch(showError);
+
+  // Grants change while a User is signed in, their own included: reload
+  // what they may do when the Host refuses something, so the UI stops
+  // offering it.
+  const reloadSession = () => loadSession().catch(showError);
+  onForbidden(reloadSession);
 
   async function doSignOut() {
     try {
@@ -101,7 +108,7 @@
       {#if view === "users" && session.permissions.includes("users.manage")}
         <Users {session} />
       {:else if view === "roles" && session.permissions.includes("roles.manage")}
-        <Roles />
+        <Roles {session} onChanged={reloadSession} />
       {:else}
         <div class="grid gap-10">
           <Instances permissions={session.permissions} {tracks} />

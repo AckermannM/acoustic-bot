@@ -22,6 +22,16 @@ export class ApiError extends Error {
   }
 }
 
+// Told when the Host refuses a request for lack of a Permission, which
+// means the User's Permissions changed since the session was loaded.
+const forbiddenListeners = new Set<() => void>();
+
+/** Calls f whenever the Host answers 403; returns a function that stops it. */
+export function onForbidden(f: () => void) {
+  forbiddenListeners.add(f);
+  return () => forbiddenListeners.delete(f);
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   // A FormData body goes as multipart/form-data; fetch sets its boundary.
   const form = body instanceof FormData;
@@ -41,6 +51,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     } catch {
       // not JSON: keep the status line
     }
+    if (res.status === 403) forbiddenListeners.forEach((f) => f());
     throw new ApiError(res.status, message);
   }
   if (res.status === 204) return undefined as T;

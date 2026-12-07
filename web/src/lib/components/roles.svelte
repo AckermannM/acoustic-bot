@@ -20,6 +20,7 @@
     type Instance,
     type PermissionInfo,
     type Role,
+    type Session,
     type Subject,
     type User,
   } from "$lib/api";
@@ -87,6 +88,10 @@
     { title: "Companion Apps", perms: [["companion.authorise", "Authorise my own"]] },
   ];
 
+  // onChanged runs after every change, since it may change what the
+  // signed-in User may do.
+  let { session, onChanged }: { session: Session; onChanged: () => void } = $props();
+
   let catalogue = $state<PermissionInfo[]>([]);
   let roles = $state<Role[]>([]);
   let grants = $state<Grant[]>([]);
@@ -129,7 +134,21 @@
     } catch (e) {
       show(e);
     }
+    onChanged();
     await refresh();
+  }
+
+  function removeGrant(g: Grant) {
+    const own = g.subject.kind === "user" && g.subject.userId === session.user.id;
+    if (
+      own &&
+      !session.user.owner &&
+      !window.confirm(
+        `Remove your own ${roleName(g.roleId)} Grant? You may lose access to this page.`,
+      )
+    )
+      return;
+    act(() => deleteGrant(g.id));
   }
 
   function saveRole(e: SubmitEvent) {
@@ -397,7 +416,7 @@
                 size="sm"
                 variant="ghost"
                 class="text-destructive"
-                onclick={() => act(() => deleteGrant(g.id))}
+                onclick={() => removeGrant(g)}
               >
                 Remove
               </Button>
