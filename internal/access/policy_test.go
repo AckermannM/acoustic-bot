@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	dj       = 1
+	curator  = 1
 	listener = 2
 	guest    = 3
 	admin    = 4
@@ -22,7 +22,7 @@ var lobby = access.Instance{ID: 100, VoiceServer: "ts.example.org"}
 func policy(grants ...access.Grant) access.Policy {
 	return access.Policy{
 		Roles: []access.Role{
-			{ID: dj, Name: "DJ", Permissions: []access.Permission{access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.QueueAdd}},
+			{ID: curator, Name: "Curator", Permissions: []access.Permission{access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.QueueAdd}},
 			{ID: listener, Name: "Listener", Permissions: []access.Permission{access.LibraryView, access.QueueAdd}},
 			{ID: guest, Name: "Guest", Permissions: []access.Permission{access.QueueAdd}},
 			{ID: admin, Name: "Admin", Permissions: access.Catalogue()},
@@ -54,7 +54,7 @@ func assertExactly(t *testing.T, got access.Set, want ...access.Permission) {
 }
 
 func TestAHostWideGrantGivesAUserItsRolesPermissionsOnTheHost(t *testing.T) {
-	p := policy(toUser(dj, alice, 0))
+	p := policy(toUser(curator, alice, 0))
 	assertExactly(t, p.Host(access.Principal{User: alice}),
 		access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.QueueAdd)
 	assertExactly(t, p.Host(access.Principal{User: bob}))
@@ -63,10 +63,10 @@ func TestAHostWideGrantGivesAUserItsRolesPermissionsOnTheHost(t *testing.T) {
 func TestOnAnInstanceAUserHoldsTheUnionOfHostWideAndThatInstancesGrants(t *testing.T) {
 	p := policy(
 		toUser(listener, alice, 0),
-		toUser(dj, alice, lobby.ID),
+		toUser(curator, alice, lobby.ID),
 		toUser(admin, alice, 999), // another Instance
 	)
-	// DJ on the lobby adds only its Instance-level Permissions:
+	// Curator on the lobby adds only its Instance-level Permissions:
 	// PlaybackControl, not LibraryAdd.
 	assertExactly(t, p.On(access.Principal{User: alice}, lobby),
 		access.LibraryView, access.QueueAdd, access.PlaybackControl)
@@ -96,7 +96,7 @@ func TestAnOwnerHoldsEveryPermissionOnEveryInstance(t *testing.T) {
 }
 
 func TestAServerGroupGrantAppliesOnlyOnItsVoiceServer(t *testing.T) {
-	p := policy(toGroup(dj, "TS.example.org:9987", 7, 0))
+	p := policy(toGroup(curator, "TS.example.org:9987", 7, 0))
 	inGroup := access.Principal{User: alice, ServerGroups: []int64{6, 7}}
 
 	// "TS.example.org:9987" and "ts.example.org" name the same Voice server.
@@ -109,7 +109,7 @@ func TestAServerGroupGrantAppliesOnlyOnItsVoiceServer(t *testing.T) {
 }
 
 func TestAnInstanceScopedServerGroupGrantAppliesOnlyOnThatInstance(t *testing.T) {
-	p := policy(toGroup(dj, "ts.example.org", 7, lobby.ID))
+	p := policy(toGroup(curator, "ts.example.org", 7, lobby.ID))
 	inGroup := access.Principal{ServerGroups: []int64{7}}
 	assertExactly(t, p.On(inGroup, lobby), access.PlaybackControl, access.QueueAdd)
 	assertExactly(t, p.On(inGroup, access.Instance{ID: 101, VoiceServer: "ts.example.org"}))
@@ -119,7 +119,7 @@ func TestSomeoneWhoIsNeitherAUserNorInAGrantedServerGroupIsAGuest(t *testing.T) 
 	p := policy(
 		toGuests(guest, 0),
 		toGuests(listener, lobby.ID),
-		toGroup(dj, "ts.example.org", 7, 0),
+		toGroup(curator, "ts.example.org", 7, 0),
 	)
 	stranger := access.Principal{ServerGroups: []int64{8}}
 	assertExactly(t, p.On(stranger, lobby), access.QueueAdd)

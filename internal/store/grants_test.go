@@ -28,14 +28,14 @@ func TestGrantsAreSavedAndDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := createInstance(t, s)
-	dj := roleNamed(t, s, "DJ")
+	curator := roleNamed(t, s, "Curator")
 
-	toAlice, err := s.CreateGrant(ctx, access.Grant{Role: dj.ID, Subject: access.Subject{Kind: access.SubjectUser, User: alice.ID}}, now)
+	toAlice, err := s.CreateGrant(ctx, access.Grant{Role: curator.ID, Subject: access.Subject{Kind: access.SubjectUser, User: alice.ID}}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	toGroup, err := s.CreateGrant(ctx, access.Grant{
-		Role:     dj.ID,
+		Role:     curator.ID,
 		Subject:  access.Subject{Kind: access.SubjectServerGroup, VoiceServer: "TS.Example.org", ServerGroup: 7},
 		Instance: in.ID,
 	}, now)
@@ -45,7 +45,7 @@ func TestGrantsAreSavedAndDeleted(t *testing.T) {
 	if toGroup.Subject.VoiceServer != "ts.example.org:9987" {
 		t.Errorf("Voice server saved as %q, want it normalised", toGroup.Subject.VoiceServer)
 	}
-	if _, err := s.CreateGrant(ctx, access.Grant{Role: dj.ID, Subject: access.Subject{Kind: access.SubjectUser, User: alice.ID}}, now); !errors.Is(err, store.ErrGrantExists) {
+	if _, err := s.CreateGrant(ctx, access.Grant{Role: curator.ID, Subject: access.Subject{Kind: access.SubjectUser, User: alice.ID}}, now); !errors.Is(err, store.ErrGrantExists) {
 		t.Errorf("the same Grant twice: err = %v, want ErrGrantExists", err)
 	}
 
@@ -68,11 +68,11 @@ func TestGrantsAreSavedAndDeleted(t *testing.T) {
 func TestAGrantMustNameSomethingThatExists(t *testing.T) {
 	ctx := t.Context()
 	s := openStore(t)
-	dj := roleNamed(t, s, "DJ")
+	curator := roleNamed(t, s, "Curator")
 	for name, g := range map[string]access.Grant{
 		"unknown Role":     {Role: 999, Subject: access.Subject{Kind: access.SubjectGuests}},
-		"unknown User":     {Role: dj.ID, Subject: access.Subject{Kind: access.SubjectUser, User: 999}},
-		"unknown Instance": {Role: dj.ID, Subject: access.Subject{Kind: access.SubjectGuests}, Instance: 999},
+		"unknown User":     {Role: curator.ID, Subject: access.Subject{Kind: access.SubjectUser, User: 999}},
+		"unknown Instance": {Role: curator.ID, Subject: access.Subject{Kind: access.SubjectGuests}, Instance: 999},
 	} {
 		if _, err := s.CreateGrant(ctx, g, now); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("%s: err = %v, want ErrNotFound", name, err)
@@ -82,8 +82,8 @@ func TestAGrantMustNameSomethingThatExists(t *testing.T) {
 
 func TestAServerGroupGrantNeedsAVoiceServer(t *testing.T) {
 	s := openStore(t)
-	dj := roleNamed(t, s, "DJ")
-	_, err := s.CreateGrant(t.Context(), access.Grant{Role: dj.ID, Subject: access.Subject{Kind: access.SubjectServerGroup, ServerGroup: 7}}, now)
+	curator := roleNamed(t, s, "Curator")
+	_, err := s.CreateGrant(t.Context(), access.Grant{Role: curator.ID, Subject: access.Subject{Kind: access.SubjectServerGroup, ServerGroup: 7}}, now)
 	if !errors.Is(err, store.ErrNoVoiceServer) {
 		t.Errorf("err = %v, want ErrNoVoiceServer", err)
 	}
@@ -102,11 +102,11 @@ func TestGrantsGoWithTheirRoleUserOrInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dj := roleNamed(t, s, "DJ")
+	curator := roleNamed(t, s, "Curator")
 	for _, g := range []access.Grant{
 		{Role: mod.ID, Subject: access.Subject{Kind: access.SubjectUser, User: owner.ID}},
-		{Role: dj.ID, Subject: access.Subject{Kind: access.SubjectUser, User: bob.ID}},
-		{Role: dj.ID, Subject: access.Subject{Kind: access.SubjectGuests}, Instance: in.ID},
+		{Role: curator.ID, Subject: access.Subject{Kind: access.SubjectUser, User: bob.ID}},
+		{Role: curator.ID, Subject: access.Subject{Kind: access.SubjectGuests}, Instance: in.ID},
 	} {
 		if _, err := s.CreateGrant(ctx, g, now); err != nil {
 			t.Fatal(err)

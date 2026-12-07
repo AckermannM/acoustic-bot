@@ -25,7 +25,7 @@ func TestAFreshHostHasTheFourShippedRoles(t *testing.T) {
 	// source link" are chat commands open to everyone, not Permissions.
 	want := map[string][]access.Permission{
 		"Admin": access.Catalogue(),
-		"DJ": {
+		"Curator": {
 			access.LibraryView, access.LibraryAdd, access.LibraryEditOwn, access.LibraryDeleteOwn,
 			access.PlaylistsCreate, access.PlaylistsEditOwn, access.PlaylistsDeleteOwn,
 			access.PlaybackControl, access.QueueAdd, access.QueueAddFront, access.QueueManageOwn, access.QueueManageAny, access.PlaySound,
@@ -58,19 +58,19 @@ func TestAFreshHostHasTheFourShippedRoles(t *testing.T) {
 func TestAShippedRoleCanBeEditedButNotDeleted(t *testing.T) {
 	ctx := t.Context()
 	s := openStore(t)
-	dj := roleNamed(t, s, "DJ")
+	curator := roleNamed(t, s, "Curator")
 
-	edited, err := s.UpdateRole(ctx, dj.ID, "Selector", []access.Permission{access.LibraryView})
+	edited, err := s.UpdateRole(ctx, curator.ID, "Programmer", []access.Permission{access.LibraryView})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if edited.Name != "Selector" || !slices.Equal(edited.Permissions, []access.Permission{access.LibraryView}) || edited.Shipped != dj.Shipped {
+	if edited.Name != "Programmer" || !slices.Equal(edited.Permissions, []access.Permission{access.LibraryView}) || edited.Shipped != curator.Shipped {
 		t.Errorf("edited Role = %+v", edited)
 	}
-	if err := s.DeleteRole(ctx, dj.ID); !errors.Is(err, store.ErrShippedRole) {
-		t.Errorf("DeleteRole(DJ): err = %v, want ErrShippedRole", err)
+	if err := s.DeleteRole(ctx, curator.ID); !errors.Is(err, store.ErrShippedRole) {
+		t.Errorf("DeleteRole(Curator): err = %v, want ErrShippedRole", err)
 	}
-	if got, err := s.Role(ctx, dj.ID); err != nil || got.Name != "Selector" {
+	if got, err := s.Role(ctx, curator.ID); err != nil || got.Name != "Programmer" {
 		t.Errorf("after refused delete: %+v, %v", got, err)
 	}
 }
@@ -89,7 +89,7 @@ func TestACustomRoleCanBeCreatedEditedAndDeleted(t *testing.T) {
 	if _, err := s.CreateRole(ctx, "moderator", nil, now); !errors.Is(err, store.ErrRoleNameTaken) {
 		t.Errorf("second Moderator: err = %v, want ErrRoleNameTaken", err)
 	}
-	if _, err := s.UpdateRole(ctx, r.ID, "dj", nil); !errors.Is(err, store.ErrRoleNameTaken) {
+	if _, err := s.UpdateRole(ctx, r.ID, "curator", nil); !errors.Is(err, store.ErrRoleNameTaken) {
 		t.Errorf("renaming to an existing Role's name: err = %v, want ErrRoleNameTaken", err)
 	}
 	if _, err := s.UpdateRole(ctx, r.ID, "Mod", []access.Permission{access.QueueAdd}); err != nil {

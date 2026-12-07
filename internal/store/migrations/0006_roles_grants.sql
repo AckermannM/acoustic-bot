@@ -1,6 +1,6 @@
 -- Roles: named sets of Permissions, handed out through Grants (PRD
 -- section 2). shipped names the four Roles every Host starts with (admin,
--- dj, listener, guest); they can be edited but not deleted. Permission
+-- curator, listener, guest); they can be edited but not deleted. Permission
 -- names are access.Permission values. Times are Unix seconds.
 CREATE TABLE roles (
     id         INTEGER PRIMARY KEY,
@@ -41,7 +41,7 @@ CREATE INDEX grants_instance_id ON grants (instance_id);
 -- The shipped Roles, with the Permissions of PRD section 2.
 INSERT INTO roles (name, shipped, created_at) VALUES
     ('Admin', 'admin', unixepoch()),
-    ('DJ', 'dj', unixepoch()),
+    ('Curator', 'curator', unixepoch()),
     ('Listener', 'listener', unixepoch()),
     ('Guest', 'guest', unixepoch());
 
@@ -68,7 +68,7 @@ SELECT r.id, p.value FROM roles r, json_each('[
     "queue.manage.any", "sounds.play",
     "instance.connect", "links.stream", "links.download", "sounds.manage",
     "companion.authorise"
-]') p WHERE r.shipped = 'dj';
+]') p WHERE r.shipped = 'curator';
 
 INSERT INTO role_permissions (role_id, permission)
 SELECT r.id, p.value FROM roles r, json_each('[

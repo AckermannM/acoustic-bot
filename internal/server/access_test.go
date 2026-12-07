@@ -156,8 +156,8 @@ func TestRolesAreCreatedEditedAndDeletedButShippedOnesStay(t *testing.T) {
 			t.Errorf("%s: status = %d, want 400", name, res.Code)
 		}
 	}
-	if res := h.owner.do(http.MethodPost, "/api/v1/roles", `{"name":"dj","permissions":[]}`); res.Code != http.StatusConflict {
-		t.Errorf("a second DJ: status = %d, want 409", res.Code)
+	if res := h.owner.do(http.MethodPost, "/api/v1/roles", `{"name":"curator","permissions":[]}`); res.Code != http.StatusConflict {
+		t.Errorf("a second Curator: status = %d, want 409", res.Code)
 	}
 
 	path := fmt.Sprintf("/api/v1/roles/%d", mod.ID)
@@ -172,16 +172,16 @@ func TestRolesAreCreatedEditedAndDeletedButShippedOnesStay(t *testing.T) {
 		t.Errorf("delete Role: status = %d", res.Code)
 	}
 
-	dj := h.role("DJ")
-	djPath := fmt.Sprintf("/api/v1/roles/%d", dj.ID)
-	if !dj.Shipped {
-		t.Error("DJ isn't marked shipped")
+	curator := h.role("Curator")
+	curatorPath := fmt.Sprintf("/api/v1/roles/%d", curator.ID)
+	if !curator.Shipped {
+		t.Error("Curator isn't marked shipped")
 	}
-	if res := h.owner.do(http.MethodPatch, djPath, `{"name":"DJ","permissions":["library.view"]}`); res.Code != http.StatusOK {
-		t.Errorf("edit DJ: status = %d", res.Code)
+	if res := h.owner.do(http.MethodPatch, curatorPath, `{"name":"Curator","permissions":["library.view"]}`); res.Code != http.StatusOK {
+		t.Errorf("edit Curator: status = %d", res.Code)
 	}
-	if res := h.owner.do(http.MethodDelete, djPath, ""); res.Code != http.StatusConflict {
-		t.Errorf("delete DJ: status = %d, want 409", res.Code)
+	if res := h.owner.do(http.MethodDelete, curatorPath, ""); res.Code != http.StatusConflict {
+		t.Errorf("delete Curator: status = %d, want 409", res.Code)
 	}
 
 	bob, _ := h.addUser("bob")
@@ -264,18 +264,18 @@ func TestAnInstanceGrantConfersOnlyInstanceLevelPermissionsThere(t *testing.T) {
 func TestAServerGroupGrantNamesAVoiceServer(t *testing.T) {
 	h := newHost(t)
 	lounge := h.create(loungeJSON)
-	dj := h.role("DJ")
+	curator := h.role("Curator")
 	for name, body := range map[string]map[string]any{
-		"no Voice server": {"roleId": dj.ID, "subject": map[string]any{"kind": "serverGroup", "serverGroup": 7}},
-		"another Voice server than the Instance's": {"roleId": dj.ID, "instanceId": lounge.ID,
+		"no Voice server": {"roleId": curator.ID, "subject": map[string]any{"kind": "serverGroup", "serverGroup": 7}},
+		"another Voice server than the Instance's": {"roleId": curator.ID, "instanceId": lounge.ID,
 			"subject": map[string]any{"kind": "serverGroup", "serverGroup": 7, "voiceServer": "other.example.org"}},
-		"unknown subject": {"roleId": dj.ID, "subject": map[string]any{"kind": "everyone"}},
+		"unknown subject": {"roleId": curator.ID, "subject": map[string]any{"kind": "everyone"}},
 	} {
 		if res := h.owner.do(http.MethodPost, "/api/v1/grants", mustJSON(body)); res.Code != http.StatusBadRequest {
 			t.Errorf("%s: status = %d, want 400, body %s", name, res.Code, res.Body)
 		}
 	}
-	g := h.grant(map[string]any{"roleId": dj.ID, "instanceId": lounge.ID,
+	g := h.grant(map[string]any{"roleId": curator.ID, "instanceId": lounge.ID,
 		"subject": map[string]any{"kind": "serverGroup", "serverGroup": 7, "voiceServer": "TS.example.org:9987"}})
 	if g.Subject.VoiceServer != "ts.example.org:9987" || g.Subject.ServerGroup != 7 || g.InstanceID == nil || *g.InstanceID != lounge.ID {
 		t.Errorf("saved Grant = %+v", g)
@@ -292,7 +292,7 @@ func TestAServerGroupGrantNamesAVoiceServer(t *testing.T) {
 	}
 
 	bob, _ := h.addUser("bob")
-	if res := bob.do(http.MethodPost, "/api/v1/grants", mustJSON(map[string]any{"roleId": dj.ID, "subject": map[string]any{"kind": "guests"}})); res.Code != http.StatusForbidden {
+	if res := bob.do(http.MethodPost, "/api/v1/grants", mustJSON(map[string]any{"roleId": curator.ID, "subject": map[string]any{"kind": "guests"}})); res.Code != http.StatusForbidden {
 		t.Errorf("bob without manage Roles & Grants: status = %d, want 403", res.Code)
 	}
 }

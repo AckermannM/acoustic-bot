@@ -7,7 +7,7 @@ import (
 )
 
 // Role is a named set of Permissions handed out through Grants. A shipped
-// Role (Admin, DJ, Listener, Guest) has a non-empty Shipped key; it can be
+// Role (Admin, Curator, Listener, Guest) has a non-empty Shipped key; it can be
 // edited but not deleted.
 type Role struct {
 	ID          int64
