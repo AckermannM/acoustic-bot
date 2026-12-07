@@ -34,6 +34,12 @@ type Store interface {
 	SetOwner(ctx context.Context, id int64, owner bool) error
 	DeleteUser(ctx context.Context, id int64) error
 
+	CreateLinkCode(ctx context.Context, userID int64, now time.Time) (string, time.Time, error)
+	VoiceIdentities(ctx context.Context) ([]store.VoiceIdentity, error)
+	UserVoiceIdentities(ctx context.Context, userID int64) ([]store.VoiceIdentity, error)
+	LinkVoiceIdentity(ctx context.Context, userID int64, uid string, now time.Time) (store.VoiceIdentity, error)
+	UnlinkVoiceIdentity(ctx context.Context, userID, id int64) error
+
 	Roles(ctx context.Context) ([]access.Role, error)
 	CreateRole(ctx context.Context, name string, perms []access.Permission, now time.Time) (access.Role, error)
 	UpdateRole(ctx context.Context, id int64, name string, perms []access.Permission) (access.Role, error)
@@ -110,6 +116,9 @@ func (a *api) routes() []route {
 		{"POST /api/v1/session", public, a.signIn},
 		{"GET /api/v1/session", signedIn, a.session},
 		{"DELETE /api/v1/session", public, a.signOut},
+		{"POST /api/v1/session/link-code", signedIn, a.createLinkCode},
+		{"GET /api/v1/session/voice-identities", signedIn, a.listOwnVoiceIdentities},
+		{"DELETE /api/v1/session/voice-identities/{vid}", signedIn, a.unlinkOwnVoiceIdentity},
 
 		{"GET /api/v1/instances", signedIn, a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
@@ -132,6 +141,8 @@ func (a *api) routes() []route {
 		{"POST /api/v1/users", requires(access.ManageUsers), a.createUser},
 		{"PATCH /api/v1/users/{id}", requires(access.ManageUsers), a.editUser},
 		{"DELETE /api/v1/users/{id}", requires(access.ManageUsers), a.deleteUser},
+		{"POST /api/v1/users/{id}/voice-identities", requires(access.ManageUsers), a.linkVoiceIdentity},
+		{"DELETE /api/v1/users/{id}/voice-identities/{vid}", requires(access.ManageUsers), a.unlinkVoiceIdentity},
 		{"GET /api/v1/roles", requires(access.ManageRoles), a.listRoles},
 		{"POST /api/v1/roles", requires(access.ManageRoles), a.createRole},
 		{"PATCH /api/v1/roles/{id}", requires(access.ManageRoles), a.editRole},

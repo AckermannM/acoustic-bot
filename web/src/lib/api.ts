@@ -106,6 +106,8 @@ export type Instance = {
   connected: boolean;
   /** Playback volume in percent. */
   volume: number;
+  /** What every chat command starts with, such as "!". */
+  commandPrefix: string;
   status: {
     state: InstanceState;
     channel: Channel | null;
@@ -126,6 +128,7 @@ export type InstanceSettings = Partial<{
   channel: string;
   channelId: string;
   channelPassword: string;
+  commandPrefix: string;
 }>;
 
 export const listInstances = () => call<Instance[]>("GET", "/instances");
@@ -183,8 +186,36 @@ export type PermissionInfo = {
 
 export const listPermissions = () => call<PermissionInfo[]>("GET", "/permissions");
 
+/** A User's identity on a Voice platform, such as a TeamSpeak UID. */
+export type VoiceIdentity = { id: number; uid: string; createdAt: string };
+
+/** A code the User sends to an Instance in chat to link the Voice identity they send it from. */
+export type LinkCode = { code: string; expiresAt: string };
+
+/** Issues a new link code for the signed-in User, replacing any earlier one. */
+export const createLinkCode = () => call<LinkCode>("POST", "/session/link-code");
+
+export const listOwnVoiceIdentities = () =>
+  call<VoiceIdentity[]>("GET", "/session/voice-identities");
+
+export const unlinkOwnVoiceIdentity = (id: number) =>
+  call<void>("DELETE", `/session/voice-identities/${id}`);
+
+/** Links a Voice identity to a User by hand (manage Users). */
+export const linkVoiceIdentity = (userId: number, uid: string) =>
+  call<VoiceIdentity>("POST", `/users/${userId}/voice-identities`, { uid });
+
+export const unlinkVoiceIdentity = (userId: number, id: number) =>
+  call<void>("DELETE", `/users/${userId}/voice-identities/${id}`);
+
 /** A User. Their password never leaves the Host. */
-export type User = { id: number; username: string; owner: boolean; createdAt: string };
+export type User = {
+  id: number;
+  username: string;
+  owner: boolean;
+  createdAt: string;
+  voiceIdentities: VoiceIdentity[];
+};
 
 export const listUsers = () => call<User[]>("GET", "/users");
 

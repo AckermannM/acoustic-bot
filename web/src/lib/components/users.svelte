@@ -5,7 +5,16 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
-  import { createUser, deleteUser, listUsers, setOwner, type Session, type User } from "$lib/api";
+  import {
+    createUser,
+    deleteUser,
+    linkVoiceIdentity,
+    listUsers,
+    setOwner,
+    unlinkVoiceIdentity,
+    type Session,
+    type User,
+  } from "$lib/api";
 
   let { session }: { session: Session } = $props();
   const owner = $derived(session.user.owner);
@@ -42,6 +51,17 @@
       await createUser(username, password);
       username = "";
       password = "";
+    });
+  }
+
+  // The UID being typed in for each User, by User ID.
+  let newUid = $state<Record<number, string>>({});
+
+  async function link(e: SubmitEvent, u: User) {
+    e.preventDefault();
+    await act(async () => {
+      await linkVoiceIdentity(u.id, newUid[u.id] ?? "");
+      newUid[u.id] = "";
     });
   }
 
@@ -91,6 +111,7 @@
         <tr>
           <th class="py-1 pr-4 font-normal">Username</th>
           <th class="py-1 pr-4 font-normal">Owner</th>
+          <th class="py-1 pr-4 font-normal">Voice identities</th>
           <th class="py-1 font-normal"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
@@ -111,6 +132,34 @@
               {:else}
                 {u.owner ? "Owner" : ""}
               {/if}
+            </td>
+            <td class="py-1 pr-4">
+              <ul class="grid gap-1">
+                {#each u.voiceIdentities as v (v.id)}
+                  <li class="flex items-center gap-1">
+                    <code class="break-all text-xs">{v.uid}</code>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      class="text-destructive"
+                      aria-label="Unlink {v.uid} from {u.username}"
+                      onclick={() => act(() => unlinkVoiceIdentity(u.id, v.id))}
+                    >
+                      Unlink
+                    </Button>
+                  </li>
+                {/each}
+              </ul>
+              <form class="mt-1 flex gap-1" onsubmit={(e) => link(e, u)}>
+                <Input
+                  class="h-8 min-w-40"
+                  placeholder="TeamSpeak UID"
+                  aria-label="Voice identity to link to {u.username}"
+                  required
+                  bind:value={newUid[u.id]}
+                />
+                <Button type="submit" size="sm" variant="secondary">Link</Button>
+              </form>
             </td>
             <td class="py-1 text-right">
               {#if owner || !u.owner}

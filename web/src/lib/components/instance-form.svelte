@@ -48,6 +48,7 @@
     channelBy = "id";
     channelId = id;
   }
+  let commandPrefix = $state(initial?.commandPrefix ?? "!");
   let channelPassword = $state("");
   let clearChannelPassword = $state(false);
   let error = $state<string | null>(null);
@@ -72,6 +73,7 @@
       channelId: channelBy === "id" ? channelId : "",
       serverPassword: password(serverPassword, clearServerPassword),
       channelPassword: password(channelPassword, clearChannelPassword),
+      commandPrefix,
     };
     try {
       onSaved(await (initial ? editInstance(initial.id, s) : createInstance(s)));
@@ -161,6 +163,20 @@
         <input type="checkbox" bind:checked={clearChannelPassword} /> Remove the password
       </label>
     {/if}
+  </div>
+  <div class="grid gap-2">
+    <Label for="{key}-prefix">Command prefix</Label>
+    <Input
+      id="{key}-prefix"
+      required
+      maxlength={8}
+      pattern="\S+"
+      class="w-24"
+      bind:value={commandPrefix}
+    />
+    <p class="text-xs text-muted-foreground">
+      Chat commands start with it, such as {commandPrefix || "!"}help.
+    </p>
   </div>
   {#if error}
     <p class="text-sm text-destructive sm:col-span-2" role="alert">{error}</p>

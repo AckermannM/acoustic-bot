@@ -17,6 +17,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
+	"github.com/AckermannM/acoustic-bot/internal/chat"
 	"github.com/AckermannM/acoustic-bot/internal/config"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
@@ -80,9 +81,11 @@ func serve() error {
 		return err
 	}
 
+	commands := chat.New(chat.Options{Store: db, SourceURL: cfg.SourceURL, Log: log})
 	instances := instance.NewManager(instance.Options{
 		Platform: ts3.Platform{Log: log},
 		Log:      log,
+		Chat:     commands.Handle,
 		// An Instance that gave up, after a ban for example, stays
 		// disconnected after a restart too.
 		OnGiveUp: func(id int64, _ error) {

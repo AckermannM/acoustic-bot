@@ -62,7 +62,7 @@ func (p *Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{p: p, cfg: cfg, done: make(chan struct{})}
+	s := &Session{p: p, cfg: cfg, done: make(chan struct{}), messages: make(chan voice.Message, 16)}
 	if len(p.Channels) > 0 {
 		s.channel = p.Channels[0]
 	}
@@ -112,7 +112,44 @@ type Session struct {
 	ended        bool
 	disconnected bool
 
-	audio audiotest.Sink
+	audio    audiotest.Sink
+	messages chan voice.Message
+	replies  []Reply
+}
+
+// Reply is an answer a Session sent.
+type Reply struct {
+	To   voice.Message
+	Text string
+}
+
+// Say delivers m to the Session as if someone on the Voice server sent it.
+// It does nothing once the Session has ended.
+func (s *Session) Say(m voice.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ended {
+		s.messages <- m
+	}
+}
+
+func (s *Session) Messages() <-chan voice.Message { return s.messages }
+
+func (s *Session) Reply(_ context.Context, m voice.Message, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return errors.New("voicetest: not connected")
+	}
+	s.replies = append(s.replies, Reply{To: m, Text: text})
+	return nil
+}
+
+// Replies returns the answers the Session has sent.
+func (s *Session) Replies() []Reply {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Reply(nil), s.replies...)
 }
 
 // Config is what the Session connected with.
@@ -178,6 +215,7 @@ func (s *Session) end(err error, clean bool) {
 	}
 	s.ended, s.err, s.disconnected = true, err, clean
 	close(s.done)
+	close(s.messages)
 }
 
 // Ended reports whether the Session has ended.

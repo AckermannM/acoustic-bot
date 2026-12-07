@@ -15,10 +15,12 @@ type userInfo struct {
 	Username  string    `json:"username"`
 	Owner     bool      `json:"owner"`
 	CreatedAt time.Time `json:"createdAt"`
+	// VoiceIdentities are the User's linked Voice identities.
+	VoiceIdentities []voiceIdentityInfo `json:"voiceIdentities"`
 }
 
 func newUserInfo(u store.User) userInfo {
-	return userInfo{ID: u.ID, Username: u.Username, Owner: u.Owner, CreatedAt: u.CreatedAt}
+	return userInfo{ID: u.ID, Username: u.Username, Owner: u.Owner, CreatedAt: u.CreatedAt, VoiceIdentities: []voiceIdentityInfo{}}
 }
 
 func (a *api) listUsers(w http.ResponseWriter, r *http.Request, _ *caller) {
@@ -27,9 +29,22 @@ func (a *api) listUsers(w http.ResponseWriter, r *http.Request, _ *caller) {
 		internalError(w, r, "list Users", err)
 		return
 	}
+	vis, err := a.o.Store.VoiceIdentities(r.Context())
+	if err != nil {
+		internalError(w, r, "list Voice identities", err)
+		return
+	}
+	byUser := map[int64][]voiceIdentityInfo{}
+	for _, v := range vis {
+		byUser[v.User] = append(byUser[v.User], newVoiceIdentityInfo(v))
+	}
 	out := make([]userInfo, 0, len(all))
 	for _, u := range all {
-		out = append(out, newUserInfo(u))
+		info := newUserInfo(u)
+		if vs := byUser[u.ID]; vs != nil {
+			info.VoiceIdentities = vs
+		}
+		out = append(out, info)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -7,9 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
-
 	"github.com/AckermannM/acoustic-bot/internal/access"
 )
 
@@ -84,14 +81,11 @@ func (s *Store) CreateGrant(ctx context.Context, g access.Grant, now time.Time) 
 		INSERT INTO grants (role_id, user_id, voice_server, server_group, guests, instance_id, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		g.Role, user, server, group, guests, instance, now.Unix())
-	var se *sqlite.Error
 	switch {
 	case isUnique(err):
 		return access.Grant{}, ErrGrantExists
-	case errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
-		return access.Grant{}, ErrNotFound
 	case err != nil:
-		return access.Grant{}, err
+		return access.Grant{}, fkErr(err)
 	}
 	if g.ID, err = res.LastInsertId(); err != nil {
 		return access.Grant{}, err
