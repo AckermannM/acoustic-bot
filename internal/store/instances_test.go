@@ -1,0 +1,129 @@
+package store_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/AckermannM/acoustic-bot/internal/store"
+)
+
+var lounge = store.InstanceSettings{
+	Name:            "Lounge",
+	Nickname:        "Lounge Bot",
+	ServerAddress:   "ts.example.org:9987",
+	ServerPassword:  "server-secret",
+	Channel:         "Music/Lounge",
+	ChannelPassword: "channel-secret",
+}
+
+func TestAnInstanceKeepsItsSettingsAndIdentity(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+
+	created, err := s.CreateInstance(ctx, lounge, store.InstanceIdentity{Secret: "identity-secret", Public: "uid-1"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == 0 || created.Settings != lounge || created.Connected {
+		t.Errorf("created = %+v", created)
+	}
+
+	got, err := s.Instance(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Settings != lounge || got.Identity.Secret != "identity-secret" || got.Identity.Public != "uid-1" || !got.CreatedAt.Equal(now) {
+		t.Errorf("Instance = %+v, want the settings and identity it was created with", got)
+	}
+}
+
+func TestInstancesAreListedInCreationOrder(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+
+	for _, name := range []string{"Lounge", "Gaming", "AFK"} {
+		set := lounge
+		set.Name = name
+		if _, err := s.CreateInstance(ctx, set, store.InstanceIdentity{Secret: "s-" + name}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.Instances(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, in := range all {
+		names = append(names, in.Settings.Name)
+	}
+	if len(names) != 3 || names[0] != "Lounge" || names[1] != "Gaming" || names[2] != "AFK" {
+		t.Errorf("names = %v", names)
+	}
+}
+
+func TestUpdatingAnInstanceKeepsItsIdentity(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	in, err := s.CreateInstance(ctx, lounge, store.InstanceIdentity{Secret: "identity-secret", Public: "uid-1"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changed := lounge
+	changed.Nickname, changed.ChannelPassword = "Renamed", ""
+	changed.Channel, changed.ChannelID = "", "42"
+	if err := s.UpdateInstance(ctx, in.ID, changed); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Instance(ctx, in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Settings != changed || got.Identity.Secret != "identity-secret" {
+		t.Errorf("Instance = %+v, want %+v with the same identity", got, changed)
+	}
+	if err := s.UpdateInstance(ctx, in.ID+1, changed); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("updating a missing Instance: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAnInstanceRemembersWhetherItShouldBeConnected(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	in, err := s.CreateInstance(ctx, lounge, store.InstanceIdentity{Secret: "x"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.SetInstanceConnected(ctx, in.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Instance(ctx, in.ID); !got.Connected {
+		t.Errorf("Connected = false after SetInstanceConnected(true)")
+	}
+	if err := s.SetInstanceConnected(ctx, in.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Instance(ctx, in.ID); got.Connected {
+		t.Errorf("Connected = true after SetInstanceConnected(false)")
+	}
+}
+
+func TestADeletedInstanceIsGone(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	in, err := s.CreateInstance(ctx, lounge, store.InstanceIdentity{Secret: "x"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteInstance(ctx, in.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Instance(ctx, in.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Instance after delete: err = %v, want ErrNotFound", err)
+	}
+	if err := s.DeleteInstance(ctx, in.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("deleting twice: err = %v, want ErrNotFound", err)
+	}
+}

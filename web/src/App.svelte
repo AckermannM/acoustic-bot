@@ -2,6 +2,7 @@
   import { ModeWatcher } from "mode-watcher";
   import ThemeMenu from "$lib/components/theme-menu.svelte";
   import SignInForm from "$lib/components/sign-in-form.svelte";
+  import Instances from "$lib/components/instances.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import {
     getAbout,
@@ -64,9 +65,7 @@
     {:else if session === null}
       <SignInForm setup={setupRequired} onSignedIn={(s) => (session = s)} />
     {:else if session}
-      <p class="text-muted-foreground">
-        Nothing here yet. The Library, Playlists and Instances will live here.
-      </p>
+      <Instances permissions={session.permissions} />
     {/if}
   </main>
 

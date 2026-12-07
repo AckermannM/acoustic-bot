@@ -1,0 +1,350 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
+)
+
+// disconnectTimeout bounds how long a request waits for an Instance to
+// leave its Voice server.
+const disconnectTimeout = 10 * time.Second
+
+// instanceInfo is an Instance as the API shows it. Passwords and the
+// identity's secret never leave the Host: the API says only whether a
+// password is set, and shows the identity's public UID.
+type instanceInfo struct {
+	ID                 int64           `json:"id"`
+	Name               string          `json:"name"`
+	Nickname           string          `json:"nickname"`
+	ServerAddress      string          `json:"serverAddress"`
+	HasServerPassword  bool            `json:"hasServerPassword"`
+	Channel            string          `json:"channel"`
+	ChannelID          string          `json:"channelId"`
+	HasChannelPassword bool            `json:"hasChannelPassword"`
+	Identity           string          `json:"identity"`
+	Connected          bool            `json:"connected"`
+	Status             instance.Status `json:"status"`
+}
+
+func (a *api) instanceInfo(in store.Instance) instanceInfo {
+	return instanceInfo{
+		ID:                 in.ID,
+		Name:               in.Settings.Name,
+		Nickname:           in.Settings.Nickname,
+		ServerAddress:      in.Settings.ServerAddress,
+		HasServerPassword:  in.Settings.ServerPassword != "",
+		Channel:            in.Settings.Channel,
+		ChannelID:          in.Settings.ChannelID,
+		HasChannelPassword: in.Settings.ChannelPassword != "",
+		Identity:           in.Identity.Public,
+		Connected:          in.Connected,
+		Status:             a.o.Instances.Status(in.ID),
+	}
+}
+
+// instanceEdit is a request body for creating or editing an Instance. A
+// field left out keeps its value; for a password, "" clears it.
+type instanceEdit struct {
+	Name            *string `json:"name"`
+	Nickname        *string `json:"nickname"`
+	ServerAddress   *string `json:"serverAddress"`
+	ServerPassword  *string `json:"serverPassword"`
+	Channel         *string `json:"channel"`
+	ChannelID       *string `json:"channelId"`
+	ChannelPassword *string `json:"channelPassword"`
+}
+
+func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
+	for _, f := range []struct {
+		src *string
+		dst *string
+	}{
+		{e.Name, &set.Name},
+		{e.Nickname, &set.Nickname},
+		{e.ServerAddress, &set.ServerAddress},
+		{e.ServerPassword, &set.ServerPassword},
+		{e.Channel, &set.Channel},
+		{e.ChannelID, &set.ChannelID},
+		{e.ChannelPassword, &set.ChannelPassword},
+	} {
+		if f.src != nil {
+			*f.dst = *f.src
+		}
+	}
+	set.Name = strings.TrimSpace(set.Name)
+	set.Nickname = strings.TrimSpace(set.Nickname)
+	set.ServerAddress = strings.TrimSpace(set.ServerAddress)
+	set.Channel = strings.Trim(strings.TrimSpace(set.Channel), "/")
+	set.ChannelID = strings.TrimSpace(set.ChannelID)
+	return set
+}
+
+var channelIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
+
+// validateInstance returns what is wrong with set, in words for the User,
+// or "".
+func validateInstance(set store.InstanceSettings) string {
+	n := utf8.RuneCountInString
+	switch {
+	case set.Name == "" || n(set.Name) > 64:
+		return "A name is 1 to 64 characters."
+	case n(set.Nickname) < 3 || n(set.Nickname) > 30:
+		return "A nickname is 3 to 30 characters."
+	case set.ServerAddress == "" || len(set.ServerAddress) > 255 || strings.ContainsFunc(set.ServerAddress, unicode.IsSpace):
+		return "Give the Voice server's address, such as ts.example.org or ts.example.org:9987."
+	case set.Channel != "" && set.ChannelID != "":
+		return "Give the channel by path or by ID, not both."
+	case set.ChannelID != "" && !channelIDPattern.MatchString(set.ChannelID):
+		return "A channel ID is a number."
+	case len(set.Channel) > 255 || len(set.ServerPassword) > 255 || len(set.ChannelPassword) > 255:
+		return "A channel or password is at most 255 bytes."
+	}
+	return ""
+}
+
+func readInstanceEdit(w http.ResponseWriter, r *http.Request) (instanceEdit, bool) {
+	var e instanceEdit
+	ok := readJSON(w, r, &e, "Send a JSON object with the Instance's settings.")
+	return e, ok
+}
+
+func noSuchInstance(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, "No such Instance.")
+}
+
+func notConnected(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, "The Instance isn't connected.")
+}
+
+// readJSON decodes a small JSON request body into v, or answers 400 with
+// hint.
+func readJSON(w http.ResponseWriter, r *http.Request, v any, hint string) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, hint)
+		return false
+	}
+	return true
+}
+
+// loadInstance returns the Instance the path names, or answers 404.
+func (a *api) loadInstance(w http.ResponseWriter, r *http.Request) (store.Instance, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		noSuchInstance(w)
+		return store.Instance{}, false
+	}
+	in, err := a.o.Store.Instance(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		noSuchInstance(w)
+		return store.Instance{}, false
+	}
+	if err != nil {
+		internalError(w, r, "look up Instance", err)
+		return store.Instance{}, false
+	}
+	return in, true
+}
+
+func (a *api) listInstances(w http.ResponseWriter, r *http.Request, _ *caller) {
+	all, err := a.o.Store.Instances(r.Context())
+	if err != nil {
+		internalError(w, r, "list Instances", err)
+		return
+	}
+	out := make([]instanceInfo, 0, len(all))
+	for _, in := range all {
+		out = append(out, a.instanceInfo(in))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *api) getInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	if in, ok := a.loadInstance(w, r); ok {
+		writeJSON(w, http.StatusOK, a.instanceInfo(in))
+	}
+}
+
+// createInstance adds an Instance with a freshly generated identity.
+func (a *api) createInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	e, ok := readInstanceEdit(w, r)
+	if !ok {
+		return
+	}
+	set := e.apply(store.InstanceSettings{})
+	if msg := validateInstance(set); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	id, err := a.o.Instances.NewIdentity(r.Context())
+	if err != nil {
+		internalError(w, r, "generate identity", err)
+		return
+	}
+	in, err := a.o.Store.CreateInstance(r.Context(), set, store.InstanceIdentity{Secret: id.Secret, Public: id.Public}, time.Now())
+	if err != nil {
+		internalError(w, r, "create Instance", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, a.instanceInfo(in))
+}
+
+// editInstance changes an Instance's settings. A connected Instance uses
+// them from its next attempt on, a reconnect after a drop included.
+func (a *api) editInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	e, ok := readInstanceEdit(w, r)
+	if !ok {
+		return
+	}
+	set := e.apply(in.Settings)
+	if msg := validateInstance(set); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if err := a.o.Store.UpdateInstance(r.Context(), in.ID, set); err != nil {
+		internalError(w, r, "update Instance", err)
+		return
+	}
+	in.Settings = set
+	a.o.Instances.Reconfigure(in.ID, instance.Config(in))
+	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+}
+
+// deleteInstance disconnects the Instance and removes it.
+func (a *api) deleteInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	if !a.disconnect(w, r, in.ID) {
+		return
+	}
+	err := a.o.Store.DeleteInstance(r.Context(), in.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		noSuchInstance(w)
+		return
+	}
+	if err != nil {
+		internalError(w, r, "delete Instance", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// connectInstance starts connecting the Instance and answers at once; the
+// status says how far it got. The Instance reconnects after a restart.
+func (a *api) connectInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	if err := a.o.Store.SetInstanceConnected(r.Context(), in.ID, true); err != nil {
+		internalError(w, r, "mark Instance connected", err)
+		return
+	}
+	in.Connected = true
+	a.o.Instances.Connect(in.ID, instance.Config(in))
+	writeJSON(w, http.StatusAccepted, a.instanceInfo(in))
+}
+
+func (a *api) disconnectInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	if err := a.o.Store.SetInstanceConnected(r.Context(), in.ID, false); err != nil {
+		internalError(w, r, "mark Instance disconnected", err)
+		return
+	}
+	in.Connected = false
+	if !a.disconnect(w, r, in.ID) {
+		return
+	}
+	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+}
+
+// disconnect waits for the Instance to leave its Voice server, or answers
+// 504 if it takes too long.
+func (a *api) disconnect(w http.ResponseWriter, r *http.Request, id int64) bool {
+	ctx, cancel := context.WithTimeout(r.Context(), disconnectTimeout)
+	defer cancel()
+	if err := a.o.Instances.Disconnect(ctx, id); err != nil {
+		writeError(w, http.StatusGatewayTimeout, "The Instance is still leaving its Voice server; try again.")
+		return false
+	}
+	return true
+}
+
+func (a *api) instanceChannels(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	chs, err := a.o.Instances.Channels(in.ID)
+	if errors.Is(err, instance.ErrNotConnected) {
+		notConnected(w)
+		return
+	}
+	if err != nil {
+		internalError(w, r, "list channels", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, chs)
+}
+
+type moveRequest struct {
+	ChannelID       string `json:"channelId"`
+	ChannelPassword string `json:"channelPassword"`
+}
+
+// moveInstance moves the connected Instance to another channel.
+func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	var req moveRequest
+	if !readJSON(w, r, &req, "Send a JSON object with channelId.") {
+		return
+	}
+	chs, err := a.o.Instances.Channels(in.ID)
+	if errors.Is(err, instance.ErrNotConnected) {
+		notConnected(w)
+		return
+	}
+	if err != nil {
+		internalError(w, r, "list channels", err)
+		return
+	}
+	if !slices.ContainsFunc(chs, func(ch voice.Channel) bool { return ch.ID == req.ChannelID }) {
+		writeError(w, http.StatusBadRequest, "The Voice server has no such channel.")
+		return
+	}
+	err = a.o.Instances.Move(r.Context(), in.ID, req.ChannelID, req.ChannelPassword)
+	if errors.Is(err, instance.ErrNotConnected) {
+		notConnected(w)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("The Voice server refused the move: %v", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+}

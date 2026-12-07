@@ -69,3 +69,57 @@ export const signIn = (username: string, password: string) =>
   call<Session>("POST", "/session", { username, password });
 
 export const signOut = () => call<void>("DELETE", "/session");
+
+/** A channel on a Voice server. */
+export type Channel = { id: string; parentId?: string; name: string; path: string };
+
+export type InstanceState = "disconnected" | "connecting" | "connected" | "reconnecting";
+
+/** An Instance. Passwords and the identity's secret never leave the Host. */
+export type Instance = {
+  id: number;
+  name: string;
+  nickname: string;
+  serverAddress: string;
+  hasServerPassword: boolean;
+  /** The channel's path, or "" when it is given by ID or not at all. */
+  channel: string;
+  /** The channel's ID, or "" when it is given by path or not at all. */
+  channelId: string;
+  hasChannelPassword: boolean;
+  /** The public TeamSpeak UID. */
+  identity: string;
+  /** Whether a User wants it connected. */
+  connected: boolean;
+  status: { state: InstanceState; channel: Channel | null; error?: string };
+};
+
+/** Settings to create or edit an Instance with. A field left out keeps its value; "" clears a password. */
+export type InstanceSettings = Partial<{
+  name: string;
+  nickname: string;
+  serverAddress: string;
+  serverPassword: string;
+  channel: string;
+  channelId: string;
+  channelPassword: string;
+}>;
+
+export const listInstances = () => call<Instance[]>("GET", "/instances");
+
+export const createInstance = (s: InstanceSettings) => call<Instance>("POST", "/instances", s);
+
+export const editInstance = (id: number, s: InstanceSettings) =>
+  call<Instance>("PATCH", `/instances/${id}`, s);
+
+export const deleteInstance = (id: number) => call<void>("DELETE", `/instances/${id}`);
+
+export const connectInstance = (id: number) => call<Instance>("POST", `/instances/${id}/connect`);
+
+export const disconnectInstance = (id: number) =>
+  call<Instance>("POST", `/instances/${id}/disconnect`);
+
+export const listChannels = (id: number) => call<Channel[]>("GET", `/instances/${id}/channels`);
+
+export const moveInstance = (id: number, channelId: string, channelPassword = "") =>
+  call<Instance>("POST", `/instances/${id}/move`, { channelId, channelPassword });
