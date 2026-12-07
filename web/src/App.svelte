@@ -10,6 +10,7 @@
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
   import AppSidebar from "$lib/components/app-sidebar.svelte";
   import PlayerBar from "$lib/components/player-bar.svelte";
+  import { Toaster } from "$lib/components/ui/sonner/index.js";
   import * as Breadcrumb from "$lib/components/ui/breadcrumb/index.js";
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import { Separator } from "$lib/components/ui/separator/index.js";
@@ -19,12 +20,10 @@
     getAbout,
     getSession,
     getSetupRequired,
-    listTracks,
     onForbidden,
     signOut,
     type About,
     type Session,
-    type Track,
   } from "$lib/api";
 
   // Shown only while /api/v1/about is unreachable, so the source link
@@ -40,7 +39,6 @@
   // undefined while loading; null when signed out.
   let session = $state<Session | null | undefined>(undefined);
   let setupRequired = $state(false);
-  let tracks = $state<Track[]>([]);
 
   let page = $state<Page>("instance");
   const may = (s: Session, p: Page) => {
@@ -51,14 +49,10 @@
   const shown = $derived(session && may(session, page) ? page : "instance");
   const info = $derived(pageInfo(shown));
 
-  // The Instances, followed live while someone is signed in, and the
-  // Library's Tracks, to play and queue on them.
+  // The Instances, followed live while someone is signed in.
   const instances = new InstanceStore();
   $effect(() => {
     if (session) return instances.watch();
-  });
-  $effect(() => {
-    if (session?.permissions.includes("library.view")) listTracks().then((t) => (tracks = t), showError);
   });
 
   function newInstance() {
@@ -92,6 +86,7 @@
 </script>
 
 <ModeWatcher />
+<Toaster />
 
 {#if session}
   <Sidebar.Provider>
@@ -139,13 +134,12 @@
           {:else if shown === "voice"}
             <VoiceIdentities />
           {:else if shown === "library"}
-            <Library permissions={session.permissions} bind:tracks />
+            <Library permissions={session.permissions} userId={session.user.id} {instances} />
           {:else}
             <Instances
               {instances}
               permissions={session.permissions}
               userId={session.user.id}
-              {tracks}
             />
           {/if}
         </div>

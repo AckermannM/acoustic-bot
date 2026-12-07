@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The Instance picked in the header: edit, delete, connect, disconnect,
-  // move, play and queue Tracks, and its Queue; and the form for a new
-  // Instance. The player bar has its playback controls.
+  // The Instance picked in the sidebar: edit, delete, connect, disconnect,
+  // move, and its Queue; and the form for a new Instance. The player bar
+  // has its playback controls, and the Library plays and queues Tracks.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
   import XIcon from "@lucide/svelte/icons/x";
@@ -12,19 +12,15 @@
     connectInstance,
     deleteInstance,
     disconnectInstance,
-    enqueue,
-    enqueueFront,
     listChannels,
     moveInQueue,
     moveInstance,
-    playOnInstance,
     removeFromQueue,
     type Channel,
     type Instance,
     type InstanceState,
     type PlayingTrack,
     type QueueItem,
-    type Track,
   } from "$lib/api";
 
   import { stateDot, type Instances } from "$lib/instances.svelte";
@@ -33,8 +29,7 @@
     instances,
     permissions,
     userId,
-    tracks = [],
-  }: { instances: Instances; permissions: string[]; userId: number; tracks?: Track[] } = $props();
+  }: { instances: Instances; permissions: string[]; userId: number } = $props();
   // Host-wide Permissions, and those on one Instance, where Grants for that
   // Instance count too.
   const can = (p: string) => permissions.includes(p);
@@ -50,9 +45,6 @@
   let moving = $state<{ id: number; channels: Channel[]; target: string; password: string } | null>(
     null,
   );
-
-  // The Track picked to play or queue, per Instance.
-  let picked = $state<Record<number, number>>({});
 
   const show = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
@@ -70,7 +62,6 @@
   // act on an Instance with a call that answers with it.
   const update = (f: () => Promise<Instance>) => act(async () => replace(await f()));
 
-  const pickedTrack = (i: Instance) => picked[i.id] ?? tracks[0]?.id;
   const trackName = (t: PlayingTrack) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
 
   async function startMove(i: Instance) {
@@ -195,53 +186,11 @@
         {/if}
 
         {#if i.status.state !== "disconnected"}
-          {@const control = canOn(i, "playback.control")}
-          {@const add = canOn(i, "queue.add")}
-          {@const front = canOn(i, "queue.add_front")}
           <div class="grid gap-3 text-sm">
-            {#if (control || add || front) && tracks.length > 0}
-              <div class="flex flex-wrap items-end gap-2">
-                <label class="grid gap-1">
-                  Track
-                  <select
-                    class="h-9 max-w-64 rounded-md border bg-background px-2 text-sm"
-                    bind:value={picked[i.id]}
-                  >
-                    {#each tracks as t (t.id)}
-                      <option value={t.id}>{t.artist ? `${t.artist} – ${t.title}` : t.title}</option>
-                    {/each}
-                  </select>
-                </label>
-                {#if control}
-                  <Button size="sm" onclick={() => update(() => playOnInstance(i.id, pickedTrack(i)))}>
-                    Play now
-                  </Button>
-                {/if}
-                {#if add}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onclick={() => update(() => enqueue(i.id, pickedTrack(i)))}
-                  >
-                    Add to Queue
-                  </Button>
-                {/if}
-                {#if front}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onclick={() => update(() => enqueueFront(i.id, pickedTrack(i)))}
-                  >
-                    Play next
-                  </Button>
-                {/if}
-              </div>
-            {/if}
-
             <div class="grid gap-1">
               <h2 class="font-medium">Queue</h2>
               {#if i.status.queue.length === 0}
-                <p class="text-muted-foreground">The Queue is empty.</p>
+                <p class="text-muted-foreground">The Queue is empty. Add Tracks from the Library.</p>
               {:else}
                 <ol class="grid gap-1">
                   {#each i.status.queue as it, n (it.id)}
