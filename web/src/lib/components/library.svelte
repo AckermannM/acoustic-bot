@@ -8,6 +8,7 @@
   import { formatTime } from "$lib/utils";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
+  import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
@@ -158,7 +159,7 @@
 
   // ▶ and ⋯ show on hover and focus, and always on touch screens.
   const reveal =
-    "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100";
+    "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 group-data-[state=open]:opacity-100 pointer-coarse:opacity-100";
 </script>
 
 <section class="grid gap-4">
@@ -229,72 +230,85 @@
         </thead>
         <tbody>
           {#each tracks as t (t.id)}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-            <tr
-              class={[
-                "group border-t",
-                actionable &&
-                  "outline-none select-none hover:bg-muted/50 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              ]}
-              tabindex={actionable ? 0 : undefined}
-              ondblclick={primary ? (e) => onRowDoubleClick(e, t) : undefined}
-              onkeydown={actionable ? (e) => onRowKey(e, t) : undefined}
-            >
-              {#if primary}
-                <td class="py-1">
-                  <Tooltip.Root>
-                    <Tooltip.Trigger>
-                      {#snippet child({ props })}
-                        <Button
-                          {...props}
-                          size="icon-xs"
-                          variant="ghost"
-                          class={reveal}
-                          aria-label="{primary.label}: {t.title}"
-                          disabled={!connected}
-                          onclick={() => run(primary, t)}
-                        >
-                          <PlayIcon />
-                        </Button>
-                      {/snippet}
-                    </Tooltip.Trigger>
-                    <Tooltip.Content>{primary.label}</Tooltip.Content>
-                  </Tooltip.Root>
-                </td>
-              {/if}
-              <td class="py-1 pr-4">{t.title}</td>
-              <td class="py-1 pr-4">{t.artist}</td>
-              <td class="py-1 pr-4">{t.album}</td>
-              <td class="py-1 pr-4 text-right tabular-nums">{t.durationMs ? formatTime(t.durationMs) : ""}</td>
-              <td class="py-1 text-right tabular-nums">{t.playCount}</td>
-              {#if actionable}
-                <td class="py-1 pl-2">
-                  <DropdownMenu.Root>
-                    <DropdownMenu.Trigger>
-                      {#snippet child({ props })}
-                        <Button
-                          {...props}
-                          size="icon-xs"
-                          variant="ghost"
-                          class={reveal}
-                          aria-label="More for {t.title}"
-                          disabled={!connected}
-                        >
-                          <EllipsisIcon />
-                        </Button>
-                      {/snippet}
-                    </DropdownMenu.Trigger>
-                    <DropdownMenu.Content align="end">
-                      {#each offered as a (a.label)}
-                        <DropdownMenu.Item onSelect={() => run(a, t)}>
-                          {a.label}
-                        </DropdownMenu.Item>
-                      {/each}
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Root>
-                </td>
-              {/if}
-            </tr>
+            <ContextMenu.Root>
+              <ContextMenu.Trigger
+                disabled={!actionable}
+                class={[
+                  "group border-t",
+                  actionable &&
+                    "outline-none hover:bg-muted/50 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-[state=open]:bg-muted",
+                ]}
+                tabindex={actionable ? 0 : undefined}
+                ondblclick={primary ? (e) => onRowDoubleClick(e, t) : undefined}
+                onkeydown={actionable ? (e) => onRowKey(e, t) : undefined}
+              >
+                {#snippet child({ props })}
+                  <tr {...props}>
+                    {#if primary}
+                      <td class="py-1">
+                        <Tooltip.Root>
+                          <Tooltip.Trigger>
+                            {#snippet child({ props })}
+                              <Button
+                                {...props}
+                                size="icon-xs"
+                                variant="ghost"
+                                class={reveal}
+                                aria-label="{primary.label}: {t.title}"
+                                disabled={!connected}
+                                onclick={() => run(primary, t)}
+                              >
+                                <PlayIcon />
+                              </Button>
+                            {/snippet}
+                          </Tooltip.Trigger>
+                          <Tooltip.Content>{primary.label}</Tooltip.Content>
+                        </Tooltip.Root>
+                      </td>
+                    {/if}
+                    <td class="py-1 pr-4">{t.title}</td>
+                    <td class="py-1 pr-4">{t.artist}</td>
+                    <td class="py-1 pr-4">{t.album}</td>
+                    <td class="py-1 pr-4 text-right tabular-nums">{t.durationMs ? formatTime(t.durationMs) : ""}</td>
+                    <td class="py-1 text-right tabular-nums">{t.playCount}</td>
+                    {#if actionable}
+                      <td class="py-1 pl-2">
+                        <DropdownMenu.Root>
+                          <DropdownMenu.Trigger>
+                            {#snippet child({ props })}
+                              <Button
+                                {...props}
+                                size="icon-xs"
+                                variant="ghost"
+                                class={reveal}
+                                aria-label="More for {t.title}"
+                                disabled={!connected}
+                              >
+                                <EllipsisIcon />
+                              </Button>
+                            {/snippet}
+                          </DropdownMenu.Trigger>
+                          <DropdownMenu.Content align="end">
+                            {#each offered as a (a.label)}
+                              <DropdownMenu.Item onSelect={() => run(a, t)}>
+                                {a.label}
+                              </DropdownMenu.Item>
+                            {/each}
+                          </DropdownMenu.Content>
+                        </DropdownMenu.Root>
+                      </td>
+                    {/if}
+                  </tr>
+                {/snippet}
+              </ContextMenu.Trigger>
+              <ContextMenu.Content>
+                {#each offered as a (a.label)}
+                  <ContextMenu.Item disabled={!connected} onSelect={() => run(a, t)}>
+                    {a.label}
+                  </ContextMenu.Item>
+                {/each}
+              </ContextMenu.Content>
+            </ContextMenu.Root>
           {/each}
         </tbody>
       </table>
