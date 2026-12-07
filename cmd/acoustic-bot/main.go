@@ -74,7 +74,7 @@ func serve() error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: server.New(server.Options{
-			DB:        db,
+			Store:     db,
 			UI:        web.UI(),
 			Version:   version,
 			SourceURL: cfg.SourceURL,

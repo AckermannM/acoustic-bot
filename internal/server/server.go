@@ -8,17 +8,27 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
-// Pinger reports whether the database answers.
-type Pinger interface {
+// Store is the database the API works on.
+type Store interface {
+	// Ping reports whether the database answers.
 	Ping(ctx context.Context) error
+	HasUsers(ctx context.Context) (bool, error)
+	CreateFirstOwner(ctx context.Context, username, passwordHash string, now time.Time) (store.User, error)
+	UserByUsername(ctx context.Context, username string) (store.User, error)
+	CreateSession(ctx context.Context, userID int64, now, expires time.Time) (string, error)
+	SessionUser(ctx context.Context, token string, now time.Time) (store.User, error)
+	DeleteSession(ctx context.Context, token string) error
 }
 
 // Options configures the handler.
 type Options struct {
-	// DB is checked by the health endpoint.
-	DB Pinger
+	// Store is the Host's database.
+	Store Store
 	// UI holds the built web UI, with index.html at its root.
 	UI fs.FS
 	// Version is the running release.
@@ -29,27 +39,57 @@ type Options struct {
 
 // New returns the root handler.
 func New(o Options) http.Handler {
+	return newHandler(o)
+}
+
+func newHandler(o Options, extra ...route) http.Handler {
+	a := &api{o: o}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		if err := o.DB.Ping(r.Context()); err != nil {
-			slog.WarnContext(r.Context(), "health check: database unavailable", "err", err)
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("GET /api/v1/about", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, about{
-			Name:      "acoustic-bot",
-			Version:   o.Version,
-			Licence:   "AGPL-3.0-or-later",
-			SourceURL: o.SourceURL,
-		})
-	})
+	for _, rt := range append(a.routes(), extra...) {
+		mux.Handle(rt.pattern, a.guard(rt))
+	}
 	root := http.NewServeMux()
-	root.Handle("/api/", jsonErrors(mux))
+	// Refuse writes from other sites (CSRF), using Sec-Fetch-Site or Origin.
+	root.Handle("/api/", http.NewCrossOriginProtection().Handler(jsonErrors(mux)))
 	root.Handle("/", webUI(o.UI))
 	return root
+}
+
+// api holds the /api/v1 endpoints.
+type api struct {
+	o Options
+}
+
+// routes lists every /api/v1 endpoint with what it needs from the caller.
+// There is no other way to add one, so none can skip the check.
+func (a *api) routes() []route {
+	return []route{
+		{"GET /api/v1/health", public, a.health},
+		{"GET /api/v1/about", public, a.about},
+		{"GET /api/v1/setup", public, a.setupStatus},
+		{"POST /api/v1/setup", public, a.setup},
+		{"POST /api/v1/session", public, a.signIn},
+		{"GET /api/v1/session", signedIn, a.session},
+		{"DELETE /api/v1/session", signedIn, a.signOut},
+	}
+}
+
+func (a *api) health(w http.ResponseWriter, r *http.Request, _ *caller) {
+	if err := a.o.Store.Ping(r.Context()); err != nil {
+		slog.WarnContext(r.Context(), "health check: database unavailable", "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (a *api) about(w http.ResponseWriter, _ *http.Request, _ *caller) {
+	writeJSON(w, http.StatusOK, about{
+		Name:      "acoustic-bot",
+		Version:   a.o.Version,
+		Licence:   "AGPL-3.0-or-later",
+		SourceURL: a.o.SourceURL,
+	})
 }
 
 // jsonErrors answers requests that api has no route for with a JSON error
@@ -70,7 +110,7 @@ func jsonErrors(api *http.ServeMux) http.Handler {
 		if probe.status == 0 {
 			probe.status = http.StatusNotFound
 		}
-		writeJSON(w, probe.status, apiError{Error: http.StatusText(probe.status)})
+		writeError(w, probe.status, http.StatusText(probe.status))
 	})
 }
 
@@ -98,4 +138,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, apiError{Error: msg})
 }
