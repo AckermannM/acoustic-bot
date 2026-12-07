@@ -70,7 +70,7 @@ func (a *api) routes() []route {
 		{"POST /api/v1/setup", public, a.setup},
 		{"POST /api/v1/session", public, a.signIn},
 		{"GET /api/v1/session", signedIn, a.session},
-		{"DELETE /api/v1/session", signedIn, a.signOut},
+		{"DELETE /api/v1/session", public, a.signOut},
 	}
 }
 

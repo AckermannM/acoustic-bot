@@ -342,3 +342,14 @@ func TestCrossSiteWritesAreRefused(t *testing.T) {
 		t.Error("a cross-site request created the Owner")
 	}
 }
+
+func TestSigningOutWithAnExpiredOrUnknownSessionStillClearsTheCookie(t *testing.T) {
+	c := newClient(t, newServer(t))
+	c.cookie = &http.Cookie{Name: sessionCookie, Value: "long-gone"}
+	if res := c.do(http.MethodDelete, "/api/v1/session", ""); res.Code != http.StatusNoContent {
+		t.Errorf("status = %d, want 204", res.Code)
+	}
+	if c.cookie != nil {
+		t.Error("the stale cookie wasn't cleared")
+	}
+}

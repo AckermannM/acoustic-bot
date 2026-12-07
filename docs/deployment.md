@@ -13,9 +13,9 @@ ACOUSTIC_BOT_HOSTNAME=music.example.org docker compose up -d
 
 The web UI is served at `https://music.example.org/`, and the API at `https://music.example.org/api/v1/`. `GET /api/v1/health` returns `{"status":"ok"}` once the database answers. The image's Docker health check (`acoustic-bot healthcheck`) calls that endpoint.
 
-## First start: the Owner account
+## First start: the Owner
 
-A fresh Host has no accounts. **The first person to open the web UI creates the Owner account**, which holds every Permission. After that there is no open sign-up. So open the web UI yourself right after the first start, before you publish the hostname anywhere.
+A fresh Host has no Users. **The first person to open the web UI becomes the Owner**, which holds every Permission. After that there is no open sign-up. So open the web UI yourself right after the first start, before you publish the hostname anywhere.
 
 Sign-in sessions last 30 days. The session cookie is marked `Secure` when the request came in over HTTPS, which acoustic-bot detects through Traefik's `X-Forwarded-Proto` header.
 

@@ -32,7 +32,7 @@
     <Card.Title>{setup ? "Set up this Host" : "Sign in"}</Card.Title>
     {#if setup}
       <Card.Description>
-        Nobody has an account yet. The account you create now is the Owner and can do everything.
+        This Host has no Users yet. You become its Owner and can do everything.
       </Card.Description>
     {/if}
   </Card.Header>
@@ -56,7 +56,7 @@
       {#if error}
         <p class="text-sm text-destructive" role="alert">{error}</p>
       {/if}
-      <Button type="submit" disabled={busy}>{setup ? "Create Owner account" : "Sign in"}</Button>
+      <Button type="submit" disabled={busy}>{setup ? "Become the Owner" : "Sign in"}</Button>
     </form>
   </Card.Content>
 </Card.Root>

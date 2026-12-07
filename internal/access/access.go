@@ -69,19 +69,17 @@ func Catalogue() []Permission {
 
 // Principal is who is asking.
 type Principal struct {
-	UserID int64
-	Owner  bool
+	Owner bool
 }
 
 // Set is a set of Permissions.
 type Set struct {
-	all   bool
-	perms map[Permission]bool
+	all bool
 }
 
 // Has reports whether s holds p.
 func (s Set) Has(p Permission) bool {
-	return s.all || s.perms[p]
+	return s.all
 }
 
 // List returns the Permissions in s, in catalogue order.

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -53,7 +54,6 @@ func (n need) String() string {
 type caller struct {
 	user  store.User
 	perms access.Set
-	token string
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, c *caller)
@@ -79,8 +79,7 @@ func (a *api) guard(rt route) http.Handler {
 			return
 		}
 		if err != nil {
-			slog.ErrorContext(r.Context(), "look up session", "err", err)
-			writeError(w, http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
+			internalError(w, r, "look up session", err)
 			return
 		}
 		if rt.need.perm != "" && !c.perms.Has(rt.need.perm) {
@@ -102,11 +101,11 @@ func (a *api) caller(r *http.Request) (*caller, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &caller{user: u, perms: effective(u), token: ck.Value}, nil
+	return &caller{user: u, perms: effective(u)}, nil
 }
 
 func effective(u store.User) access.Set {
-	return access.Effective(access.Principal{UserID: u.ID, Owner: u.Owner})
+	return access.Effective(access.Principal{Owner: u.Owner})
 }
 
 type credentials struct {
@@ -153,7 +152,7 @@ func (a *api) setup(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	if len(creds.Password) < minPasswordLen {
-		writeError(w, http.StatusBadRequest, "A password has at least 8 characters.")
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("A password has at least %d characters.", minPasswordLen))
 		return
 	}
 	hash, err := password.Hash(creds.Password)
@@ -163,7 +162,7 @@ func (a *api) setup(w http.ResponseWriter, r *http.Request, _ *caller) {
 	}
 	u, err := a.o.Store.CreateFirstOwner(r.Context(), creds.Username, hash, time.Now())
 	if errors.Is(err, store.ErrHasUsers) {
-		writeError(w, http.StatusConflict, "This Host is already set up. Ask an Admin for an account.")
+		writeError(w, http.StatusConflict, "This Host is already set up. Ask an Admin to add you as a User.")
 		return
 	}
 	if err != nil {
@@ -214,10 +213,14 @@ func (a *api) session(w http.ResponseWriter, _ *http.Request, c *caller) {
 	writeJSON(w, http.StatusOK, newSessionInfo(c.user))
 }
 
-func (a *api) signOut(w http.ResponseWriter, r *http.Request, c *caller) {
-	if err := a.o.Store.DeleteSession(r.Context(), c.token); err != nil {
-		internalError(w, r, "delete session", err)
-		return
+// signOut ends the caller's session, if any, and clears the cookie. It is
+// public so that a browser holding an expired cookie can still sign out.
+func (a *api) signOut(w http.ResponseWriter, r *http.Request, _ *caller) {
+	if ck, err := r.Cookie(sessionCookie); err == nil && ck.Value != "" {
+		if err := a.o.Store.DeleteSession(r.Context(), ck.Value); err != nil {
+			internalError(w, r, "delete session", err)
+			return
+		}
 	}
 	setSessionCookie(w, r, "", -1)
 	w.WriteHeader(http.StatusNoContent)

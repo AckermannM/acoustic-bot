@@ -1,7 +1,6 @@
 package store_test
 
 import (
-	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -154,7 +153,7 @@ func TestADeletedSessionIsGone(t *testing.T) {
 }
 
 func TestAnUnknownSessionIsNotFound(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	s := openStore(t)
 	for _, token := range []string{"", "nope", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} {
 		if _, err := s.SessionUser(ctx, token, now); !errors.Is(err, store.ErrNotFound) {
