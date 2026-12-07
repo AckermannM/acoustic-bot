@@ -11,7 +11,7 @@ import (
 var dist embed.FS
 
 // UI returns the built web UI, with index.html at its root. It is empty when
-// the binary was built without running `npm run build` first.
+// the binary was built without running `pnpm run build` first.
 func UI() fs.FS {
 	ui, err := fs.Sub(dist, "dist/ui")
 	if err != nil {

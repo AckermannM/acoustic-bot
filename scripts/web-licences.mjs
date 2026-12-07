@@ -1,14 +1,15 @@
-// Reads `license-checker-rseidelsohn --json` output on stdin and fails if a
-// package's licence is not allowed. Licences are SPDX expressions: OR passes
-// if either side is allowed, AND only if both are. Identifiers must match the
+// Reads `pnpm licenses list --prod --json` on stdin and fails if a package's
+// licence is not allowed. Licences are SPDX expressions: OR passes if either
+// side is allowed, AND only if both are. Identifiers must match the
 // allow-list exactly, so "GPL-2.0-only AND MIT" fails even though MIT is
-// allowed. (The checker's own --onlyAllow matches substrings.)
+// allowed.
 //
-// usage: ... --json | node scripts/npm-licences.mjs ID [ID...]
+// usage: pnpm licenses list --prod --json | node scripts/web-licences.mjs ID [ID...]
 import { readFileSync } from "node:fs";
 
 const allowed = new Set(process.argv.slice(2));
-const packages = JSON.parse(readFileSync(0, "utf8"));
+// pnpm groups packages by licence: { "MIT": [{ name, versions, license }] }.
+const groups = JSON.parse(readFileSync(0, "utf8"));
 
 function permitted(expression) {
   const tokens = expression.replace(/[()]/g, " $& ").trim().split(/\s+/);
@@ -35,11 +36,13 @@ function permitted(expression) {
 }
 
 let failed = false;
-for (const [name, info] of Object.entries(packages)) {
-  const licences = [info.licenses].flat().join(" AND ");
-  const ok = permitted(licences);
-  console.log(`${ok ? "ok  " : "FAIL"}  ${name}: ${licences}`);
-  if (!ok) failed = true;
+for (const [group, packages] of Object.entries(groups)) {
+  for (const p of packages) {
+    const licence = p.license ?? group;
+    const ok = permitted(licence);
+    console.log(`${ok ? "ok  " : "FAIL"}  ${p.name}@${p.versions.join(",")}: ${licence}`);
+    if (!ok) failed = true;
+  }
 }
 if (failed) {
   console.error("some npm packages are under licences not compatible with AGPL-3.0-or-later");

@@ -8,6 +8,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
+  "packageManager": "pnpm@12.26.0",
   "dependencies": {
     "svelte": "^5.60.2"
   },

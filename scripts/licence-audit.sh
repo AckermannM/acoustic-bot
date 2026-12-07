@@ -9,7 +9,7 @@
 # acoustic-bot; scripts/image-smoke-test.sh checks that FFmpeg is an LGPL
 # build and that their notices ship.
 #
-# Needs Go and Node on PATH; downloads pinned versions of the checkers.
+# Needs Go, Node and pnpm on PATH, and `pnpm install` run in web/.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -28,6 +28,5 @@ go run github.com/google/go-licenses/v2@v2.0.1 check ./... \
 
 echo "== npm packages in the web UI"
 # shellcheck disable=SC2086 # split the list into arguments
-(cd web && npx --yes license-checker-rseidelsohn@5.0.1 \
-	--production --excludePrivatePackages --json) |
-	node scripts/npm-licences.mjs $allowed
+(cd web && pnpm licenses list --prod --json) |
+	node scripts/web-licences.mjs $allowed

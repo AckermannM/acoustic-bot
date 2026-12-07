@@ -9,7 +9,7 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    // `npm run dev` talks to a locally running acoustic-bot.
+    // `pnpm run dev` talks to a locally running acoustic-bot.
     proxy: { "/api": "http://localhost:8080" },
   },
 });

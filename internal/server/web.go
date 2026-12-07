@@ -43,7 +43,7 @@ func webUI(ui fs.FS) http.Handler {
 func serveFile(w http.ResponseWriter, r *http.Request, ui fs.FS, name string, modTime time.Time) {
 	b, err := fs.ReadFile(ui, name)
 	if errors.Is(err, fs.ErrNotExist) && name == "index.html" {
-		http.Error(w, "The web UI is not part of this build. Build it with `npm run build` in web/.", http.StatusServiceUnavailable)
+		http.Error(w, "The web UI is not part of this build. Build it with `pnpm run build` in web/.", http.StatusServiceUnavailable)
 		return
 	}
 	if err != nil {
