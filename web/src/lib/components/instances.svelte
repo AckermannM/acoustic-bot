@@ -1,8 +1,7 @@
 <script lang="ts">
-  // The Host's Instances: create, edit, delete, connect, disconnect, move,
-  // and what they play: now playing, the Queue and playback controls. The
-  // list stays current through the Host's live events, without polling.
-  import { onDestroy } from "svelte";
+  // The Instance picked in the header: edit, delete, connect, disconnect,
+  // move, play and queue Tracks, and its Queue; and the form for a new
+  // Instance. The player bar has its playback controls.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
   import XIcon from "@lucide/svelte/icons/x";
@@ -16,15 +15,10 @@
     enqueue,
     enqueueFront,
     listChannels,
-    listInstances,
     moveInQueue,
     moveInstance,
-    nextOnInstance,
     playOnInstance,
     removeFromQueue,
-    setInstanceVolume,
-    stopInstance,
-    watchEvents,
     type Channel,
     type Instance,
     type InstanceState,
@@ -33,11 +27,14 @@
     type Track,
   } from "$lib/api";
 
+  import type { Instances } from "$lib/instances.svelte";
+
   let {
+    instances,
     permissions,
     userId,
     tracks = [],
-  }: { permissions: string[]; userId: number; tracks?: Track[] } = $props();
+  }: { instances: Instances; permissions: string[]; userId: number; tracks?: Track[] } = $props();
   // Host-wide Permissions, and those on one Instance, where Grants for that
   // Instance count too.
   const can = (p: string) => permissions.includes(p);
@@ -47,11 +44,7 @@
   const mayManage = (i: Instance, it: QueueItem) =>
     canOn(i, "queue.manage.any") || (canOn(i, "queue.manage.own") && it.addedBy === userId);
 
-  let instances = $state<Instance[] | null>(null);
   let error = $state<string | null>(null);
-  // Whether live events arrive; without them the list may be out of date.
-  let live = $state(true);
-  let creating = $state(false);
   let editing = $state<number | null>(null);
   // The channel list of the Instance being moved.
   let moving = $state<{ id: number; channels: Channel[]; target: string; password: string } | null>(
@@ -63,31 +56,7 @@
 
   const show = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
-  async function refresh() {
-    try {
-      instances = await listInstances();
-    } catch (e) {
-      show(e);
-    }
-  }
-  refresh();
-
-  function replace(i: Instance) {
-    const all = instances ?? [];
-    instances = all.some((x) => x.id === i.id)
-      ? all.map((x) => (x.id === i.id ? i : x))
-      : [...all, i].sort((a, b) => a.id - b.id);
-  }
-
-  const stopWatching = watchEvents(
-    (e) => {
-      if (e.type === "instances") instances = e.instances;
-      else if (e.type === "instance") replace(e.instance);
-      else instances = (instances ?? []).filter((x) => x.id !== e.id);
-    },
-    (l) => (live = l),
-  );
-  onDestroy(stopWatching);
+  const replace = (i: Instance) => instances.replace(i);
 
   async function act(f: () => Promise<unknown>) {
     error = null;
@@ -125,7 +94,7 @@
       return;
     act(async () => {
       await deleteInstance(i.id);
-      instances = (instances ?? []).filter((x) => x.id !== i.id);
+      instances.remove(i.id);
     });
   }
 
@@ -145,22 +114,22 @@
 
 <section class="grid gap-4">
   <div class="flex items-center justify-between">
-    <h1 class="text-xl font-semibold">Instances</h1>
-    {#if can("instances.manage") && !creating}
-      <Button onclick={() => (creating = true)}>New Instance</Button>
+    <h1 class="text-xl font-semibold">Instance</h1>
+    {#if can("instances.manage") && !instances.creating}
+      <Button onclick={() => (instances.creating = true)}>New Instance</Button>
     {/if}
   </div>
 
-  {#if error}
-    <p class="text-sm text-destructive" role="alert">{error}</p>
+  {#if error ?? instances.error}
+    <p class="text-sm text-destructive" role="alert">{error ?? instances.error}</p>
   {/if}
-  {#if !live}
+  {#if !instances.live}
     <p class="text-sm text-muted-foreground" role="status">
       Live updates are interrupted; reconnecting…
     </p>
   {/if}
 
-  {#if creating}
+  {#if instances.creating}
     <Card.Root>
       <Card.Header>
         <Card.Title>New Instance</Card.Title>
@@ -169,20 +138,22 @@
       <Card.Content>
         <InstanceForm
           onSaved={(i) => {
-            creating = false;
+            instances.creating = false;
             replace(i);
+            instances.select(i.id);
           }}
-          onCancel={() => (creating = false)}
+          onCancel={() => (instances.creating = false)}
         />
       </Card.Content>
     </Card.Root>
   {/if}
 
-  {#if instances?.length === 0 && !creating}
+  {#if instances.list?.length === 0 && !instances.creating}
     <p class="text-muted-foreground">No Instances yet.</p>
   {/if}
 
-  {#each instances ?? [] as i (i.id)}
+  {#if instances.selected}
+    {@const i = instances.selected}
     <Card.Root>
       <Card.Header>
         <Card.Title>{i.name}</Card.Title>
@@ -235,32 +206,6 @@
           {@const add = canOn(i, "queue.add")}
           {@const front = canOn(i, "queue.add_front")}
           <div class="grid gap-3 text-sm">
-            <div class="flex flex-wrap items-center gap-2">
-              <p class="mr-auto">
-                {#if i.status.playing}
-                  Playing <span class="font-medium">{trackName(i.status.playing)}</span
-                  >{i.status.state === "reconnecting" ? " (paused while reconnecting)" : ""}
-                {:else}
-                  <span class="text-muted-foreground">Nothing playing</span>
-                {/if}
-              </p>
-              {#if control}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!i.status.playing && i.status.queue.length === 0}
-                  onclick={() => update(() => nextOnInstance(i.id))}
-                >
-                  Next
-                </Button>
-                {#if i.status.playing}
-                  <Button size="sm" variant="outline" onclick={() => update(() => stopInstance(i.id))}>
-                    Stop
-                  </Button>
-                {/if}
-              {/if}
-            </div>
-
             {#if (control || add || front) && tracks.length > 0}
               <div class="flex flex-wrap items-end gap-2">
                 <label class="grid gap-1">
@@ -298,20 +243,6 @@
                   </Button>
                 {/if}
               </div>
-            {/if}
-
-            {#if control}
-              <label class="grid w-fit gap-1">
-                Volume {i.volume} %
-                <input
-                  class="h-9 w-40"
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={i.volume}
-                  onchange={(e) => update(() => setInstanceVolume(i.id, Number(e.currentTarget.value)))}
-                />
-              </label>
             {/if}
 
             <div class="grid gap-1">
@@ -422,5 +353,5 @@
         {/if}
       </Card.Footer>
     </Card.Root>
-  {/each}
+  {/if}
 </section>

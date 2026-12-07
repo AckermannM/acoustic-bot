@@ -120,6 +120,17 @@ export type Instance = {
     playing: PlayingTrack | null;
     /** What plays next, in order. */
     queue: QueueItem[];
+    /**
+     * How far into the Track it was at positionAt, in ms. While connected
+     * and not paused, it moves on in real time from there; each event
+     * reports it afresh.
+     */
+    position: number;
+    positionAt: string;
+    /** Whether playback holds still by request. */
+    paused: boolean;
+    /** How long the Track is, in ms; 0 when unknown or live. */
+    duration: number;
   };
   /** What the signed-in User may do on this Instance. */
   permissions: string[];
