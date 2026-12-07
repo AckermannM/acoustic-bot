@@ -25,6 +25,7 @@ type instanceBody struct {
 	ServerAddress      string `json:"serverAddress"`
 	HasServerPassword  bool   `json:"hasServerPassword"`
 	Channel            string `json:"channel"`
+	ChannelID          string `json:"channelId"`
 	HasChannelPassword bool   `json:"hasChannelPassword"`
 	Identity           string `json:"identity"`
 	Connected          bool   `json:"connected"`
@@ -162,13 +163,15 @@ func TestCreatingAnInstanceGivesItAFreshIdentityKeptSecret(t *testing.T) {
 func TestInstanceSettingsAreValidated(t *testing.T) {
 	h := newHost(t)
 	cases := map[string]string{
-		"not JSON":          `nope`,
-		"no name":           `{"nickname":"Lounge Bot","serverAddress":"ts.example.org"}`,
-		"blank name":        `{"name":"  ","nickname":"Lounge Bot","serverAddress":"ts.example.org"}`,
-		"short nickname":    `{"name":"Lounge","nickname":"DJ","serverAddress":"ts.example.org"}`,
-		"long nickname":     `{"name":"Lounge","nickname":"` + strings.Repeat("x", 31) + `","serverAddress":"ts.example.org"}`,
-		"no address":        `{"name":"Lounge","nickname":"Lounge Bot"}`,
-		"spaces in address": `{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts example org"}`,
+		"not JSON":                `nope`,
+		"no name":                 `{"nickname":"Lounge Bot","serverAddress":"ts.example.org"}`,
+		"blank name":              `{"name":"  ","nickname":"Lounge Bot","serverAddress":"ts.example.org"}`,
+		"short nickname":          `{"name":"Lounge","nickname":"DJ","serverAddress":"ts.example.org"}`,
+		"long nickname":           `{"name":"Lounge","nickname":"` + strings.Repeat("x", 31) + `","serverAddress":"ts.example.org"}`,
+		"no address":              `{"name":"Lounge","nickname":"Lounge Bot"}`,
+		"spaces in address":       `{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts example org"}`,
+		"channel ID not a number": `{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts.example.org","channelId":"Music"}`,
+		"channel path and ID":     `{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts.example.org","channel":"Music","channelId":"2"}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -330,5 +333,24 @@ func TestAnEditWhileConnectedReachesTheNextReconnect(t *testing.T) {
 	}
 	if got := h.platform.Attempts()[1].Config.Nickname; got != "Renamed Bot" {
 		t.Errorf("reconnected as %q, want Renamed Bot", got)
+	}
+}
+
+func TestTheChannelCanBeGivenByID(t *testing.T) {
+	h := newHost(t)
+	in := h.create(`{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts.example.org","channelId":"3"}`)
+	if in.ChannelID != "3" || in.Channel != "" {
+		t.Errorf("created = %+v, want channel ID 3", in)
+	}
+	base := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+	h.owner.do(http.MethodPost, base+"/connect", "")
+	if got := h.waitFor(in.ID, "connected"); got.Status.Channel == nil || got.Status.Channel.Path != "Music/Lounge" {
+		t.Errorf("connected = %+v, want in Music/Lounge", got.Status)
+	}
+
+	// Switching to a path clears the ID.
+	res := h.owner.do(http.MethodPatch, base, `{"channel":"Music","channelId":""}`)
+	if got := decodeInstance(t, res); res.Code != http.StatusOK || got.Channel != "Music" || got.ChannelID != "" {
+		t.Errorf("after switching to a path: status %d, %+v", res.Code, got)
 	}
 }

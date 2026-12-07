@@ -82,7 +82,10 @@ export type Instance = {
   nickname: string;
   serverAddress: string;
   hasServerPassword: boolean;
+  /** The channel's path, or "" when it is given by ID or not at all. */
   channel: string;
+  /** The channel's ID, or "" when it is given by path or not at all. */
+  channelId: string;
   hasChannelPassword: boolean;
   /** The public TeamSpeak UID. */
   identity: string;
@@ -98,6 +101,7 @@ export type InstanceSettings = Partial<{
   serverAddress: string;
   serverPassword: string;
   channel: string;
+  channelId: string;
   channelPassword: string;
 }>;
 

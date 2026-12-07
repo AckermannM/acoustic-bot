@@ -66,7 +66,7 @@ func (p *Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session
 		s.channel = p.Channels[0]
 	}
 	for _, ch := range p.Channels {
-		if cfg.Channel != "" && ch.Path == cfg.Channel {
+		if (cfg.ChannelID != "" && ch.ID == cfg.ChannelID) || (cfg.ChannelID == "" && cfg.Channel != "" && ch.Path == cfg.Channel) {
 			s.channel = ch
 		}
 	}

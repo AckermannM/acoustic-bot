@@ -8,6 +8,8 @@ import (
 	"errors"
 	"log/slog"
 	"math/rand/v2"
+	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,6 +85,13 @@ func (b Backoff) Delay(n int) time.Duration {
 // never answers shows up as a failure and is tried again.
 const AttemptTimeout = 30 * time.Second
 
+// AttemptSpacing is the least time between two attempts to connect to one
+// Voice server host, across all Instances. TeamSpeak bans an IP that
+// connects several times in quick succession (error 3331, flood ban), so
+// several Instances starting together, or a User clicking connect and
+// disconnect in a row, take turns instead.
+const AttemptSpacing = 5 * time.Second
+
 // Manager runs the Host's Instances, by Instance ID.
 type Manager struct {
 	o    Options
@@ -93,6 +102,9 @@ type Manager struct {
 	ended map[int64]Status
 	// closed is set by Shutdown; nothing connects after it.
 	closed bool
+	// nextAttempt is, per Voice server host, when the next attempt may
+	// start.
+	nextAttempt map[string]time.Time
 }
 
 // ErrNotConnected is returned for an Instance that isn't connected right
@@ -108,7 +120,7 @@ func NewManager(o Options) *Manager {
 	if o.Backoff == (Backoff{}) {
 		o.Backoff = DefaultBackoff
 	}
-	return &Manager{o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{}}
+	return &Manager{o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{}, nextAttempt: map[string]time.Time{}}
 }
 
 // Config is what the Instance connects with.
@@ -119,6 +131,7 @@ func Config(in store.Instance) voice.Config {
 		ServerPassword:  in.Settings.ServerPassword,
 		Nickname:        in.Settings.Nickname,
 		Channel:         in.Settings.Channel,
+		ChannelID:       in.Settings.ChannelID,
 		ChannelPassword: in.Settings.ChannelPassword,
 	}
 }
@@ -189,7 +202,7 @@ func (m *Manager) Move(ctx context.Context, id int64, channelID, password string
 		return err
 	}
 	r.mu.Lock()
-	r.cfg.Channel, r.cfg.ChannelPassword = s.Channel().Path, password
+	r.cfg.Channel, r.cfg.ChannelID, r.cfg.ChannelPassword = s.Channel().Path, channelID, password
 	r.mu.Unlock()
 	return nil
 }
@@ -201,6 +214,39 @@ func (m *Manager) Channels(id int64) ([]voice.Channel, error) {
 		return nil, ErrNotConnected
 	}
 	return s.Channels(), nil
+}
+
+// awaitTurn waits until an attempt to connect to address may start, and
+// books that turn. It returns ctx's error if ctx ends first; then no turn
+// is booked.
+func (m *Manager) awaitTurn(ctx context.Context, address string) error {
+	key := hostOf(address)
+	for {
+		m.mu.Lock()
+		now := time.Now()
+		wait := m.nextAttempt[key].Sub(now)
+		if wait <= 0 {
+			m.nextAttempt[key] = now.Add(AttemptSpacing)
+			m.mu.Unlock()
+			return nil
+		}
+		m.mu.Unlock()
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// hostOf returns the host of a Voice server address, port or not, in lower
+// case: the server bans by IP, so every port of a host shares its turns.
+func hostOf(address string) string {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		host = strings.Trim(address, "[]")
+	}
+	return strings.ToLower(host)
 }
 
 // forget removes r from the running Instances, keeping its last Status
@@ -344,6 +390,9 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 	r.mu.Lock()
 	cfg := r.cfg
 	r.mu.Unlock()
+	if err := r.m.awaitTurn(ctx, cfg.Address); err != nil {
+		return false, err
+	}
 	attemptCtx, cancel := context.WithTimeoutCause(ctx, AttemptTimeout, errAttemptTimedOut)
 	s, err := r.m.o.Platform.Connect(attemptCtx, cfg)
 	cancel()

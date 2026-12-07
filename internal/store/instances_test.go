@@ -71,6 +71,7 @@ func TestUpdatingAnInstanceKeepsItsIdentity(t *testing.T) {
 
 	changed := lounge
 	changed.Nickname, changed.ChannelPassword = "Renamed", ""
+	changed.Channel, changed.ChannelID = "", "42"
 	if err := s.UpdateInstance(ctx, in.ID, changed); err != nil {
 		t.Fatal(err)
 	}

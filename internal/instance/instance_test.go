@@ -114,7 +114,8 @@ func TestConnectingRetriesTooManyClonesWithBackoff(t *testing.T) {
 		time.Sleep(time.Minute)
 		synctest.Wait()
 
-		want := "[2s 4s 8s 10s]"
+		// Backoff 2s, 4s, 8s, 10s, but never sooner than AttemptSpacing.
+		want := "[5s 5s 8s 10s]"
 		if got := fmt.Sprint(gaps(p)); got != want {
 			t.Errorf("gaps between attempts = %s, want %s", got, want)
 		}
@@ -228,6 +229,9 @@ func TestAMovedInstanceComesBackToItsNewChannel(t *testing.T) {
 		p.Sessions()[0].Drop(errors.New("connection timed out"))
 		time.Sleep(time.Minute)
 		synctest.Wait()
+		if a := p.Attempts(); a[len(a)-1].Config.ChannelID != "3" {
+			t.Errorf("reconnected with %+v, want channel ID 3", a[len(a)-1].Config)
+		}
 
 		if st := m.Status(7); st.State != instance.Connected || st.Channel.Path != "Music/Lounge" {
 			t.Errorf("status after reconnecting = %+v, want back in Music/Lounge", st)
@@ -261,6 +265,7 @@ func TestShutdownDisconnectsEveryInstanceCleanly(t *testing.T) {
 		for id := range int64(3) {
 			m.Connect(id, cfg)
 		}
+		time.Sleep(3 * instance.AttemptSpacing)
 		synctest.Wait()
 		// A fourth waits out its backoff.
 		p.Refuse = func(voice.Config) error { return errClones }
@@ -332,6 +337,72 @@ func TestEditedSettingsReachTheNextReconnect(t *testing.T) {
 		m.Reconfigure(8, edited) // not running: nothing to do
 		if st := m.Status(8); st.State != instance.Disconnected {
 			t.Errorf("Reconfigure started Instance 8: %+v", st)
+		}
+	})
+}
+
+// TeamSpeak bans an IP that connects several times in quick succession, so
+// attempts to one Voice server are spaced out across the whole Host.
+func TestAttemptsToOneVoiceServerAreSpacedOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p := newManager(t)
+		other := cfg
+		other.Address = "elsewhere.example.org"
+		sameWithPort := cfg
+		sameWithPort.Address = "TS.example.org:9987"
+
+		m.Connect(1, cfg)
+		m.Connect(2, sameWithPort)
+		m.Connect(3, other)
+		synctest.Wait()
+		if n := len(p.Attempts()); n != 2 {
+			t.Fatalf("attempts at once = %d, want 2: one per Voice server", n)
+		}
+
+		time.Sleep(instance.AttemptSpacing)
+		synctest.Wait()
+		if n := len(p.Attempts()); n != 3 {
+			t.Fatalf("attempts after %s = %d, want 3", instance.AttemptSpacing, n)
+		}
+
+		// Spamming disconnect and connect doesn't hurry it either.
+		for range 4 {
+			if err := m.Disconnect(t.Context(), 1); err != nil {
+				t.Fatal(err)
+			}
+			m.Connect(1, cfg)
+			time.Sleep(time.Second)
+			synctest.Wait()
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		var last time.Time
+		for _, a := range p.Attempts() {
+			if a.Config.Address == other.Address {
+				continue
+			}
+			if !last.IsZero() && a.At.Sub(last) < instance.AttemptSpacing {
+				t.Errorf("attempts %s apart, want at least %s", a.At.Sub(last), instance.AttemptSpacing)
+			}
+			last = a.At
+		}
+		if st := m.Status(1); st.State != instance.Connected {
+			t.Errorf("status = %+v, want connected", st)
+		}
+	})
+}
+
+func TestAnInstanceCanBeGivenItsChannelByID(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := newManager(t)
+		byID := cfg
+		byID.Channel, byID.ChannelID = "", "3"
+
+		m.Connect(7, byID)
+		synctest.Wait()
+
+		if st := m.Status(7); st.Channel == nil || st.Channel.Path != "Music/Lounge" {
+			t.Fatalf("status = %+v, want in Music/Lounge", st)
 		}
 	})
 }

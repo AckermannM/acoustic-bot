@@ -14,7 +14,8 @@ type Platform interface {
 	// NewIdentity generates a fresh identity for a new Instance.
 	NewIdentity(ctx context.Context) (Identity, error)
 	// Connect connects to a Voice server and returns once the server view
-	// is ready, with the Session in cfg.Channel if the server has it. It
+	// is ready, with the Session in the channel cfg names if the server has
+	// it. It
 	// doesn't retry: a failed attempt returns its cause.
 	Connect(ctx context.Context, cfg Config) (Session, error)
 }
@@ -37,7 +38,10 @@ type Config struct {
 	Nickname       string
 	// Channel is the path of the channel to join, its parents first,
 	// separated by "/". Empty means the server's default channel.
-	Channel         string
+	Channel string
+	// ChannelID names the channel to join by its ID instead; set, it wins
+	// over Channel.
+	ChannelID       string
 	ChannelPassword string
 }
 

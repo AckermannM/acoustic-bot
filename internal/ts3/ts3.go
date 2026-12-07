@@ -63,8 +63,13 @@ func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session,
 	if cfg.ServerPassword != "" {
 		opts = append(opts, client.WithServerPassword(cfg.ServerPassword))
 	}
-	if cfg.Channel != "" {
-		opts = append(opts, client.WithDefaultChannel(cfg.Channel))
+	// TeamSpeak's default channel is a path, or "/" and the channel ID.
+	defaultChannel := cfg.Channel
+	if cfg.ChannelID != "" {
+		defaultChannel = "/" + cfg.ChannelID
+	}
+	if defaultChannel != "" {
+		opts = append(opts, client.WithDefaultChannel(defaultChannel))
 		if cfg.ChannelPassword != "" {
 			opts = append(opts, client.WithDefaultChannelPassword(cfg.ChannelPassword))
 		}
@@ -87,12 +92,10 @@ func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session,
 		s.disconnectAfterFailure()
 		return nil, classify(err)
 	}
-	if cfg.Channel != "" && s.Channel().Path != cfg.Channel {
-		if err := s.join(ctx, cfg.Channel, cfg.ChannelPassword); err != nil {
-			// Stay connected where the Voice server put us; the status
-			// shows it.
-			log.Warn("Instance couldn't join its channel", "channel", cfg.Channel, "err", err)
-		}
+	if err := s.joinConfigured(ctx, cfg); err != nil {
+		// Stay connected where the Voice server put us; the status
+		// shows it.
+		log.Warn("Instance couldn't join its channel", "channel", cfg.Channel, "channel_id", cfg.ChannelID, "err", err)
 	}
 	return s, nil
 }
@@ -160,14 +163,28 @@ func (s *session) Move(ctx context.Context, channelID, password string) error {
 	return nil
 }
 
-// join moves to the channel with that path.
-func (s *session) join(ctx context.Context, path, password string) error {
-	for _, ch := range s.Channels() {
-		if ch.Path == path {
-			return s.Move(ctx, ch.ID, password)
+// joinConfigured moves to the channel cfg names, by ID or by path, unless
+// the Session is in it already.
+func (s *session) joinConfigured(ctx context.Context, cfg voice.Config) error {
+	here := s.Channel()
+	switch {
+	case cfg.ChannelID != "":
+		if here.ID == cfg.ChannelID {
+			return nil
 		}
+		return s.Move(ctx, cfg.ChannelID, cfg.ChannelPassword)
+	case cfg.Channel != "":
+		if here.Path == cfg.Channel {
+			return nil
+		}
+		for _, ch := range s.Channels() {
+			if ch.Path == cfg.Channel {
+				return s.Move(ctx, ch.ID, cfg.ChannelPassword)
+			}
+		}
+		return fmt.Errorf("the Voice server has no channel %q", cfg.Channel)
 	}
-	return fmt.Errorf("the Voice server has no channel %q", path)
+	return nil
 }
 
 // channel describes the channel with that ID as the view has it.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ type instanceInfo struct {
 	ServerAddress      string          `json:"serverAddress"`
 	HasServerPassword  bool            `json:"hasServerPassword"`
 	Channel            string          `json:"channel"`
+	ChannelID          string          `json:"channelId"`
 	HasChannelPassword bool            `json:"hasChannelPassword"`
 	Identity           string          `json:"identity"`
 	Connected          bool            `json:"connected"`
@@ -46,6 +48,7 @@ func (a *api) instanceInfo(in store.Instance) instanceInfo {
 		ServerAddress:      in.Settings.ServerAddress,
 		HasServerPassword:  in.Settings.ServerPassword != "",
 		Channel:            in.Settings.Channel,
+		ChannelID:          in.Settings.ChannelID,
 		HasChannelPassword: in.Settings.ChannelPassword != "",
 		Identity:           in.Identity.Public,
 		Connected:          in.Connected,
@@ -61,6 +64,7 @@ type instanceEdit struct {
 	ServerAddress   *string `json:"serverAddress"`
 	ServerPassword  *string `json:"serverPassword"`
 	Channel         *string `json:"channel"`
+	ChannelID       *string `json:"channelId"`
 	ChannelPassword *string `json:"channelPassword"`
 }
 
@@ -74,6 +78,7 @@ func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
 		{e.ServerAddress, &set.ServerAddress},
 		{e.ServerPassword, &set.ServerPassword},
 		{e.Channel, &set.Channel},
+		{e.ChannelID, &set.ChannelID},
 		{e.ChannelPassword, &set.ChannelPassword},
 	} {
 		if f.src != nil {
@@ -84,8 +89,11 @@ func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
 	set.Nickname = strings.TrimSpace(set.Nickname)
 	set.ServerAddress = strings.TrimSpace(set.ServerAddress)
 	set.Channel = strings.Trim(strings.TrimSpace(set.Channel), "/")
+	set.ChannelID = strings.TrimSpace(set.ChannelID)
 	return set
 }
+
+var channelIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
 // validateInstance returns what is wrong with set, in words for the User,
 // or "".
@@ -98,6 +106,10 @@ func validateInstance(set store.InstanceSettings) string {
 		return "A nickname is 3 to 30 characters."
 	case set.ServerAddress == "" || len(set.ServerAddress) > 255 || strings.ContainsFunc(set.ServerAddress, unicode.IsSpace):
 		return "Give the Voice server's address, such as ts.example.org or ts.example.org:9987."
+	case set.Channel != "" && set.ChannelID != "":
+		return "Give the channel by path or by ID, not both."
+	case set.ChannelID != "" && !channelIDPattern.MatchString(set.ChannelID):
+		return "A channel ID is a number."
 	case len(set.Channel) > 255 || len(set.ServerPassword) > 255 || len(set.ChannelPassword) > 255:
 		return "A channel or password is at most 255 bytes."
 	}

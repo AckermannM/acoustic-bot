@@ -4,7 +4,14 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
-  import { createInstance, editInstance, type Instance, type InstanceSettings } from "$lib/api";
+  import {
+    createInstance,
+    editInstance,
+    listChannels,
+    type Channel,
+    type Instance,
+    type InstanceSettings,
+  } from "$lib/api";
 
   let {
     instance,
@@ -22,7 +29,25 @@
   let serverAddress = $state(initial?.serverAddress ?? "");
   let serverPassword = $state("");
   let clearServerPassword = $state(false);
+  // The channel is given by path or by ID; the other is sent empty.
+  let channelBy = $state<"path" | "id">(initial?.channelId ? "id" : "path");
   let channel = $state(initial?.channel ?? "");
+  let channelId = $state(initial?.channelId ?? "");
+  // A connected Instance offers the Voice server's channels to pick from.
+  let channels = $state<Channel[]>([]);
+  if (initial?.status.state === "connected") {
+    listChannels(initial.id).then(
+      (c) => (channels = c),
+      () => {}, // no list: the fields still work
+    );
+  }
+
+  function pick(e: Event) {
+    const id = (e.currentTarget as HTMLSelectElement).value;
+    if (!id) return;
+    channelBy = "id";
+    channelId = id;
+  }
   let channelPassword = $state("");
   let clearChannelPassword = $state(false);
   let error = $state<string | null>(null);
@@ -43,7 +68,8 @@
       name,
       nickname,
       serverAddress,
-      channel,
+      channel: channelBy === "path" ? channel : "",
+      channelId: channelBy === "id" ? channelId : "",
       serverPassword: password(serverPassword, clearServerPassword),
       channelPassword: password(channelPassword, clearChannelPassword),
     };
@@ -88,9 +114,36 @@
   </div>
   <div class="grid gap-2">
     <Label for="{key}-channel">Channel</Label>
-    <Input id="{key}-channel" placeholder="Music/Lounge" bind:value={channel} />
+    <div class="flex gap-2">
+      <select
+        class="h-9 rounded-md border bg-background px-2 text-sm"
+        aria-label="Give the channel by"
+        bind:value={channelBy}
+      >
+        <option value="path">Path</option>
+        <option value="id">ID</option>
+      </select>
+      {#if channelBy === "path"}
+        <Input id="{key}-channel" placeholder="Music/Lounge" bind:value={channel} />
+      {:else}
+        <Input id="{key}-channel" inputmode="numeric" pattern="[0-9]*" placeholder="12" bind:value={channelId} />
+      {/if}
+    </div>
+    {#if channels.length > 0}
+      <select
+        class="h-9 rounded-md border bg-background px-2 text-sm"
+        aria-label="Pick a channel from the Voice server"
+        onchange={pick}
+      >
+        <option value="">Pick from the Voice server…</option>
+        {#each channels as ch (ch.id)}
+          <option value={ch.id} selected={channelBy === "id" && ch.id === channelId}>{ch.path}</option>
+        {/each}
+      </select>
+    {/if}
     <p class="text-xs text-muted-foreground">
-      The channel's path, parents first. Set it: the server's default channel may be a spacer.
+      A path names parents first; an ID stays right when the channel is renamed. Set one: the Voice
+      server's default channel may be a spacer.
     </p>
   </div>
   <div class="grid gap-2">

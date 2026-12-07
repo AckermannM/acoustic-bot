@@ -162,7 +162,13 @@
             <dd>{i.serverAddress}{i.hasServerPassword ? " (password set)" : ""}</dd>
             <dt class="text-muted-foreground">Channel</dt>
             <dd>
-              {i.channel || "the Voice server's default"}{i.hasChannelPassword ? " (password set)" : ""}
+              {#if i.channelId}
+                ID {i.channelId}{i.status.channel?.id === i.channelId
+                  ? ` (${i.status.channel.path})`
+                  : ""}
+              {:else}
+                {i.channel || "the Voice server's default"}
+              {/if}{i.hasChannelPassword ? " (password set)" : ""}
             </dd>
             <dt class="text-muted-foreground">TeamSpeak UID</dt>
             <dd class="font-mono text-xs break-all">{i.identity}</dd>

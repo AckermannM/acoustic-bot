@@ -9,11 +9,15 @@ import (
 
 // InstanceSettings are the settings of an Instance a User edits.
 type InstanceSettings struct {
-	Name            string
-	Nickname        string
-	ServerAddress   string
-	ServerPassword  string
-	Channel         string
+	Name           string
+	Nickname       string
+	ServerAddress  string
+	ServerPassword string
+	// Channel is the channel's path, parents first, separated by "/".
+	Channel string
+	// ChannelID names the channel by its ID instead; set, it wins over
+	// Channel.
+	ChannelID       string
 	ChannelPassword string
 }
 
@@ -36,17 +40,17 @@ type Instance struct {
 }
 
 const instanceColumns = `id, name, nickname, server_address, server_password, channel,
-	channel_password, identity_secret, identity_public, connected, created_at`
+	channel_id, channel_password, identity_secret, identity_public, connected, created_at`
 
 // CreateInstance adds an Instance with its identity. It starts out
 // disconnected.
 func (s *Store) CreateInstance(ctx context.Context, set InstanceSettings, id InstanceIdentity, now time.Time) (Instance, error) {
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO instances (name, nickname, server_address, server_password, channel,
-			channel_password, identity_secret, identity_public, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			channel_id, channel_password, identity_secret, identity_public, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel,
-		set.ChannelPassword, id.Secret, id.Public, now.Unix())
+		set.ChannelID, set.ChannelPassword, id.Secret, id.Public, now.Unix())
 	if err != nil {
 		return Instance{}, err
 	}
@@ -88,9 +92,10 @@ func (s *Store) Instance(ctx context.Context, id int64) (Instance, error) {
 func (s *Store) UpdateInstance(ctx context.Context, id int64, set InstanceSettings) error {
 	return one(s.db.ExecContext(ctx, `
 		UPDATE instances SET name = ?, nickname = ?, server_address = ?, server_password = ?,
-			channel = ?, channel_password = ?
+			channel = ?, channel_id = ?, channel_password = ?
 		WHERE id = ?`,
-		set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel, set.ChannelPassword, id))
+		set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel, set.ChannelID,
+		set.ChannelPassword, id))
 }
 
 // SetInstanceConnected records whether a User wants the Instance connected.
@@ -123,7 +128,7 @@ func scanInstance(row interface{ Scan(...any) error }) (Instance, error) {
 	var in Instance
 	var created int64
 	err := row.Scan(&in.ID, &in.Settings.Name, &in.Settings.Nickname, &in.Settings.ServerAddress,
-		&in.Settings.ServerPassword, &in.Settings.Channel, &in.Settings.ChannelPassword,
+		&in.Settings.ServerPassword, &in.Settings.Channel, &in.Settings.ChannelID, &in.Settings.ChannelPassword,
 		&in.Identity.Secret, &in.Identity.Public, &in.Connected, &created)
 	if err != nil {
 		return Instance{}, err
