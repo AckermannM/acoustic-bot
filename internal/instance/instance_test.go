@@ -311,3 +311,27 @@ func TestAnAttemptThatHangsIsGivenUpAfterAWhile(t *testing.T) {
 		}
 	})
 }
+
+func TestEditedSettingsReachTheNextReconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p := newManager(t)
+		m.Connect(7, cfg)
+		synctest.Wait()
+
+		edited := cfg
+		edited.Nickname, edited.Address = "Renamed Bot", "ts2.example.org"
+		m.Reconfigure(7, edited)
+		p.Sessions()[0].Drop(errors.New("connection timed out"))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		a := p.Attempts()
+		if len(a) != 2 || a[1].Config != edited {
+			t.Errorf("attempts = %+v, want the reconnect with %+v", a, edited)
+		}
+		m.Reconfigure(8, edited) // not running: nothing to do
+		if st := m.Status(8); st.State != instance.Disconnected {
+			t.Errorf("Reconfigure started Instance 8: %+v", st)
+		}
+	})
+}

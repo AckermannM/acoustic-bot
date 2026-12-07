@@ -13,7 +13,8 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// ErrNotFound is returned when the User or session asked for doesn't exist.
+// ErrNotFound is returned when the User, session or Instance asked for
+// doesn't exist.
 var ErrNotFound = errors.New("store: not found")
 
 // ErrHasUsers is returned by CreateFirstOwner once the Host has a User.

@@ -76,6 +76,9 @@ func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session,
 	s := &session{c: c, done: make(chan struct{})}
 	c.OnDisconnected(func(e client.DisconnectedEvent) { s.end(e.Err) })
 	if err := c.Connect(ctx); err != nil {
+		// An attempt abandoned mid-handshake may already have a session
+		// on the server; say goodbye so it doesn't linger as a ghost.
+		s.disconnectAfterFailure()
 		return nil, classify(err)
 	}
 	// The channel is known only once the server has sent its view, not
@@ -86,7 +89,8 @@ func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session,
 	}
 	if cfg.Channel != "" && s.Channel().Path != cfg.Channel {
 		if err := s.join(ctx, cfg.Channel, cfg.ChannelPassword); err != nil {
-			// Stay connected where the server put us; the status shows it.
+			// Stay connected where the Voice server put us; the status
+			// shows it.
 			log.Warn("Instance couldn't join its channel", "channel", cfg.Channel, "err", err)
 		}
 	}
@@ -163,7 +167,7 @@ func (s *session) join(ctx context.Context, path, password string) error {
 			return s.Move(ctx, ch.ID, password)
 		}
 	}
-	return fmt.Errorf("the server has no channel %q", path)
+	return fmt.Errorf("the Voice server has no channel %q", path)
 }
 
 // channel describes the channel with that ID as the view has it.

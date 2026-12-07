@@ -163,6 +163,21 @@ func (m *Manager) Disconnect(ctx context.Context, id int64) error {
 	}
 }
 
+// Reconfigure gives a running Instance new settings for its next attempt,
+// including one after a drop. It doesn't touch a live connection.
+// Reconfiguring an Instance that isn't running does nothing.
+func (m *Manager) Reconfigure(id int64, cfg voice.Config) {
+	m.mu.Lock()
+	r, ok := m.runs[id]
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	r.cfg = cfg
+	r.mu.Unlock()
+}
+
 // Move moves the connected Instance to the channel with that ID. Should
 // the connection drop, the Instance comes back to that channel.
 func (m *Manager) Move(ctx context.Context, id int64, channelID, password string) error {
@@ -186,6 +201,20 @@ func (m *Manager) Channels(id int64) ([]voice.Channel, error) {
 		return nil, ErrNotConnected
 	}
 	return s.Channels(), nil
+}
+
+// forget removes r from the running Instances, keeping its last Status
+// if one is given. A newer run of the same Instance is left alone.
+func (m *Manager) forget(r *run, last *Status) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runs[r.id] != r {
+		return
+	}
+	delete(m.runs, r.id)
+	if last != nil {
+		m.ended[r.id] = *last
+	}
 }
 
 // session returns the Instance's run and its live Session, if any.
@@ -274,11 +303,7 @@ var errSessionEnded = errors.New("the connection ended")
 // is worth another attempt, until the run is cancelled.
 func (r *run) loop(ctx context.Context) {
 	defer func() {
-		r.m.mu.Lock()
-		if r.m.runs[r.id] == r {
-			delete(r.m.runs, r.id)
-		}
-		r.m.mu.Unlock()
+		r.m.forget(r, nil)
 		close(r.done)
 	}()
 	log := r.m.log.With("instance", r.id)
@@ -344,12 +369,7 @@ func (r *run) giveUp(err error) {
 	r.m.log.Error("Instance stopped trying to connect", "instance", r.id, "err", err)
 	st := Status{State: Disconnected, Error: err.Error()}
 	r.setStatus(nil, st)
-	r.m.mu.Lock()
-	if r.m.runs[r.id] == r {
-		delete(r.m.runs, r.id)
-		r.m.ended[r.id] = st
-	}
-	r.m.mu.Unlock()
+	r.m.forget(r, &st)
 	if r.m.o.OnGiveUp != nil {
 		r.m.o.OnGiveUp(r.id, err)
 	}

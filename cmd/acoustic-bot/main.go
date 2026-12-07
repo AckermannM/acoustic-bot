@@ -103,12 +103,9 @@ func serve() error {
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("acoustic-bot started", "version", version, "listen", cfg.Listen, "data_dir", cfg.DataDir)
 
+	var serveErr error
 	select {
-	case err := <-errc:
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		instances.Shutdown(shutdownCtx)
-		return err
+	case serveErr = <-errc:
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
@@ -117,6 +114,9 @@ func serve() error {
 	// Leave the Voice servers first: an Instance that just vanishes leaves
 	// a ghost session, and the restarted Host would meet error 521.
 	instances.Shutdown(shutdownCtx)
+	if serveErr != nil {
+		return serveErr
+	}
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

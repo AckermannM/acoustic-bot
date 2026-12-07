@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/AckermannM/acoustic-bot/internal/instance"
@@ -95,7 +96,7 @@ func validateInstance(set store.InstanceSettings) string {
 		return "A name is 1 to 64 characters."
 	case n(set.Nickname) < 3 || n(set.Nickname) > 30:
 		return "A nickname is 3 to 30 characters."
-	case set.ServerAddress == "" || len(set.ServerAddress) > 255 || strings.ContainsFunc(set.ServerAddress, isSpace):
+	case set.ServerAddress == "" || len(set.ServerAddress) > 255 || strings.ContainsFunc(set.ServerAddress, unicode.IsSpace):
 		return "Give the Voice server's address, such as ts.example.org or ts.example.org:9987."
 	case len(set.Channel) > 255 || len(set.ServerPassword) > 255 || len(set.ChannelPassword) > 255:
 		return "A channel or password is at most 255 bytes."
@@ -103,27 +104,40 @@ func validateInstance(set store.InstanceSettings) string {
 	return ""
 }
 
-func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' }
-
 func readInstanceEdit(w http.ResponseWriter, r *http.Request) (instanceEdit, bool) {
 	var e instanceEdit
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&e); err != nil {
-		writeError(w, http.StatusBadRequest, "Send a JSON object with the Instance's settings.")
-		return instanceEdit{}, false
+	ok := readJSON(w, r, &e, "Send a JSON object with the Instance's settings.")
+	return e, ok
+}
+
+func noSuchInstance(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, "No such Instance.")
+}
+
+func notConnected(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, "The Instance isn't connected.")
+}
+
+// readJSON decodes a small JSON request body into v, or answers 400 with
+// hint.
+func readJSON(w http.ResponseWriter, r *http.Request, v any, hint string) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, hint)
+		return false
 	}
-	return e, true
+	return true
 }
 
 // loadInstance returns the Instance the path names, or answers 404.
 func (a *api) loadInstance(w http.ResponseWriter, r *http.Request) (store.Instance, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "No such Instance.")
+		noSuchInstance(w)
 		return store.Instance{}, false
 	}
 	in, err := a.o.Store.Instance(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "No such Instance.")
+		noSuchInstance(w)
 		return store.Instance{}, false
 	}
 	if err != nil {
@@ -177,7 +191,7 @@ func (a *api) createInstance(w http.ResponseWriter, r *http.Request, _ *caller) 
 }
 
 // editInstance changes an Instance's settings. A connected Instance uses
-// them the next time it connects.
+// them from its next attempt on, a reconnect after a drop included.
 func (a *api) editInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
@@ -197,6 +211,7 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	in.Settings = set
+	a.o.Instances.Reconfigure(in.ID, instance.Config(in))
 	writeJSON(w, http.StatusOK, a.instanceInfo(in))
 }
 
@@ -211,7 +226,7 @@ func (a *api) deleteInstance(w http.ResponseWriter, r *http.Request, _ *caller) 
 	}
 	err := a.o.Store.DeleteInstance(r.Context(), in.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "No such Instance.")
+		noSuchInstance(w)
 		return
 	}
 	if err != nil {
@@ -272,7 +287,7 @@ func (a *api) instanceChannels(w http.ResponseWriter, r *http.Request, _ *caller
 	}
 	chs, err := a.o.Instances.Channels(in.ID)
 	if errors.Is(err, instance.ErrNotConnected) {
-		writeError(w, http.StatusConflict, "The Instance isn't connected.")
+		notConnected(w)
 		return
 	}
 	if err != nil {
@@ -294,13 +309,12 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	var req moveRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Send a JSON object with channelId.")
+	if !readJSON(w, r, &req, "Send a JSON object with channelId.") {
 		return
 	}
 	chs, err := a.o.Instances.Channels(in.ID)
 	if errors.Is(err, instance.ErrNotConnected) {
-		writeError(w, http.StatusConflict, "The Instance isn't connected.")
+		notConnected(w)
 		return
 	}
 	if err != nil {
@@ -313,7 +327,7 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 	}
 	err = a.o.Instances.Move(r.Context(), in.ID, req.ChannelID, req.ChannelPassword)
 	if errors.Is(err, instance.ErrNotConnected) {
-		writeError(w, http.StatusConflict, "The Instance isn't connected.")
+		notConnected(w)
 		return
 	}
 	if err != nil {

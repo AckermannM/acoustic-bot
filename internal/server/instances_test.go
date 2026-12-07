@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -306,5 +307,28 @@ func TestAUserWithoutGrantsCantManageInstances(t *testing.T) {
 	}
 	if len(h.platform.Attempts()) != 0 {
 		t.Error("a refused connect reached the Voice server")
+	}
+}
+
+func TestAnEditWhileConnectedReachesTheNextReconnect(t *testing.T) {
+	h := newHost(t)
+	in := h.create(loungeJSON)
+	base := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+	h.owner.do(http.MethodPost, base+"/connect", "")
+	h.waitFor(in.ID, "connected")
+
+	if res := h.owner.do(http.MethodPatch, base, `{"nickname":"Renamed Bot"}`); res.Code != http.StatusOK {
+		t.Fatalf("edit: status = %d", res.Code)
+	}
+	h.platform.Sessions()[0].Drop(errors.New("connection timed out"))
+	deadline := time.Now().Add(10 * time.Second)
+	for len(h.platform.Attempts()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the Instance didn't reconnect")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := h.platform.Attempts()[1].Config.Nickname; got != "Renamed Bot" {
+		t.Errorf("reconnected as %q, want Renamed Bot", got)
 	}
 }
