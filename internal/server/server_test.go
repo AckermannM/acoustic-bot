@@ -66,11 +66,11 @@ func TestHealthIsUnavailableWhenTheDatabaseFails(t *testing.T) {
 	if res.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", res.StatusCode)
 	}
-	body := decode(t, res)
-	if body["status"] != "unavailable" {
-		t.Errorf("body = %v", body)
+	got := decode(t, res)
+	if got["status"] != "unavailable" {
+		t.Errorf("body = %v", got)
 	}
-	if raw, _ := json.Marshal(body); string(raw) != `{"status":"unavailable"}` {
+	if raw, _ := json.Marshal(got); string(raw) != `{"status":"unavailable"}` {
 		t.Errorf("health leaks internals: %s", raw)
 	}
 }
@@ -119,8 +119,8 @@ func TestUnknownAPIPathsAreJSONErrorsNotTheWebUI(t *testing.T) {
 			if res.StatusCode != c.status {
 				t.Errorf("status = %d, want %d", res.StatusCode, c.status)
 			}
-			if body := decode(t, res); body["error"] == nil {
-				t.Errorf("body = %v, want an error message", body)
+			if got := decode(t, res); got["error"] == nil {
+				t.Errorf("body = %v, want an error message", got)
 			}
 		})
 	}

@@ -32,7 +32,7 @@ All state lives on the one data volume mounted at `/data`:
 
 Back up the whole volume, either with the container stopped or after `sqlite3 /data/acoustic-bot.db ".backup /backup/acoustic-bot.db"`. Only one acoustic-bot may use a volume at a time.
 
-**Encrypt the disk and the backups.** acoustic-bot doesn't encrypt its data at rest ([ADR-0002](adr/0002-third-party-terms-stance.md)), so use disk or volume encryption on the Host (e.g. LUKS) and an encrypting backup tool (e.g. restic or Borg).
+**Encrypt the disk and the backups.** acoustic-bot doesn't encrypt its data at rest ([ADR-0002](adr/0002-third-party-terms-stance.md)), so use disk or volume encryption on the machine that runs acoustic-bot (e.g. LUKS) and an encrypting backup tool (e.g. restic or Borg).
 
 ## Third-party terms
 

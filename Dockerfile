@@ -40,7 +40,7 @@ RUN apk add --no-cache build-base nasm pkgconf opus-dev gnutls-dev zlib-dev
 WORKDIR /build
 ADD --checksum=sha256:${FFMPEG_SHA256} \
     https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz ffmpeg.tar.xz
-RUN tar -xJf ffmpeg.tar.xz --strip-components=1 && rm ffmpeg.tar.xz
+RUN tar -xJf ffmpeg.tar.xz --strip-components=1
 # No --enable-gpl, --enable-nonfree or --enable-version3: LGPL-2.1-or-later.
 # --disable-autodetect keeps optional (possibly GPL) libraries out unless
 # listed here.
@@ -59,7 +59,8 @@ RUN ./configure \
     && ./ffmpeg -L | grep -q 'GNU Lesser General Public License' \
     && mkdir -p /opt/notice \
     && cp COPYING.LGPLv2.1 LICENSE.md /opt/notice/ \
-    && { echo "Source: https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"; \
+    && mv ffmpeg.tar.xz /opt/notice/ffmpeg-${FFMPEG_VERSION}.tar.xz \
+    && { echo "Source: ffmpeg-${FFMPEG_VERSION}.tar.xz in this directory, from https://ffmpeg.org/releases/"; \
          echo "SHA-256: ${FFMPEG_SHA256}"; \
          echo "Modifications: none"; \
          echo "Configure flags: $(/opt/ffmpeg/bin/ffmpeg -hide_banner -buildconf | tr -s ' \n' ' ')"; \

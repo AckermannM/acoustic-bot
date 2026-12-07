@@ -3,16 +3,15 @@ acoustic-bot container image: third-party notices
 
 acoustic-bot
     Licence: AGPL-3.0-or-later, see /usr/share/doc/acoustic-bot/LICENSE.
-    Source code: the link in the web UI's footer, or `!source` in chat.
+    Source code: the link in the web UI's footer.
 
 FFmpeg (/usr/local/bin/ffmpeg, /usr/local/bin/ffprobe)
     An LGPL build of FFmpeg, built from the unmodified release tarball,
     without --enable-gpl or --enable-nonfree.
     Licence: GNU LGPL version 2.1 or later, see ffmpeg/COPYING.LGPLv2.1 and
-    ffmpeg/LICENSE.md. The exact source tarball, its SHA-256 and the
-    configure flags are in ffmpeg/SOURCE; `ffmpeg -buildconf` prints the
-    flags too. The corresponding source is available at the URL in
-    ffmpeg/SOURCE (https://ffmpeg.org/releases/).
+    ffmpeg/LICENSE.md. The corresponding source is the release tarball
+    shipped next to this file in ffmpeg/; ffmpeg/SOURCE names it, gives its
+    SHA-256 and the configure flags (`ffmpeg -buildconf` prints them too).
 
 yt-dlp (/usr/local/bin/yt-dlp, a virtualenv in /opt/yt-dlp)
     Installed from PyPI at the version in yt-dlp/VERSION, not the

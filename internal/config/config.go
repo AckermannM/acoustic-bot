@@ -14,7 +14,8 @@ import (
 
 // DefaultSourceURL is where the unmodified source code lives. A Host running
 // modified code must point ACOUSTIC_BOT_SOURCE_URL at its own source
-// (AGPL-3.0 §13, ADR-0001).
+// (AGPL-3.0 §13, ADR-0001). web/src/App.svelte falls back to the same URL
+// while the API is unreachable.
 const DefaultSourceURL = "https://github.com/AckermannM/acoustic-bot"
 
 // Config is the Host's configuration.

@@ -1,0 +1,47 @@
+// Reads `license-checker-rseidelsohn --json` output on stdin and fails if a
+// package's licence is not allowed. Licences are SPDX expressions: OR passes
+// if either side is allowed, AND only if both are. Identifiers must match the
+// allow-list exactly, so "GPL-2.0-only AND MIT" fails even though MIT is
+// allowed. (The checker's own --onlyAllow matches substrings.)
+//
+// usage: ... --json | node scripts/npm-licences.mjs ID [ID...]
+import { readFileSync } from "node:fs";
+
+const allowed = new Set(process.argv.slice(2));
+const packages = JSON.parse(readFileSync(0, "utf8"));
+
+function permitted(expression) {
+  const tokens = expression.replace(/[()]/g, " $& ").trim().split(/\s+/);
+  let i = 0;
+  const or = () => {
+    let ok = and();
+    while (tokens[i] === "OR") { i++; ok = and() || ok; }
+    return ok;
+  };
+  const and = () => {
+    let ok = atom();
+    while (tokens[i] === "AND") { i++; ok = atom() && ok; }
+    return ok;
+  };
+  const atom = () => {
+    const t = tokens[i++];
+    if (t === "(") { const ok = or(); i++; return ok; }
+    // "WITH exception" never widens what a licence allows; judge the licence.
+    if (tokens[i] === "WITH") i += 2;
+    return allowed.has(t);
+  };
+  const ok = or();
+  return ok && i === tokens.length;
+}
+
+let failed = false;
+for (const [name, info] of Object.entries(packages)) {
+  const licences = [info.licenses].flat().join(" AND ");
+  const ok = permitted(licences);
+  console.log(`${ok ? "ok  " : "FAIL"}  ${name}: ${licences}`);
+  if (!ok) failed = true;
+}
+if (failed) {
+  console.error("some npm packages are under licences not compatible with AGPL-3.0-or-later");
+  process.exit(1);
+}

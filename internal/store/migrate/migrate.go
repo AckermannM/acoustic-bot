@@ -18,7 +18,7 @@ import (
 	"strconv"
 )
 
-var name = regexp.MustCompile(`^(\d{4})_[a-z0-9_]+\.sql$`)
+var fileNamePattern = regexp.MustCompile(`^(\d{4})_[a-z0-9_]+\.sql$`)
 
 type migration struct {
 	version int
@@ -62,7 +62,7 @@ func load(fsys fs.FS) ([]migration, error) {
 	}
 	var ms []migration
 	for _, f := range files {
-		m := name.FindStringSubmatch(path.Base(f))
+		m := fileNamePattern.FindStringSubmatch(path.Base(f))
 		if m == nil {
 			return nil, fmt.Errorf("migration %q: name must look like 0001_description.sql", f)
 		}

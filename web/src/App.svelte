@@ -1,5 +1,10 @@
 <script lang="ts">
   import { getAbout, type About } from "./lib/api";
+
+  // Shown only while /api/v1/about is unreachable, so the source link
+  // (AGPL-3.0 §13) never disappears. Keep in step with
+  // config.DefaultSourceURL.
+  const upstreamSourceUrl = "https://github.com/AckermannM/acoustic-bot";
   import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 
   let theme = $state<Theme>(loadTheme());
@@ -41,6 +46,8 @@
       <span>{about.licence}</span>
       <span aria-hidden="true">·</span>
       <a href={about.sourceUrl} rel="noopener noreferrer">Source code</a>
+    {:else if error}
+      <a href={upstreamSourceUrl} rel="noopener noreferrer">Source code</a>
     {/if}
   </footer>
 </div>
@@ -101,7 +108,7 @@
   }
 
   .error {
-    color: #d33;
+    color: var(--error);
   }
 
   .visually-hidden {

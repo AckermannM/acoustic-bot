@@ -25,8 +25,10 @@ case $buildconf in
 *--enable-gpl* | *--enable-nonfree*) fail "ffmpeg is built without --enable-gpl/--enable-nonfree" ;;
 *) pass "ffmpeg is built without --enable-gpl/--enable-nonfree" ;;
 esac
-check "ffmpeg reports the LGPL" sh -c "docker run --rm --entrypoint ffmpeg '$image' -hide_banner -L | grep -q 'GNU Lesser General Public License'"
-check "ffmpeg can encode Opus" sh -c "docker run --rm --entrypoint ffmpeg '$image' -hide_banner -encoders | grep -q libopus"
+ffmpeg_reports_lgpl() { run ffmpeg -hide_banner -L | grep -q 'GNU Lesser General Public License'; }
+ffmpeg_encodes_opus() { run ffmpeg -hide_banner -encoders | grep -q libopus; }
+check "ffmpeg reports the LGPL" ffmpeg_reports_lgpl
+check "ffmpeg can encode Opus" ffmpeg_encodes_opus
 check "ffprobe runs" run ffprobe -hide_banner -version
 
 # --- yt-dlp at the pinned version -------------------------------------------
@@ -35,12 +37,14 @@ got=$(run yt-dlp --version)
 if [ "$got" = "$want" ]; then pass "yt-dlp is the pinned $want"; else fail "yt-dlp is $got, want the pinned $want"; fi
 
 # --- Notices ----------------------------------------------------------------
-for f in LICENSE NOTICE ffmpeg/COPYING.LGPLv2.1 ffmpeg/LICENSE.md ffmpeg/SOURCE yt-dlp/LICENSE yt-dlp/VERSION; do
+ffmpeg_version=$(sed -n 's/^ARG FFMPEG_VERSION=//p' "$repo/Dockerfile")
+for f in LICENSE NOTICE ffmpeg/COPYING.LGPLv2.1 ffmpeg/LICENSE.md ffmpeg/SOURCE "ffmpeg/ffmpeg-$ffmpeg_version.tar.xz" yt-dlp/LICENSE yt-dlp/VERSION; do
 	check "ships /usr/share/doc/acoustic-bot/$f" run test -s "/usr/share/doc/acoustic-bot/$f"
 done
 
 # --- The Host starts on its data volume -------------------------------------
-check "runs as a non-root user" sh -c "[ \"\$(docker run --rm --entrypoint id '$image' -u)\" != 0 ]"
+runs_as_non_root() { [ "$(run id -u)" != 0 ]; }
+check "runs as a non-root user" runs_as_non_root
 
 volume=acoustic-bot-smoke-$$
 container=acoustic-bot-smoke-$$
@@ -62,8 +66,11 @@ if [ "$status" = healthy ]; then pass "container becomes healthy"; else
 	fail "container becomes healthy (status: $status)"
 	docker logs "$container" || true
 fi
-check "/api/v1/health answers ok" sh -c "docker exec '$container' wget -qO- http://127.0.0.1:8080/api/v1/health | grep -q '\"status\":\"ok\"'"
-check "the web UI is embedded" sh -c "docker exec '$container' wget -qO- http://127.0.0.1:8080/ | grep -q '<div id=\"app\">'"
+fetch() { docker exec "$container" wget -qO- "http://127.0.0.1:8080$1"; }
+health_is_ok() { fetch /api/v1/health | grep -q '"status":"ok"'; }
+web_ui_is_embedded() { fetch / | grep -q '<div id="app">'; }
+check "/api/v1/health answers ok" health_is_ok
+check "the web UI is embedded" web_ui_is_embedded
 check "the database is migrated onto the data volume" docker exec "$container" test -s /data/acoustic-bot.db
 
 if [ "$failures" -gt 0 ]; then
