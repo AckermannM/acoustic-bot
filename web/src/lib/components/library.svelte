@@ -136,6 +136,17 @@
     }
   }
 
+  // Rows can't be selected, as right-click opens their menu: it copies
+  // the title instead.
+  async function copyTitle(t: Track) {
+    try {
+      await navigator.clipboard.writeText(t.title);
+      toast.success("Title copied", { description: t.title });
+    } catch {
+      toast.error("The browser didn't allow copying here");
+    }
+  }
+
   async function connect(i: Instance) {
     try {
       instances.replace(await connectInstance(i.id));
@@ -232,7 +243,6 @@
           {#each tracks as t (t.id)}
             <ContextMenu.Root>
               <ContextMenu.Trigger
-                disabled={!actionable}
                 class={[
                   "group border-t",
                   actionable &&
@@ -307,6 +317,10 @@
                     {a.label}
                   </ContextMenu.Item>
                 {/each}
+                {#if actionable}
+                  <ContextMenu.Separator />
+                {/if}
+                <ContextMenu.Item onSelect={() => copyTitle(t)}>Copy title</ContextMenu.Item>
               </ContextMenu.Content>
             </ContextMenu.Root>
           {/each}
