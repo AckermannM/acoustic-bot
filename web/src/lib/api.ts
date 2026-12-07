@@ -128,7 +128,7 @@ export type Instance = {
 /** A Track as an Instance plays it. */
 export type PlayingTrack = { id: number; title: string; artist: string };
 
-/** One entry in an Instance's Queue. */
+/** One item in an Instance's Queue. */
 export type QueueItem = {
   /** Names the item while it is queued. */
   id: number;

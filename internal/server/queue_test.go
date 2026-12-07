@@ -118,8 +118,11 @@ func TestQueueItemsAreManagedOwnOrAny(t *testing.T) {
 	if res := bob.do(http.MethodPost, fmt.Sprintf("%s/queue/%d/move", base, alices.ID), `{"position":2}`); res.Code != http.StatusForbidden {
 		t.Errorf("Listener moves another's item: status = %d, want 403", res.Code)
 	}
-	if res := bob.do(http.MethodPost, fmt.Sprintf("%s/queue/%d/move", base, bobs.ID), `{"position":1}`); res.Code != http.StatusOK {
-		t.Errorf("Listener moves their own item: status = %d, body %s", res.Code, res.Body)
+	if res := bob.do(http.MethodPost, fmt.Sprintf("%s/queue/%d/move", base, bobs.ID), `{"position":1}`); res.Code != http.StatusForbidden {
+		t.Errorf("Listener moves their own item past another's: status = %d, want 403", res.Code)
+	}
+	if res := carol.do(http.MethodPost, fmt.Sprintf("%s/queue/%d/move", base, bobs.ID), `{"position":1}`); res.Code != http.StatusOK {
+		t.Errorf("Curator moves any item: status = %d, body %s", res.Code, res.Body)
 	}
 	if got := titles(h.queue(id)); got != "C,B" {
 		t.Errorf("after moving: %s, want C,B", got)

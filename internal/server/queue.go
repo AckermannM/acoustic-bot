@@ -10,10 +10,15 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
+// trackRequest names a Track in the Library.
+type trackRequest struct {
+	TrackID int64 `json:"trackId"`
+}
+
 // libraryTrack returns the Track the request body's trackId names, as an
 // Instance plays it, or answers with what went wrong.
 func (a *api) libraryTrack(w http.ResponseWriter, r *http.Request) (instance.Track, bool) {
-	var req playRequest
+	var req trackRequest
 	if !readJSON(w, r, &req, "Send a JSON object with trackId.") {
 		return instance.Track{}, false
 	}
@@ -117,7 +122,7 @@ func (a *api) editQueue(w http.ResponseWriter, r *http.Request, c *caller, edit 
 	case errors.Is(err, instance.ErrNoSuchItem):
 		writeError(w, http.StatusNotFound, "No such item in the Queue.")
 	case errors.Is(err, instance.ErrNotAllowed):
-		writeError(w, http.StatusForbidden, "You may change only the Queue items you added.")
+		writeError(w, http.StatusForbidden, "You may change only the Queue items you added, and not move them past other people's.")
 	case err != nil:
 		internalError(w, r, "change the Queue", err)
 	default:
@@ -131,8 +136,13 @@ func (a *api) next(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
-	if err := a.o.Instances.Next(in.ID); errors.Is(err, instance.ErrNotConnected) {
+	err := a.o.Instances.Next(in.ID)
+	if errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
+		return
+	}
+	if err != nil {
+		internalError(w, r, "skip", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))

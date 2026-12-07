@@ -156,17 +156,29 @@ func TestQueueItemsAreReorderedAndRemovedOnlyByWhoMay(t *testing.T) {
 		if err := m.RemoveFromQueue(7, ids[1], own(10)); !errors.Is(err, instance.ErrNotAllowed) {
 			t.Errorf("removing another's item = %v, want ErrNotAllowed", err)
 		}
-		if err := m.MoveInQueue(7, ids[2], 1, own(10)); err != nil {
+		// Moving one's own item past another's would jump the Queue.
+		if err := m.MoveInQueue(7, ids[2], 1, own(10)); !errors.Is(err, instance.ErrNotAllowed) {
+			t.Errorf("moving past another's item = %v, want ErrNotAllowed", err)
+		}
+		anyItem := func(instance.QueueItem) bool { return true }
+		if err := m.MoveInQueue(7, ids[2], 1, anyItem); err != nil {
 			t.Fatal(err)
 		}
 		if got := queued(m, 7); !equal(got, []int64{4, 2, 3}) {
 			t.Errorf("after moving to 1: queue = %v, want [4 2 3]", got)
 		}
+		// Among one's own items, reordering is free.
+		if err := m.MoveInQueue(7, ids[0], 1, own(10)); err != nil {
+			t.Fatal(err)
+		}
+		if got := queued(m, 7); !equal(got, []int64{2, 4, 3}) {
+			t.Errorf("after reordering own items: queue = %v, want [2 4 3]", got)
+		}
 		if err := m.RemoveFromQueue(7, ids[1], own(20)); err != nil {
 			t.Fatal(err)
 		}
-		if got := queued(m, 7); !equal(got, []int64{4, 2}) {
-			t.Errorf("after remove: queue = %v, want [4 2]", got)
+		if got := queued(m, 7); !equal(got, []int64{2, 4}) {
+			t.Errorf("after remove: queue = %v, want [2 4]", got)
 		}
 		if err := m.RemoveFromQueue(7, 9999, own(10)); !errors.Is(err, instance.ErrNoSuchItem) {
 			t.Errorf("removing a missing item = %v, want ErrNoSuchItem", err)

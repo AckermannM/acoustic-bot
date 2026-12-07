@@ -379,24 +379,35 @@ func (m *Manager) Enqueue(id int64, it QueueItem, front bool) (int, error) {
 
 // RemoveFromQueue removes the Queue item with that ID, if may allows it.
 func (m *Manager) RemoveFromQueue(id, itemID int64, may func(QueueItem) bool) error {
-	return m.editQueue(id, itemID, may, func(q []QueueItem, i int) []QueueItem {
-		return slices.Delete(q, i, i+1)
+	return m.editQueue(id, itemID, func(q []QueueItem, i int) ([]QueueItem, error) {
+		if !may(q[i]) {
+			return nil, ErrNotAllowed
+		}
+		return slices.Delete(q, i, i+1), nil
 	})
 }
 
 // MoveInQueue moves the Queue item with that ID to position, counted from
-// 1 and kept within the Queue, if may allows it.
+// 1 and kept within the Queue, if may allows it for that item and for
+// every item it moves past: someone who may move only their own items
+// can't use a move to jump the Queue.
 func (m *Manager) MoveInQueue(id, itemID int64, position int, may func(QueueItem) bool) error {
-	return m.editQueue(id, itemID, may, func(q []QueueItem, i int) []QueueItem {
+	return m.editQueue(id, itemID, func(q []QueueItem, i int) ([]QueueItem, error) {
+		to := min(max(position, 1), len(q)) - 1
+		for _, it := range q[min(i, to) : max(i, to)+1] {
+			if !may(it) {
+				return nil, ErrNotAllowed
+			}
+		}
 		it := q[i]
 		q = slices.Delete(q, i, i+1)
-		return slices.Insert(q, min(max(position, 1), len(q)+1)-1, it)
+		return slices.Insert(q, to, it), nil
 	})
 }
 
 // editQueue applies edit to the Instance's Queue and the index of the
-// item with that ID, if may allows it.
-func (m *Manager) editQueue(id, itemID int64, may func(QueueItem) bool, edit func([]QueueItem, int) []QueueItem) error {
+// item with that ID.
+func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) ([]QueueItem, error)) error {
 	r := m.running(id)
 	if r == nil {
 		return ErrNotConnected
@@ -407,10 +418,11 @@ func (m *Manager) editQueue(id, itemID int64, may func(QueueItem) bool, edit fun
 	if i < 0 {
 		return ErrNoSuchItem
 	}
-	if !may(r.queue[i]) {
-		return ErrNotAllowed
+	q, err := edit(slices.Clone(r.queue), i)
+	if err != nil {
+		return err
 	}
-	r.queue = edit(r.queue, i)
+	r.queue = q
 	m.Changed(id)
 	return nil
 }

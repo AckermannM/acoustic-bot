@@ -136,7 +136,7 @@ func TestALinkedUsersQueueItemsAreTheirs(t *testing.T) {
 	}
 }
 
-func TestNextVolAndPlaying(t *testing.T) {
+func TestNextSkipsVolSetsTheVolumeAndPlayingSaysWhatPlays(t *testing.T) {
 	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd)
 	b.say(stranger, "!q blue")
 	b.say(stranger, "!q ceremony")

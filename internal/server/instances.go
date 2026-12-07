@@ -392,10 +392,6 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
-type playRequest struct {
-	TrackID int64 `json:"trackId"`
-}
-
 // playOnInstance plays a Track on the Instance now, in place of what plays.
 // While the Instance reconnects, the Track starts once it is back.
 func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, c *caller) {

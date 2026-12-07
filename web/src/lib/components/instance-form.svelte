@@ -188,8 +188,8 @@
       <input type="checkbox" bind:checked={nowPlayingInChat} /> Announce it in the channel's chat
     </label>
     <label class="flex items-center gap-2 text-sm">
-      <input type="checkbox" bind:checked={nowPlayingInDescription} /> Show it in the bot's TeamSpeak
-      description
+      <input type="checkbox" bind:checked={nowPlayingInDescription} /> Show it in the Instance's
+      description on the Voice server
     </label>
   </fieldset>
   {#if error}
