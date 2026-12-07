@@ -127,9 +127,16 @@ func TestLinkingByHandRefusesAnotherUsersVoiceIdentity(t *testing.T) {
 func TestVoiceIdentitiesGoWithTheirUser(t *testing.T) {
 	ctx := t.Context()
 	s := openStore(t)
-	s.CreateFirstOwner(ctx, "alice", "h", now)
-	bob, _ := s.CreateUser(ctx, "bob", "h", now)
-	s.LinkVoiceIdentity(ctx, bob.ID, "uid-b=", now)
+	if _, err := s.CreateFirstOwner(ctx, "alice", "h", now); err != nil {
+		t.Fatal(err)
+	}
+	bob, err := s.CreateUser(ctx, "bob", "h", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LinkVoiceIdentity(ctx, bob.ID, "uid-b=", now); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := s.DeleteUser(ctx, bob.ID); err != nil {
 		t.Fatal(err)
