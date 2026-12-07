@@ -173,7 +173,7 @@ func TestSetupRefusesUnusableCredentials(t *testing.T) {
 
 func TestPasswordsAreStoredWithArgon2id(t *testing.T) {
 	db := openStore(t)
-	h := server.New(options(db))
+	h := server.New(options(t, db))
 	if res := newClient(t, h).do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("status = %d", res.Code)
 	}
@@ -233,7 +233,7 @@ func TestSignInAndSignOut(t *testing.T) {
 func TestARequestWithoutThePermissionIsRefusedAndChangesNothing(t *testing.T) {
 	db := openStore(t)
 	calls := 0
-	h := server.NewWithRoute(options(db), "POST /api/v1/test", access.ManageUsers, func(w http.ResponseWriter, _ *http.Request) {
+	h := server.NewWithRoute(options(t, db), "POST /api/v1/test", access.ManageUsers, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -293,7 +293,7 @@ func routeRequest(pattern string) (method, target string) {
 }
 
 func TestEveryRouteDeclaresWhatItNeedsAndRefusesAnonymousCallers(t *testing.T) {
-	o := options(openStore(t))
+	o := options(t, openStore(t))
 	needs := server.RouteNeeds(o)
 	if len(needs) == 0 {
 		t.Fatal("no routes")
@@ -314,7 +314,7 @@ func TestEveryRouteDeclaresWhatItNeedsAndRefusesAnonymousCallers(t *testing.T) {
 }
 
 func TestAnOwnerIsRefusedNowhere(t *testing.T) {
-	o := options(openStore(t))
+	o := options(t, openStore(t))
 	h := server.New(o)
 	if res := newClient(t, h).do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("setup: status = %d", res.Code)

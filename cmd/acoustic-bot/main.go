@@ -1,4 +1,4 @@
-// Command acoustic-bot runs a Host: the API, the web UI and, later, the
+// Command acoustic-bot runs a Host: the API, the web UI and the
 // Instances.
 package main
 
@@ -11,9 +11,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/config"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
@@ -72,6 +75,10 @@ func serve() error {
 		return err
 	}
 	defer db.Close()
+	blobs, err := blob.Open(filepath.Join(cfg.DataDir, "blobs"), filepath.Join(cfg.DataDir, "staging"))
+	if err != nil {
+		return err
+	}
 
 	instances := instance.NewManager(instance.Options{
 		Platform: ts3.Platform{Log: log},
@@ -93,6 +100,8 @@ func serve() error {
 		Handler: server.New(server.Options{
 			Store:     db,
 			Instances: instances,
+			Blobs:     blobs,
+			Probe:     audio.Probe,
 			UI:        web.UI(),
 			Version:   version,
 			SourceURL: cfg.SourceURL,
@@ -132,6 +141,7 @@ func resumeInstances(ctx context.Context, db *store.Store, m *instance.Manager) 
 	}
 	for _, in := range all {
 		if in.Connected {
+			m.SetVolume(in.ID, in.Volume)
 			m.Connect(in.ID, instance.Config(in))
 		}
 	}

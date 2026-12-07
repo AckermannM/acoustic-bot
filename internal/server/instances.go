@@ -37,6 +37,7 @@ type instanceInfo struct {
 	HasChannelPassword bool            `json:"hasChannelPassword"`
 	Identity           string          `json:"identity"`
 	Connected          bool            `json:"connected"`
+	Volume             int             `json:"volume"`
 	Status             instance.Status `json:"status"`
 }
 
@@ -52,6 +53,7 @@ func (a *api) instanceInfo(in store.Instance) instanceInfo {
 		HasChannelPassword: in.Settings.ChannelPassword != "",
 		Identity:           in.Identity.Public,
 		Connected:          in.Connected,
+		Volume:             in.Volume,
 		Status:             a.o.Instances.Status(in.ID),
 	}
 }
@@ -260,6 +262,7 @@ func (a *api) connectInstance(w http.ResponseWriter, r *http.Request, _ *caller)
 		return
 	}
 	in.Connected = true
+	a.o.Instances.SetVolume(in.ID, in.Volume)
 	a.o.Instances.Connect(in.ID, instance.Config(in))
 	writeJSON(w, http.StatusAccepted, a.instanceInfo(in))
 }
@@ -346,5 +349,85 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("The Voice server refused the move: %v", err))
 		return
 	}
+	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+}
+
+type playRequest struct {
+	TrackID int64 `json:"trackId"`
+}
+
+// playOnInstance plays a Track on the Instance now, in place of what plays.
+// While the Instance reconnects, the Track starts once it is back.
+func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	var req playRequest
+	if !readJSON(w, r, &req, "Send a JSON object with trackId.") {
+		return
+	}
+	t, err := a.o.Store.Track(r.Context(), req.TrackID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such Track.")
+		return
+	}
+	if err != nil {
+		internalError(w, r, "look up Track", err)
+		return
+	}
+	path, err := a.o.Blobs.Path(t.Blob)
+	if err != nil {
+		internalError(w, r, "find the Track's audio", err)
+		return
+	}
+	err = a.o.Instances.Play(in.ID, instance.Track{ID: t.ID, Title: t.Title, Path: path})
+	if errors.Is(err, instance.ErrNotConnected) {
+		notConnected(w)
+		return
+	}
+	if err != nil {
+		internalError(w, r, "play Track", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+}
+
+func (a *api) stopInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	if err := a.o.Instances.Stop(in.ID); errors.Is(err, instance.ErrNotConnected) {
+		notConnected(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+}
+
+type volumeRequest struct {
+	Volume *int `json:"volume"`
+}
+
+// setInstanceVolume sets the Instance's volume, at once if it plays.
+func (a *api) setInstanceVolume(w http.ResponseWriter, r *http.Request, _ *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	var req volumeRequest
+	if !readJSON(w, r, &req, "Send a JSON object with volume, 0 to 100.") {
+		return
+	}
+	if req.Volume == nil || *req.Volume < 0 || *req.Volume > 100 {
+		writeError(w, http.StatusBadRequest, "The volume is 0 to 100.")
+		return
+	}
+	if err := a.o.Store.SetInstanceVolume(r.Context(), in.ID, *req.Volume); err != nil {
+		internalError(w, r, "set volume", err)
+		return
+	}
+	in.Volume = *req.Volume
+	a.o.Instances.SetVolume(in.ID, in.Volume)
 	writeJSON(w, http.StatusOK, a.instanceInfo(in))
 }

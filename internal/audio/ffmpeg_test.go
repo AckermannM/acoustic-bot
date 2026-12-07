@@ -1,0 +1,118 @@
+package audio_test
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
+)
+
+// needFFmpeg skips the test where FFmpeg isn't installed.
+func needFFmpeg(t *testing.T) {
+	t.Helper()
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s isn't installed", bin)
+		}
+	}
+}
+
+// clip writes a sine tone of the given length with tags to a file.
+func clip(t *testing.T, seconds int, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration="+strconv.Itoa(seconds),
+		"-ac", "2", "-metadata", "title=A Tone", "-metadata", "artist=Test Artist", "-metadata", "album=Tests",
+		path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("make test clip: %v\n%s", err, out)
+	}
+	return path
+}
+
+// The PRD's pacing criterion is 3 minutes; that runs with
+// ACOUSTIC_BOT_LONG_TESTS=1, a shorter clip otherwise.
+func playSeconds() int {
+	if os.Getenv("ACOUSTIC_BOT_LONG_TESTS") == "1" {
+		return 180
+	}
+	return 6
+}
+
+func TestFFmpegPlaysAFileInSmallFramesOnTime(t *testing.T) {
+	needFFmpeg(t)
+	seconds := playSeconds()
+	path := clip(t, seconds, "tone.flac")
+
+	enc, err := audio.NewFFmpegEncoder(audio.FFmpegOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := audio.NewPlayer(audio.PlayerOptions{Encoder: enc, Volume: 1})
+	defer p.Close()
+	sink := &audiotest.Sink{}
+	p.Attach(sink)
+
+	src, err := audio.Decode(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Play(src, "tone")
+	deadline := time.Now().Add(time.Duration(seconds)*time.Second + 5*time.Second)
+	for !sink.Ended() || p.Playing() != nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("still playing after %s: %d frames sent", time.Duration(seconds)*time.Second, len(sink.Audio()))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	fs := sink.Audio()
+	want := seconds * int(time.Second/audio.FrameDuration)
+	if len(fs) < want || len(fs) > want+20 {
+		t.Errorf("frames sent = %d, want %d of audio plus a short flush", len(fs), want)
+	}
+	for i, f := range fs {
+		if len(f.Data) > audio.MaxFrameSize {
+			t.Fatalf("frame %d is %d bytes, more than %d", i, len(f.Data), audio.MaxFrameSize)
+		}
+	}
+	st := p.Stats()
+	t.Logf("stats: %+v", st)
+	if st.Late != 0 || st.Dropped != 0 {
+		t.Errorf("stats = %+v; want no frame more than 5 ms late and none dropped", st)
+	}
+}
+
+func TestProbeReadsAnAudioFilesTagsAndLength(t *testing.T) {
+	needFFmpeg(t)
+	path := clip(t, 3, "tone.mp3")
+
+	info, err := audio.Probe(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Title != "A Tone" || info.Artist != "Test Artist" || info.Album != "Tests" {
+		t.Errorf("tags = %+v, want the clip's", info)
+	}
+	if d := info.Duration; d < 2900*time.Millisecond || d > 3100*time.Millisecond {
+		t.Errorf("duration = %s, want about 3s", d)
+	}
+}
+
+func TestProbeRefusesAFileWithoutAudio(t *testing.T) {
+	needFFmpeg(t)
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("not music at all"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := audio.Probe(t.Context(), path); !errors.Is(err, audio.ErrNotAudio) {
+		t.Errorf("Probe = %v, want ErrNotAudio", err)
+	}
+}

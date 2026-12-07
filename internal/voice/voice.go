@@ -68,6 +68,11 @@ type Session interface {
 	Err() error
 	// Disconnect leaves the server cleanly, so no ghost session is left.
 	Disconnect(ctx context.Context) error
+	// SendOpus sends one 20 ms frame of stereo Opus music to the channel;
+	// an empty frame marks the end of the audio for now. A frame is at most
+	// 484 bytes: TeamSpeak drops a larger one without an error. It fails
+	// while the Session isn't connected.
+	SendOpus(frame []byte) error
 }
 
 // Errors an adapter wraps its failures in, so that the Instance can decide

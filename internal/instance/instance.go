@@ -1,11 +1,13 @@
 // Package instance runs Instances: it connects each one to its Voice
-// server through the voice seam, keeps it connected and disconnects it
-// cleanly.
+// server through the voice seam, keeps it connected, plays Tracks on it
+// through its own audio pipeline and disconnects it cleanly.
 package instance
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -13,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -35,6 +38,17 @@ type Status struct {
 	// Error is why the last attempt failed or the connection ended, if it
 	// did on its own.
 	Error string `json:"error,omitempty"`
+	// Playing is the Track the Instance plays, paused while it
+	// reconnects.
+	Playing *Track `json:"playing"`
+}
+
+// Track is a Track as an Instance plays it.
+type Track struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+	// Path is the file the Track's audio is in.
+	Path string `json:"-"`
 }
 
 // Options configures a Manager.
@@ -47,6 +61,11 @@ type Options struct {
 	// OnGiveUp, if set, is called when an Instance stops trying after a
 	// failure that trying again won't fix, such as a ban.
 	OnGiveUp func(id int64, err error)
+	// NewEncoder starts an Instance's Opus encoder, which runs from its
+	// first Track until it disconnects; nil means FFmpeg.
+	NewEncoder func() (audio.Encoder, error)
+	// Decode starts decoding an audio file to PCM; nil means FFmpeg.
+	Decode func(path string) (io.ReadCloser, error)
 }
 
 // Backoff is how long an Instance waits before attempt n+1 after n
@@ -105,6 +124,8 @@ type Manager struct {
 	// nextAttempt is, per Voice server host, when the next attempt may
 	// start.
 	nextAttempt map[string]time.Time
+	// volumes are the Instances' volumes in percent, running or not.
+	volumes map[int64]int
 }
 
 // ErrNotConnected is returned for an Instance that isn't connected right
@@ -120,7 +141,16 @@ func NewManager(o Options) *Manager {
 	if o.Backoff == (Backoff{}) {
 		o.Backoff = DefaultBackoff
 	}
-	return &Manager{o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{}, nextAttempt: map[string]time.Time{}}
+	if o.NewEncoder == nil {
+		o.NewEncoder = func() (audio.Encoder, error) { return audio.NewFFmpegEncoder(audio.FFmpegOptions{Log: log}) }
+	}
+	if o.Decode == nil {
+		o.Decode = audio.Decode
+	}
+	return &Manager{
+		o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{},
+		nextAttempt: map[string]time.Time{}, volumes: map[int64]int{},
+	}
 }
 
 // Config is what the Instance connects with.
@@ -214,6 +244,68 @@ func (m *Manager) Channels(id int64) ([]voice.Channel, error) {
 		return nil, ErrNotConnected
 	}
 	return s.Channels(), nil
+}
+
+// Play plays t on the Instance in place of what plays now. While the
+// Instance reconnects, it starts once the Instance is back.
+func (m *Manager) Play(id int64, t Track) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	return r.play(t)
+}
+
+// Stop stops what the Instance plays.
+func (m *Manager) Stop(id int64) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	r.mu.Lock()
+	p := r.player
+	r.mu.Unlock()
+	if p != nil {
+		p.Stop()
+	}
+	return nil
+}
+
+// SetVolume sets the Instance's volume in percent, 0 to 100, at once if it
+// plays and for whenever it plays next.
+func (m *Manager) SetVolume(id int64, percent int) {
+	percent = min(max(percent, 0), 100)
+	m.mu.Lock()
+	m.volumes[id] = percent
+	r := m.runs[id]
+	m.mu.Unlock()
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	p := r.player
+	r.mu.Unlock()
+	if p != nil {
+		p.SetVolume(gain(percent))
+	}
+}
+
+func (m *Manager) volume(id int64) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v, ok := m.volumes[id]; ok {
+		return v
+	}
+	return store.DefaultVolume
+}
+
+// gain is the Player's gain for a volume in percent.
+func gain(percent int) float64 { return float64(percent) / 100 }
+
+func (m *Manager) running(id int64) *run {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.runs[id]
 }
 
 // awaitTurn waits until an attempt to connect to address may start, and
@@ -326,6 +418,50 @@ type run struct {
 	cfg     voice.Config
 	status  Status
 	session voice.Session
+	// player is the audio pipeline, from the first Track on.
+	player *audio.Player
+	// stopped is set once the run ends; nothing plays after it.
+	stopped bool
+}
+
+// play starts the audio pipeline if need be and plays t on it.
+func (r *run) play(t Track) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return ErrNotConnected
+	}
+	if r.player == nil {
+		enc, err := r.m.o.NewEncoder()
+		if err != nil {
+			return fmt.Errorf("start the audio encoder: %w", err)
+		}
+		r.player = audio.NewPlayer(audio.PlayerOptions{
+			Encoder: enc,
+			Volume:  gain(r.m.volume(r.id)),
+			Log:     r.m.log.With("instance", r.id),
+		})
+		if r.session != nil {
+			r.player.Attach(r.session)
+		}
+	}
+	src, err := r.m.o.Decode(t.Path)
+	if err != nil {
+		return fmt.Errorf("decode the Track: %w", err)
+	}
+	r.player.Play(src, t)
+	return nil
+}
+
+// stopPlayer ends the audio pipeline for good.
+func (r *run) stopPlayer() {
+	r.mu.Lock()
+	p := r.player
+	r.player, r.stopped = nil, true
+	r.mu.Unlock()
+	if p != nil {
+		p.Close()
+	}
 }
 
 func (r *run) getStatus() Status {
@@ -335,6 +471,11 @@ func (r *run) getStatus() Status {
 	if r.session != nil {
 		ch := r.session.Channel()
 		st.Channel = &ch
+	}
+	if r.player != nil {
+		if t, ok := r.player.Playing().(Track); ok {
+			st.Playing = &t
+		}
 	}
 	return st
 }
@@ -349,6 +490,7 @@ var errSessionEnded = errors.New("the connection ended")
 // is worth another attempt, until the run is cancelled.
 func (r *run) loop(ctx context.Context) {
 	defer func() {
+		r.stopPlayer()
 		r.m.forget(r, nil)
 		close(r.done)
 	}()
@@ -424,8 +566,18 @@ func (r *run) giveUp(err error) {
 	}
 }
 
+// setStatus records the run's Session, nil while it has none, and status.
+// The audio follows the Session: without one, playback holds still.
 func (r *run) setStatus(s voice.Session, st Status) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.session, r.status = s, st
+	if r.player == nil {
+		return
+	}
+	if s != nil {
+		r.player.Attach(s)
+	} else {
+		r.player.Detach()
+	}
 }

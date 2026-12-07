@@ -34,7 +34,8 @@ Configuration comes from environment variables. You can also set any of them as 
 All state lives on the one data volume mounted at `/data`:
 
 - `acoustic-bot.db`, an SQLite database in WAL mode, plus its `-wal` and `-shm` files. Migrations run on every start, and acoustic-bot refuses to start on a database written by a newer release. To roll back, restore a backup.
-- Later, the Library's audio as opaque files named by their SHA-256 ([ADR-0002](adr/0002-third-party-terms-stance.md)).
+- `blobs/`, the Library's audio: opaque files named by the SHA-256 of their content, with no extension, titles or folders ([ADR-0002](adr/0002-third-party-terms-stance.md)). Titles and every other piece of metadata are in the database, so back up both together.
+- `staging/`, uploads in progress. acoustic-bot empties it on start; it needn't be backed up.
 
 Back up the whole volume, either with the container stopped or after `sqlite3 /data/acoustic-bot.db ".backup /backup/acoustic-bot.db"`. Only one acoustic-bot may use a volume at a time.
 

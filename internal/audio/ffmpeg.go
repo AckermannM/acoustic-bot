@@ -1,0 +1,265 @@
+package audio
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// pcmArgs describe the pipeline's PCM format to FFmpeg.
+var pcmArgs = []string{"-f", "s16le", "-ar", strconv.Itoa(SampleRate), "-ac", strconv.Itoa(Channels)}
+
+// FFmpegOptions configures the FFmpeg encoder.
+type FFmpegOptions struct {
+	// Bitrate is the constant Opus bitrate in bit/s; zero means 128 kbit/s,
+	// 320-byte frames.
+	Bitrate int
+	Log     *slog.Logger
+}
+
+// ffmpegEncoder is an FFmpeg process that encodes PCM from its stdin into
+// Ogg/Opus on its stdout, which it demuxes.
+type ffmpegEncoder struct {
+	cmd    *exec.Cmd
+	cancel context.CancelFunc
+	stdin  io.WriteCloser
+	ogg    *oggReader
+	once   sync.Once
+	err    error
+}
+
+// NewFFmpegEncoder starts an FFmpeg process that encodes to constant-bitrate
+// Opus in 20 ms frames, which no frame can exceed MaxFrameSize at.
+func NewFFmpegEncoder(o FFmpegOptions) (Encoder, error) {
+	bitrate := o.Bitrate
+	if bitrate == 0 {
+		bitrate = 128_000
+	}
+	log := o.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
+	args = append(args, pcmArgs...)
+	args = append(args, "-i", "pipe:0",
+		"-c:a", "libopus", "-b:a", strconv.Itoa(bitrate), "-vbr", "off",
+		"-frame_duration", strconv.Itoa(int(FrameDuration/time.Millisecond)), "-application", "audio",
+		// One Ogg page per packet, written at once: the pacer waits on
+		// every frame.
+		"-page_duration", strconv.Itoa(int(FrameDuration/time.Microsecond)), "-flush_packets", "1",
+		"-f", "ogg", "pipe:1")
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd.Stderr = &logWriter{log: log, msg: "ffmpeg encoder"}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("start FFmpeg: %w", err)
+	}
+	return &ffmpegEncoder{cmd: cmd, cancel: cancel, stdin: stdin, ogg: newOggReader(stdout)}, nil
+}
+
+func (e *ffmpegEncoder) Write(pcm []byte) error {
+	_, err := e.stdin.Write(pcm)
+	return err
+}
+
+func (e *ffmpegEncoder) ReadFrame() ([]byte, error) {
+	for {
+		p, err := e.ogg.next()
+		if err != nil {
+			return nil, err
+		}
+		if !isOpusHeader(p) {
+			return p, nil
+		}
+	}
+}
+
+func (e *ffmpegEncoder) Close() error {
+	e.once.Do(func() {
+		e.stdin.Close()
+		e.cancel()
+		e.err = e.cmd.Wait()
+	})
+	return nil
+}
+
+// Decode starts decoding the audio file at path to the pipeline's PCM. The
+// decoder runs until its output is read to the end or it is closed.
+func Decode(path string) (io.ReadCloser, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-i", "file:" + path, "-vn"}
+	args = append(args, pcmArgs...)
+	args = append(args, "pipe:1")
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	stderr := &tailBuffer{}
+	cmd.Stderr = stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("start FFmpeg: %w", err)
+	}
+	return &decoder{cmd: cmd, cancel: cancel, out: out, stderr: stderr}, nil
+}
+
+type decoder struct {
+	cmd    *exec.Cmd
+	cancel context.CancelFunc
+	out    io.Reader
+	stderr *tailBuffer
+	once   sync.Once
+	err    error
+}
+
+// Read reads PCM. At the end it reports how FFmpeg exited: io.EOF if it
+// decoded the whole file.
+func (d *decoder) Read(p []byte) (int, error) {
+	n, err := d.out.Read(p)
+	if errors.Is(err, io.EOF) {
+		if werr := d.wait(); werr != nil {
+			return n, fmt.Errorf("decode: %w: %s", werr, d.stderr)
+		}
+	}
+	return n, err
+}
+
+func (d *decoder) Close() error {
+	d.cancel()
+	_ = d.wait()
+	return nil
+}
+
+func (d *decoder) wait() error {
+	d.once.Do(func() { d.err = d.cmd.Wait() })
+	return d.err
+}
+
+// ErrNotAudio is a file FFmpeg can't read audio from.
+var ErrNotAudio = errors.New("not an audio file")
+
+// Info is what Probe learns about an audio file.
+type Info struct {
+	Title    string
+	Artist   string
+	Album    string
+	Duration time.Duration
+}
+
+// Probe reads an audio file's tags and length with ffprobe. A file without
+// an audio stream is ErrNotAudio.
+func Probe(ctx context.Context, path string) (Info, error) {
+	cmd := exec.CommandContext(ctx, "ffprobe", "-hide_banner", "-loglevel", "error",
+		"-show_entries", "format=duration:format_tags:stream=codec_type:stream_tags",
+		"-of", "json", "file:"+path)
+	stderr := &tailBuffer{}
+	cmd.Stderr = stderr
+	out, err := cmd.Output()
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && ctx.Err() == nil {
+		return Info{}, fmt.Errorf("%w: %s (%w)", ErrNotAudio, stderr, exitErr)
+	}
+	if err != nil {
+		return Info{}, fmt.Errorf("run ffprobe: %w", err)
+	}
+	var probe struct {
+		Format struct {
+			Duration string            `json:"duration"`
+			Tags     map[string]string `json:"tags"`
+		} `json:"format"`
+		Streams []struct {
+			CodecType string            `json:"codec_type"`
+			Tags      map[string]string `json:"tags"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(out, &probe); err != nil {
+		return Info{}, fmt.Errorf("read ffprobe's output: %w", err)
+	}
+	// Tags are in the container (ID3, FLAC) or on the stream (Ogg), in
+	// any case.
+	tags := map[string]string{}
+	add := func(m map[string]string) {
+		for k, v := range m {
+			k = strings.ToLower(k)
+			if _, ok := tags[k]; !ok && strings.TrimSpace(v) != "" {
+				tags[k] = strings.TrimSpace(v)
+			}
+		}
+	}
+	add(probe.Format.Tags)
+	hasAudio := false
+	for _, s := range probe.Streams {
+		if s.CodecType == "audio" {
+			hasAudio = true
+			add(s.Tags)
+		}
+	}
+	if !hasAudio {
+		return Info{}, ErrNotAudio
+	}
+	info := Info{Title: tags["title"], Artist: tags["artist"], Album: tags["album"]}
+	if secs, err := strconv.ParseFloat(probe.Format.Duration, 64); err == nil && secs > 0 {
+		info.Duration = time.Duration(secs * float64(time.Second))
+	}
+	return info, nil
+}
+
+// tailBuffer keeps the last bytes written to it, for error messages.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+const tailBytes = 512
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > tailBytes {
+		t.buf = t.buf[len(t.buf)-tailBytes:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(bytes.TrimSpace(t.buf))
+}
+
+// logWriter logs each line written to it.
+type logWriter struct {
+	log *slog.Logger
+	msg string
+}
+
+func (w *logWriter) Write(p []byte) (int, error) {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(p)), "\n") {
+		if line != "" {
+			w.log.Warn(w.msg, "output", line)
+		}
+	}
+	return len(p), nil
+}
