@@ -18,6 +18,10 @@ _Avoid_: Bot, client, connection
 The TeamSpeak (or, later, Discord) server an **Instance** connects to.
 _Avoid_: Server (alone), TS
 
+**Egress**:
+A small service on a residential network, paired with a **Host** and owned by the **User** who paired it, that carries downloads out through its own IP address for the **Users** it is shared with.
+_Avoid_: Proxy, tunnel, relay, VPN
+
 **Voice platform**:
 The kind of voice service a **Voice server** belongs to: TeamSpeak 3, TeamSpeak 6 or Discord.
 _Avoid_: Backend, protocol
