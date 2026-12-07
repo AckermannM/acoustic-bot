@@ -11,13 +11,15 @@ acoustic-bot is self-hosted and non-commercial. Some of its features sit against
 
 ## Development
 
-You need Go (see `go.mod`) and Node (see `web/.nvmrc`).
+You need Go (see `go.mod`), Node (see `web/.nvmrc`) and pnpm. The pnpm version is pinned in `web/package.json`; `corepack enable` installs exactly that one.
 
 ```sh
-go test ./...                       # Go tests; no Node needed
-(cd web && npm ci && npm run build) # build the web UI into web/dist/ui
-ACOUSTIC_BOT_DATA_DIR=./data go run ./cmd/acoustic-bot  # serve on :8080
-(cd web && npm run dev)             # web UI with hot reload, proxying /api to :8080
-scripts/licence-audit.sh            # the CI licence audit
-scripts/image-smoke-test.sh IMAGE   # checks a built image
+scripts/dev.sh                     # Host on :8080 (data in ./data) + web UI with hot reload on :5173
+go test ./...                      # Go tests; no Node needed
+(cd web && pnpm run check)         # type-check the web UI
+(cd web && pnpm run build)         # build the web UI into web/dist/ui, embedded by `go build`
+scripts/licence-audit.sh           # the CI licence audit
+scripts/image-smoke-test.sh IMAGE  # checks a built image
 ```
+
+`scripts/dev.sh` doesn't rebuild Go on changes: restart it after editing Go code. The web UI reloads by itself.
