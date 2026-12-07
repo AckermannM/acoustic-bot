@@ -56,7 +56,7 @@ RUN ./configure \
         --enable-zlib \
     && make -j"$(nproc)" \
     && make install \
-    && ./ffmpeg -L | grep -q 'GNU Lesser General Public License' \
+    && ./ffmpeg -L | grep -q 'GNU Lesser General Public' \
     && mkdir -p /opt/notice \
     && cp COPYING.LGPLv2.1 LICENSE.md /opt/notice/ \
     && mv ffmpeg.tar.xz /opt/notice/ffmpeg-${FFMPEG_VERSION}.tar.xz \

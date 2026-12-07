@@ -32,7 +32,7 @@ func version(t *testing.T, db *sql.DB) int {
 
 func tables(t *testing.T, db *sql.DB) []string {
 	t.Helper()
-	rows, err := db.Query(`SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`)
+	rows, err := db.QueryContext(t.Context(), `SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestRunAppliesMigrationsInOrder(t *testing.T) {
 	if v := version(t, db); v != 2 {
 		t.Errorf("version = %d, want 2", v)
 	}
-	if _, err := db.Exec(`INSERT INTO a (b) VALUES ('x')`); err != nil {
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO a (b) VALUES ('x')`); err != nil {
 		t.Errorf("schema not migrated: %v", err)
 	}
 }

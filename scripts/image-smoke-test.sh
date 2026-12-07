@@ -25,7 +25,7 @@ case $buildconf in
 *--enable-gpl* | *--enable-nonfree*) fail "ffmpeg is built without --enable-gpl/--enable-nonfree" ;;
 *) pass "ffmpeg is built without --enable-gpl/--enable-nonfree" ;;
 esac
-ffmpeg_reports_lgpl() { run ffmpeg -hide_banner -L | grep -q 'GNU Lesser General Public License'; }
+ffmpeg_reports_lgpl() { run ffmpeg -hide_banner -L | grep -q 'GNU Lesser General Public'; }
 ffmpeg_encodes_opus() { run ffmpeg -hide_banner -encoders | grep -q libopus; }
 check "ffmpeg reports the LGPL" ffmpeg_reports_lgpl
 check "ffmpeg can encode Opus" ffmpeg_encodes_opus

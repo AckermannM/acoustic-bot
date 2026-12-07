@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -32,16 +31,16 @@ func newServer(db server.Pinger) http.Handler {
 	})
 }
 
-func do(t *testing.T, h http.Handler, method, target string) *http.Response {
+func do(t *testing.T, h http.Handler, method, target string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
-	return rec.Result()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, target, nil))
+	return rec
 }
 
-func decode(t *testing.T, res *http.Response) map[string]any {
+func decode(t *testing.T, res *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
-	if ct := res.Header.Get("Content-Type"); ct != "application/json" {
+	if ct := res.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
 	var body map[string]any
@@ -53,8 +52,8 @@ func decode(t *testing.T, res *http.Response) map[string]any {
 
 func TestHealthIsOKWhenTheDatabaseAnswers(t *testing.T) {
 	res := do(t, newServer(pinger{}), http.MethodGet, "/api/v1/health")
-	if res.StatusCode != http.StatusOK {
-		t.Errorf("status = %d, want 200", res.StatusCode)
+	if res.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200", res.Code)
 	}
 	if body := decode(t, res); body["status"] != "ok" {
 		t.Errorf("body = %v", body)
@@ -63,8 +62,8 @@ func TestHealthIsOKWhenTheDatabaseAnswers(t *testing.T) {
 
 func TestHealthIsUnavailableWhenTheDatabaseFails(t *testing.T) {
 	res := do(t, newServer(pinger{err: errors.New("disk on fire")}), http.MethodGet, "/api/v1/health")
-	if res.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want 503", res.StatusCode)
+	if res.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", res.Code)
 	}
 	got := decode(t, res)
 	if got["status"] != "unavailable" {
@@ -75,19 +74,10 @@ func TestHealthIsUnavailableWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
-func body(t *testing.T, res *http.Response) string {
-	t.Helper()
-	b, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
 func TestAboutNamesTheReleaseAndTheSourceCode(t *testing.T) {
 	res := do(t, newServer(pinger{}), http.MethodGet, "/api/v1/about")
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", res.StatusCode)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.Code)
 	}
 	got := decode(t, res)
 	want := map[string]any{
@@ -116,8 +106,8 @@ func TestUnknownAPIPathsAreJSONErrorsNotTheWebUI(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.method+" "+c.target, func(t *testing.T) {
 			res := do(t, newServer(pinger{}), c.method, c.target)
-			if res.StatusCode != c.status {
-				t.Errorf("status = %d, want %d", res.StatusCode, c.status)
+			if res.Code != c.status {
+				t.Errorf("status = %d, want %d", res.Code, c.status)
 			}
 			if got := decode(t, res); got["error"] == nil {
 				t.Errorf("body = %v, want an error message", got)
@@ -137,13 +127,13 @@ func TestWebUIIsServedWithClientSideRoutes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.target, func(t *testing.T) {
 			res := do(t, newServer(pinger{}), http.MethodGet, c.target)
-			if res.StatusCode != http.StatusOK {
-				t.Fatalf("status = %d, want 200", res.StatusCode)
+			if res.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", res.Code)
 			}
-			if ct := res.Header.Get("Content-Type"); ct != c.wantType {
+			if ct := res.Header().Get("Content-Type"); ct != c.wantType {
 				t.Errorf("Content-Type = %q, want %q", ct, c.wantType)
 			}
-			if got := body(t, res); got != c.wantBody {
+			if got := res.Body.String(); got != c.wantBody {
 				t.Errorf("body = %q, want %q", got, c.wantBody)
 			}
 		})
@@ -152,7 +142,7 @@ func TestWebUIIsServedWithClientSideRoutes(t *testing.T) {
 
 func TestMissingAssetsAreNotFound(t *testing.T) {
 	res := do(t, newServer(pinger{}), http.MethodGet, "/assets/gone-0.js")
-	if res.StatusCode != http.StatusNotFound {
-		t.Errorf("status = %d, want 404 rather than index.html", res.StatusCode)
+	if res.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404 rather than index.html", res.Code)
 	}
 }
