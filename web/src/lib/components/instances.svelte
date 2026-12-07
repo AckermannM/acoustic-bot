@@ -107,12 +107,6 @@
 </script>
 
 <section class="grid gap-4">
-  <div class="flex items-center justify-between">
-    <h1 class="text-xl font-semibold">Instance</h1>
-    {#if can("instances.manage") && !instances.creating}
-      <Button onclick={() => (instances.creating = true)}>New Instance</Button>
-    {/if}
-  </div>
 
   {#if error ?? instances.error}
     <p class="text-sm text-destructive" role="alert">{error ?? instances.error}</p>
@@ -143,7 +137,12 @@
   {/if}
 
   {#if instances.list?.length === 0 && !instances.creating}
-    <p class="text-muted-foreground">No Instances yet.</p>
+    <div class="grid justify-items-start gap-3">
+      <p class="text-muted-foreground">No Instances yet.</p>
+      {#if can("instances.manage")}
+        <Button onclick={() => (instances.creating = true)}>New Instance</Button>
+      {/if}
+    </div>
   {/if}
 
   {#if instances.selected}
