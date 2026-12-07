@@ -1,0 +1,9 @@
+.git
+.github
+.agents
+.claude
+.sandbox
+web/node_modules
+web/dist/ui
+deploy
+docs

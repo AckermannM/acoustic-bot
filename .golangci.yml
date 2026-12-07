@@ -1,0 +1,18 @@
+version: "2"
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - errorlint
+    - noctx
+    - unconvert
+    - usestdlibvars
+  exclusions:
+    presets:
+      - std-error-handling # unchecked Close, Flush, fmt.Print*
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
