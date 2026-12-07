@@ -182,3 +182,75 @@ func TestUsernamesAreUniqueIgnoringCase(t *testing.T) {
 		t.Errorf("CreateUser(Alice): err = %v, want ErrUsernameTaken", err)
 	}
 }
+
+func TestUsersAreListedAndFoundByID(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	alice, _ := s.CreateFirstOwner(ctx, "alice", "h", now)
+	bob, err := s.CreateUser(ctx, "bob", "h", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, err := s.Users(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 2 || users[0].ID != alice.ID || users[1].ID != bob.ID {
+		t.Errorf("Users = %+v, want alice then bob", users)
+	}
+	if got, err := s.User(ctx, bob.ID); err != nil || got.Username != "bob" {
+		t.Errorf("User(bob) = %+v, %v", got, err)
+	}
+	if _, err := s.User(ctx, 999); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("User(999): err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestTheLastOwnerCantBeRemovedOrDemoted(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	alice, _ := s.CreateFirstOwner(ctx, "alice", "h", now)
+	bob, _ := s.CreateUser(ctx, "bob", "h", now)
+
+	if err := s.SetOwner(ctx, alice.ID, false); !errors.Is(err, store.ErrLastOwner) {
+		t.Errorf("demoting the only Owner: err = %v, want ErrLastOwner", err)
+	}
+	if err := s.DeleteUser(ctx, alice.ID); !errors.Is(err, store.ErrLastOwner) {
+		t.Errorf("deleting the only Owner: err = %v, want ErrLastOwner", err)
+	}
+
+	if err := s.SetOwner(ctx, bob.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOwner(ctx, alice.ID, false); err != nil {
+		t.Fatalf("demoting one of two Owners: %v", err)
+	}
+	if err := s.DeleteUser(ctx, bob.ID); !errors.Is(err, store.ErrLastOwner) {
+		t.Errorf("deleting the new only Owner: err = %v, want ErrLastOwner", err)
+	}
+	if err := s.DeleteUser(ctx, alice.ID); err != nil {
+		t.Fatalf("deleting a User who is no longer an Owner: %v", err)
+	}
+	if err := s.SetOwner(ctx, alice.ID, true); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("SetOwner on a deleted User: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestOwnersCantAllBeDemotedAtOnce(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	alice, _ := s.CreateFirstOwner(ctx, "alice", "h", now)
+	bob, _ := s.CreateUser(ctx, "bob", "h", now)
+	if err := s.SetOwner(ctx, bob.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, id := range []int64{alice.ID, bob.ID} {
+		wg.Go(func() { errs[i] = s.DeleteUser(ctx, id) })
+	}
+	wg.Wait()
+	if has, _ := s.HasUsers(ctx); !has {
+		t.Fatalf("both Owners were deleted: %v", errs)
+	}
+}

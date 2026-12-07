@@ -7,7 +7,7 @@ import (
 )
 
 func TestAnOwnerHoldsEveryPermissionWithNoGrants(t *testing.T) {
-	owner := access.Effective(access.Principal{Owner: true})
+	owner := access.Policy{}.Host(access.Principal{Owner: true})
 	// PRD section 2: Library 7, Links 2, Playlists 5, Playback 6, Sounds 1,
 	// Instance 2, Host admin 5, Companion Apps 1.
 	if len(access.Catalogue()) != 29 {
@@ -21,7 +21,7 @@ func TestAnOwnerHoldsEveryPermissionWithNoGrants(t *testing.T) {
 }
 
 func TestAUserWithoutGrantsHoldsNoPermission(t *testing.T) {
-	user := access.Effective(access.Principal{})
+	user := access.Policy{}.Host(access.Principal{User: 1})
 	for _, p := range access.Catalogue() {
 		if user.Has(p) {
 			t.Errorf("User without Grants holds %q", p)

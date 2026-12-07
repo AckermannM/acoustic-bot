@@ -22,6 +22,16 @@ export class ApiError extends Error {
   }
 }
 
+// Told when the Host refuses a request for lack of a Permission, which
+// means the User's Permissions changed since the session was loaded.
+const forbiddenListeners = new Set<() => void>();
+
+/** Calls f whenever the Host answers 403; returns a function that stops it. */
+export function onForbidden(f: () => void) {
+  forbiddenListeners.add(f);
+  return () => forbiddenListeners.delete(f);
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   // A FormData body goes as multipart/form-data; fetch sets its boundary.
   const form = body instanceof FormData;
@@ -41,6 +51,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     } catch {
       // not JSON: keep the status line
     }
+    if (res.status === 403) forbiddenListeners.forEach((f) => f());
     throw new ApiError(res.status, message);
   }
   if (res.status === 204) return undefined as T;
@@ -102,6 +113,8 @@ export type Instance = {
     /** The Track it plays, paused while it reconnects. */
     playing: { id: number; title: string } | null;
   };
+  /** What the signed-in User may do on this Instance. */
+  permissions: string[];
 };
 
 /** Settings to create or edit an Instance with. A field left out keeps its value; "" clears a password. */
@@ -160,3 +173,54 @@ export function uploadTracks(files: Iterable<File>) {
   for (const f of files) form.append("file", f);
   return call<Track[]>("POST", "/tracks", form);
 }
+
+/** A Permission of the catalogue. */
+export type PermissionInfo = {
+  name: string;
+  /** Whether an Instance-scoped Grant confers it. */
+  instanceLevel: boolean;
+};
+
+export const listPermissions = () => call<PermissionInfo[]>("GET", "/permissions");
+
+/** A User. Their password never leaves the Host. */
+export type User = { id: number; username: string; owner: boolean; createdAt: string };
+
+export const listUsers = () => call<User[]>("GET", "/users");
+
+export const createUser = (username: string, password: string) =>
+  call<User>("POST", "/users", { username, password });
+
+/** Makes a User an Owner or not; only an Owner may. */
+export const setOwner = (id: number, owner: boolean) =>
+  call<User>("PATCH", `/users/${id}`, { owner });
+
+export const deleteUser = (id: number) => call<void>("DELETE", `/users/${id}`);
+
+/** A named set of Permissions. Shipped Roles can be edited but not deleted. */
+export type Role = { id: number; name: string; shipped: boolean; permissions: string[] };
+
+export const listRoles = () => call<Role[]>("GET", "/roles");
+
+export const createRole = (name: string, permissions: string[]) =>
+  call<Role>("POST", "/roles", { name, permissions });
+
+export const editRole = (id: number, name: string, permissions: string[]) =>
+  call<Role>("PATCH", `/roles/${id}`, { name, permissions });
+
+export const deleteRole = (id: number) => call<void>("DELETE", `/roles/${id}`);
+
+/** Who a Grant gives its Role to. */
+export type Subject =
+  | { kind: "user"; userId: number }
+  | { kind: "serverGroup"; voiceServer: string; serverGroup: number }
+  | { kind: "guests" };
+
+/** A Role given to a Subject, Host-wide (instanceId null) or on one Instance. */
+export type Grant = { id: number; roleId: number; subject: Subject; instanceId: number | null };
+
+export const listGrants = () => call<Grant[]>("GET", "/grants");
+
+export const createGrant = (g: Omit<Grant, "id">) => call<Grant>("POST", "/grants", g);
+
+export const deleteGrant = (id: number) => call<void>("DELETE", `/grants/${id}`);

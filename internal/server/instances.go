@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
@@ -39,9 +40,11 @@ type instanceInfo struct {
 	Connected          bool            `json:"connected"`
 	Volume             int             `json:"volume"`
 	Status             instance.Status `json:"status"`
+	// Permissions are what the caller may do on this Instance.
+	Permissions []access.Permission `json:"permissions"`
 }
 
-func (a *api) instanceInfo(in store.Instance) instanceInfo {
+func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 	return instanceInfo{
 		ID:                 in.ID,
 		Name:               in.Settings.Name,
@@ -55,6 +58,7 @@ func (a *api) instanceInfo(in store.Instance) instanceInfo {
 		Connected:          in.Connected,
 		Volume:             in.Volume,
 		Status:             a.o.Instances.Status(in.ID),
+		Permissions:        c.on(in).List(),
 	}
 }
 
@@ -142,14 +146,19 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any, hint string) bool {
 	return true
 }
 
-// loadInstance returns the Instance the path names, or answers 404.
-func (a *api) loadInstance(w http.ResponseWriter, r *http.Request) (store.Instance, bool) {
+// pathInstance returns the Instance the path's {id} names, or
+// store.ErrNotFound.
+func (a *api) pathInstance(r *http.Request) (store.Instance, error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		noSuchInstance(w)
-		return store.Instance{}, false
+		return store.Instance{}, store.ErrNotFound
 	}
-	in, err := a.o.Store.Instance(r.Context(), id)
+	return a.o.Store.Instance(r.Context(), id)
+}
+
+// loadInstance returns the Instance the path names, or answers 404.
+func (a *api) loadInstance(w http.ResponseWriter, r *http.Request) (store.Instance, bool) {
+	in, err := a.pathInstance(r)
 	if errors.Is(err, store.ErrNotFound) {
 		noSuchInstance(w)
 		return store.Instance{}, false
@@ -161,7 +170,7 @@ func (a *api) loadInstance(w http.ResponseWriter, r *http.Request) (store.Instan
 	return in, true
 }
 
-func (a *api) listInstances(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) listInstances(w http.ResponseWriter, r *http.Request, c *caller) {
 	all, err := a.o.Store.Instances(r.Context())
 	if err != nil {
 		internalError(w, r, "list Instances", err)
@@ -169,19 +178,19 @@ func (a *api) listInstances(w http.ResponseWriter, r *http.Request, _ *caller) {
 	}
 	out := make([]instanceInfo, 0, len(all))
 	for _, in := range all {
-		out = append(out, a.instanceInfo(in))
+		out = append(out, a.instanceInfo(in, c))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (a *api) getInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) getInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	if in, ok := a.loadInstance(w, r); ok {
-		writeJSON(w, http.StatusOK, a.instanceInfo(in))
+		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 	}
 }
 
 // createInstance adds an Instance with a freshly generated identity.
-func (a *api) createInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) createInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	e, ok := readInstanceEdit(w, r)
 	if !ok {
 		return
@@ -201,12 +210,12 @@ func (a *api) createInstance(w http.ResponseWriter, r *http.Request, _ *caller) 
 		internalError(w, r, "create Instance", err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, a.instanceInfo(in))
+	writeJSON(w, http.StatusCreated, a.instanceInfo(in, c))
 }
 
 // editInstance changes an Instance's settings. A connected Instance uses
 // them from its next attempt on, a reconnect after a drop included.
-func (a *api) editInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) editInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
@@ -226,7 +235,7 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 	}
 	in.Settings = set
 	a.o.Instances.Reconfigure(in.ID, instance.Config(in))
-	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
 // deleteInstance disconnects the Instance and removes it.
@@ -252,7 +261,7 @@ func (a *api) deleteInstance(w http.ResponseWriter, r *http.Request, _ *caller) 
 
 // connectInstance starts connecting the Instance and answers at once; the
 // status says how far it got. The Instance reconnects after a restart.
-func (a *api) connectInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) connectInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
@@ -264,10 +273,10 @@ func (a *api) connectInstance(w http.ResponseWriter, r *http.Request, _ *caller)
 	in.Connected = true
 	a.o.Instances.SetVolume(in.ID, in.Volume)
 	a.o.Instances.Connect(in.ID, instance.Config(in))
-	writeJSON(w, http.StatusAccepted, a.instanceInfo(in))
+	writeJSON(w, http.StatusAccepted, a.instanceInfo(in, c))
 }
 
-func (a *api) disconnectInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) disconnectInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
@@ -280,7 +289,7 @@ func (a *api) disconnectInstance(w http.ResponseWriter, r *http.Request, _ *call
 	if !a.disconnect(w, r, in.ID) {
 		return
 	}
-	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
 // disconnect waits for the Instance to leave its Voice server, or answers
@@ -318,7 +327,7 @@ type moveRequest struct {
 }
 
 // moveInstance moves the connected Instance to another channel.
-func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
@@ -349,7 +358,7 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("The Voice server refused the move: %v", err))
 		return
 	}
-	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
 type playRequest struct {
@@ -358,7 +367,7 @@ type playRequest struct {
 
 // playOnInstance plays a Track on the Instance now, in place of what plays.
 // While the Instance reconnects, the Track starts once it is back.
-func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
@@ -390,11 +399,11 @@ func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, _ *caller) 
 		internalError(w, r, "play Track", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
 // stopInstance stops what the Instance plays.
-func (a *api) stopInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) stopInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
@@ -403,7 +412,7 @@ func (a *api) stopInstance(w http.ResponseWriter, r *http.Request, _ *caller) {
 		notConnected(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
 type volumeRequest struct {
@@ -411,7 +420,7 @@ type volumeRequest struct {
 }
 
 // setInstanceVolume sets the Instance's volume, at once if it plays.
-func (a *api) setInstanceVolume(w http.ResponseWriter, r *http.Request, _ *caller) {
+func (a *api) setInstanceVolume(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
@@ -430,5 +439,5 @@ func (a *api) setInstanceVolume(w http.ResponseWriter, r *http.Request, _ *calle
 	}
 	in.Volume = *req.Volume
 	a.o.Instances.SetVolume(in.ID, in.Volume)
-	writeJSON(w, http.StatusOK, a.instanceInfo(in))
+	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }

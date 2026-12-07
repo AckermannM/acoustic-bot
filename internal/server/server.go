@@ -28,6 +28,22 @@ type Store interface {
 	SessionUser(ctx context.Context, token string, now time.Time) (store.User, error)
 	DeleteSession(ctx context.Context, token string) error
 
+	Users(ctx context.Context) ([]store.User, error)
+	User(ctx context.Context, id int64) (store.User, error)
+	CreateUser(ctx context.Context, username, passwordHash string, now time.Time) (store.User, error)
+	SetOwner(ctx context.Context, id int64, owner bool) error
+	DeleteUser(ctx context.Context, id int64) error
+
+	Roles(ctx context.Context) ([]access.Role, error)
+	CreateRole(ctx context.Context, name string, perms []access.Permission, now time.Time) (access.Role, error)
+	UpdateRole(ctx context.Context, id int64, name string, perms []access.Permission) (access.Role, error)
+	DeleteRole(ctx context.Context, id int64) error
+	Grants(ctx context.Context) ([]access.Grant, error)
+	CreateGrant(ctx context.Context, g access.Grant, now time.Time) (access.Grant, error)
+	DeleteGrant(ctx context.Context, id int64) error
+	// Policy returns every Role and Grant, for deciding Permissions.
+	Policy(ctx context.Context) (access.Policy, error)
+
 	CreateInstance(ctx context.Context, set store.InstanceSettings, id store.InstanceIdentity, now time.Time) (store.Instance, error)
 	Instances(ctx context.Context) ([]store.Instance, error)
 	Instance(ctx context.Context, id int64) (store.Instance, error)
@@ -98,18 +114,31 @@ func (a *api) routes() []route {
 		{"GET /api/v1/instances", signedIn, a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
 		{"GET /api/v1/instances/{id}", signedIn, a.getInstance},
-		{"PATCH /api/v1/instances/{id}", requires(access.InstanceSettings), a.editInstance},
+		{"PATCH /api/v1/instances/{id}", onInstance(access.InstanceSettings), a.editInstance},
 		{"DELETE /api/v1/instances/{id}", requires(access.ManageInstances), a.deleteInstance},
-		{"POST /api/v1/instances/{id}/connect", requires(access.InstanceConnect), a.connectInstance},
-		{"POST /api/v1/instances/{id}/disconnect", requires(access.InstanceConnect), a.disconnectInstance},
-		{"GET /api/v1/instances/{id}/channels", requires(access.InstanceConnect), a.instanceChannels},
-		{"POST /api/v1/instances/{id}/move", requires(access.InstanceConnect), a.moveInstance},
-		{"POST /api/v1/instances/{id}/play", requires(access.PlaybackControl), a.playOnInstance},
-		{"POST /api/v1/instances/{id}/stop", requires(access.PlaybackControl), a.stopInstance},
-		{"POST /api/v1/instances/{id}/volume", requires(access.PlaybackControl), a.setInstanceVolume},
+		{"POST /api/v1/instances/{id}/connect", onInstance(access.InstanceConnect), a.connectInstance},
+		{"POST /api/v1/instances/{id}/disconnect", onInstance(access.InstanceConnect), a.disconnectInstance},
+		{"GET /api/v1/instances/{id}/channels", onInstance(access.InstanceConnect), a.instanceChannels},
+		{"POST /api/v1/instances/{id}/move", onInstance(access.InstanceConnect), a.moveInstance},
+		{"POST /api/v1/instances/{id}/play", onInstance(access.PlaybackControl), a.playOnInstance},
+		{"POST /api/v1/instances/{id}/stop", onInstance(access.PlaybackControl), a.stopInstance},
+		{"POST /api/v1/instances/{id}/volume", onInstance(access.PlaybackControl), a.setInstanceVolume},
 
 		{"GET /api/v1/tracks", requires(access.LibraryView), a.listTracks},
 		{"POST /api/v1/tracks", requires(access.LibraryAdd), a.uploadTracks},
+
+		{"GET /api/v1/permissions", signedIn, a.listPermissions},
+		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},
+		{"POST /api/v1/users", requires(access.ManageUsers), a.createUser},
+		{"PATCH /api/v1/users/{id}", requires(access.ManageUsers), a.editUser},
+		{"DELETE /api/v1/users/{id}", requires(access.ManageUsers), a.deleteUser},
+		{"GET /api/v1/roles", requires(access.ManageRoles), a.listRoles},
+		{"POST /api/v1/roles", requires(access.ManageRoles), a.createRole},
+		{"PATCH /api/v1/roles/{id}", requires(access.ManageRoles), a.editRole},
+		{"DELETE /api/v1/roles/{id}", requires(access.ManageRoles), a.deleteRole},
+		{"GET /api/v1/grants", requires(access.ManageRoles), a.listGrants},
+		{"POST /api/v1/grants", requires(access.ManageRoles), a.createGrant},
+		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
 	}
 }
 

@@ -4,11 +4,14 @@
   import SignInForm from "$lib/components/sign-in-form.svelte";
   import Instances from "$lib/components/instances.svelte";
   import Library from "$lib/components/library.svelte";
+  import Users from "$lib/components/users.svelte";
+  import Roles from "$lib/components/roles.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import {
     getAbout,
     getSession,
     getSetupRequired,
+    onForbidden,
     signOut,
     type About,
     type Session,
@@ -30,6 +33,19 @@
   let setupRequired = $state(false);
   let tracks = $state<Track[]>([]);
 
+  // The pages the signed-in User may open; the first is the default.
+  type View = "music" | "users" | "roles";
+  let view = $state<View>("music");
+  const views = $derived(
+    (
+      [
+        ["music", "Instances & Library", null],
+        ["users", "Users", "users.manage"],
+        ["roles", "Roles & Grants", "roles.manage"],
+      ] as const
+    ).filter(([, , p]) => p === null || session?.permissions.includes(p)),
+  );
+
   async function loadSession() {
     const s = await getSession();
     if (!s) setupRequired = await getSetupRequired();
@@ -37,11 +53,18 @@
   }
   loadSession().catch(showError);
 
+  // Grants change while a User is signed in, their own included: reload
+  // what they may do when the Host refuses something, so the UI stops
+  // offering it.
+  const reloadSession = () => loadSession().catch(showError);
+  onForbidden(reloadSession);
+
   async function doSignOut() {
     try {
       await signOut();
       session = null;
       setupRequired = false;
+      view = "music";
     } catch (e) {
       showError(e);
     }
@@ -68,12 +91,32 @@
     {:else if session === null}
       <SignInForm setup={setupRequired} onSignedIn={(s) => (session = s)} />
     {:else if session}
-      <div class="grid gap-10">
-        <Instances permissions={session.permissions} {tracks} />
-        {#if session.permissions.includes("library.view")}
-          <Library permissions={session.permissions} bind:tracks />
-        {/if}
-      </div>
+      {#if views.length > 1}
+        <nav class="mb-6 flex flex-wrap gap-1" aria-label="Pages">
+          {#each views as [v, label] (v)}
+            <Button
+              size="sm"
+              variant={view === v ? "secondary" : "ghost"}
+              aria-current={view === v ? "page" : undefined}
+              onclick={() => (view = v)}
+            >
+              {label}
+            </Button>
+          {/each}
+        </nav>
+      {/if}
+      {#if view === "users" && session.permissions.includes("users.manage")}
+        <Users {session} />
+      {:else if view === "roles" && session.permissions.includes("roles.manage")}
+        <Roles {session} onChanged={reloadSession} />
+      {:else}
+        <div class="grid gap-10">
+          <Instances permissions={session.permissions} {tracks} />
+          {#if session.permissions.includes("library.view")}
+            <Library permissions={session.permissions} bind:tracks />
+          {/if}
+        </div>
+      {/if}
     {/if}
   </main>
 

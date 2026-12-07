@@ -24,6 +24,10 @@ var ErrHasUsers = errors.New("store: the Host already has Users")
 // ignoring case.
 var ErrUsernameTaken = errors.New("store: username taken")
 
+// ErrLastOwner is returned when removing or demoting the Host's last
+// Owner.
+var ErrLastOwner = errors.New("store: the last Owner can't be removed")
+
 // User is a person with an account on the Host.
 type User struct {
 	ID           int64
@@ -85,11 +89,77 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash string, n
 
 // usernameErr turns a unique-constraint violation into ErrUsernameTaken.
 func usernameErr(err error) error {
-	var se *sqlite.Error
-	if errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+	if isUnique(err) {
 		return ErrUsernameTaken
 	}
 	return err
+}
+
+// isUnique reports whether err is a unique-constraint violation.
+func isUnique(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
+
+// Users returns every User, oldest first.
+func (s *Store) Users(ctx context.Context) ([]User, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, username, password_hash, owner, created_at FROM users ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []User{}
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// User returns the User with that ID.
+func (s *Store) User(ctx context.Context, id int64) (User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `
+		SELECT id, username, password_hash, owner, created_at
+		FROM users WHERE id = ?`, id))
+}
+
+// otherOwnerLeft is a condition, for a statement on the users row about
+// to stop being an Owner, that holds unless that row is the last Owner.
+// Being part of the statement, it can't interleave with another writer.
+const otherOwnerLeft = `(owner = 0 OR (SELECT count(*) FROM users WHERE owner = 1) > 1)`
+
+// SetOwner makes the User an Owner or not. Demoting the last Owner is
+// refused with ErrLastOwner.
+func (s *Store) SetOwner(ctx context.Context, id int64, owner bool) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE users SET owner = ?1 WHERE id = ?2 AND (?1 = 1 OR `+otherOwnerLeft+`)`, owner, id)
+	return s.lastOwnerErr(ctx, id, res, err)
+}
+
+// DeleteUser deletes the User with their sessions and Grants; the Tracks
+// they added stay. Deleting the last Owner is refused with ErrLastOwner.
+func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ? AND `+otherOwnerLeft, id)
+	return s.lastOwnerErr(ctx, id, res, err)
+}
+
+// lastOwnerErr explains why a statement guarded by otherOwnerLeft changed
+// no row: the User doesn't exist, or is the last Owner.
+func (s *Store) lastOwnerErr(ctx context.Context, id int64, res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	if _, err := s.User(ctx, id); err != nil {
+		return err
+	}
+	return ErrLastOwner
 }
 
 // UserByUsername returns the User with that username, ignoring case.
@@ -142,7 +212,7 @@ func tokenHash(token string) []byte {
 	return h[:]
 }
 
-func scanUser(row *sql.Row) (User, error) {
+func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
 	var created int64
 	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Owner, &created)

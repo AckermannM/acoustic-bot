@@ -66,7 +66,7 @@ The right to do one specific thing on a **Host** or an **Instance**, such as ski
 _Avoid_: Privilege, right, flag
 
 **Role**:
-A named set of **Permissions** (e.g. Admin, DJ, Listener) that is handed out through **Grants**.
+A named set of **Permissions** (e.g. Admin, Curator, Listener) that is handed out through **Grants**.
 _Avoid_: Group (reserved for TeamSpeak server groups), rank
 
 **Grant**:
