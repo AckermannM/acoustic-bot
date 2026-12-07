@@ -30,7 +30,7 @@ type bot struct {
 	in store.Instance
 	// owner is an Owner with no Voice identity yet.
 	owner store.User
-	// listener is a Role with playback.control.
+	// controller is a Role with playback.control.
 	controller access.Role
 }
 
@@ -208,5 +208,13 @@ func TestUnknownCommandsInTheChannelGetNoAnswer(t *testing.T) {
 
 	if got != "" {
 		t.Errorf("unknown command in the channel = %q, want no answer", got)
+	}
+}
+
+func TestACommandNameEndsAtAnyWhitespace(t *testing.T) {
+	b := newBot(t, "!")
+
+	if got := b.say(stranger, "!source\tplease"); !strings.Contains(got, sourceURL) {
+		t.Errorf("!source<TAB>please = %q, want the source link", got)
 	}
 }

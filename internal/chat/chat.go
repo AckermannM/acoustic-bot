@@ -89,14 +89,14 @@ func New(o Options, extra ...Command) *Router {
 	}
 	r.commands = append([]Command{
 		{Name: "help", Summary: "list the commands you may use", Run: r.help},
-		{Name: "link", Args: "<code>", Summary: "link your Voice identity to your account, with the code from the web UI", Run: r.link},
+		{Name: "link", Args: "<code>", Summary: "link your Voice identity to your User, with the code from the web UI", Run: r.link},
 		{Name: "source", Summary: "print the link to acoustic-bot's source code", Run: r.source},
 	}, extra...)
 	return r
 }
 
-// trouble is the answer when something went wrong on the Host.
-const trouble = "Something went wrong on the bot's side. Try again later."
+// internalErrorReply is the answer when something went wrong on the Host.
+const internalErrorReply = "Something went wrong on the bot's side. Try again later."
 
 // Handle answers a chat message sent to the Instance with that ID, or
 // returns "" when there is nothing to say: the message isn't a command, or
@@ -113,9 +113,13 @@ func (r *Router) Handle(ctx context.Context, instanceID int64, m voice.Message) 
 	if prefix == "" || !strings.HasPrefix(text, prefix) {
 		return ""
 	}
-	name, args, _ := strings.Cut(text[len(prefix):], " ")
+	rest := text[len(prefix):]
+	name, args := rest, ""
+	if i := strings.IndexFunc(rest, unicode.IsSpace); i >= 0 {
+		name, args = rest[:i], rest[i:]
+	}
 	name = strings.ToLower(name)
-	if name == "" || strings.ContainsFunc(name, unicode.IsSpace) {
+	if name == "" {
 		return ""
 	}
 	cmd, ok := r.find(name)
@@ -129,12 +133,12 @@ func (r *Router) Handle(ctx context.Context, instanceID int64, m voice.Message) 
 	call := Call{Ctx: ctx, Instance: in, Message: m, Args: strings.TrimSpace(args)}
 	if call.Permissions, err = r.permissions(ctx, &call); err != nil {
 		r.log.Error("chat: look up Permissions", "instance", instanceID, "err", err)
-		return trouble
+		return internalErrorReply
 	}
 	if !allowed(cmd, call.Permissions) {
 		msg := fmt.Sprintf("You may not use %s%s on this Instance.", prefix, cmd.Name)
 		if call.User == nil {
-			msg += fmt.Sprintf(" If you have an account, link this Voice identity with %slink and a code from the web UI.", prefix)
+			msg += fmt.Sprintf(" If you are a User on this Host, link this Voice identity with %slink and a code from the web UI.", prefix)
 		}
 		return msg
 	}
@@ -217,7 +221,7 @@ func (r *Router) link(c Call) string {
 	}
 	if err != nil {
 		r.log.Error("chat: redeem link code", "err", err)
-		return trouble
+		return internalErrorReply
 	}
 	r.log.Info("Voice identity linked", "user_id", u.ID, "uid", c.Message.From.UID)
 	return fmt.Sprintf("Linked: the bot now knows you as %s.", u.Username)

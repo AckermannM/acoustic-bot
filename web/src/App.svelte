@@ -6,7 +6,7 @@
   import Library from "$lib/components/library.svelte";
   import Users from "$lib/components/users.svelte";
   import Roles from "$lib/components/roles.svelte";
-  import Account from "$lib/components/account.svelte";
+  import VoiceIdentities from "$lib/components/voice-identities.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import {
     getAbout,
@@ -35,7 +35,7 @@
   let tracks = $state<Track[]>([]);
 
   // The pages the signed-in User may open; the first is the default.
-  type View = "music" | "users" | "roles" | "account";
+  type View = "music" | "users" | "roles" | "voice";
   let view = $state<View>("music");
   const views = $derived(
     (
@@ -43,7 +43,7 @@
         ["music", "Instances & Library", null],
         ["users", "Users", "users.manage"],
         ["roles", "Roles & Grants", "roles.manage"],
-        ["account", "Account", null],
+        ["voice", "Voice identities", null],
       ] as const
     ).filter(([, , p]) => p === null || session?.permissions.includes(p)),
   );
@@ -111,8 +111,8 @@
         <Users {session} />
       {:else if view === "roles" && session.permissions.includes("roles.manage")}
         <Roles {session} onChanged={reloadSession} />
-      {:else if view === "account"}
-        <Account />
+      {:else if view === "voice"}
+        <VoiceIdentities />
       {:else}
         <div class="grid gap-10">
           <Instances permissions={session.permissions} {tracks} />

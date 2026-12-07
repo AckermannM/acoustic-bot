@@ -101,7 +101,7 @@ func (a *api) linkVoiceIdentity(w http.ResponseWriter, r *http.Request, c *calle
 
 // unlinkVoiceIdentity removes a User's Voice identity by hand.
 func (a *api) unlinkVoiceIdentity(w http.ResponseWriter, r *http.Request, c *caller) {
-	if userID, ok := pathID(w, r, "No such Voice identity."); ok {
+	if userID, ok := pathID(w, r, "No such User."); ok {
 		a.unlink(w, r, c, userID)
 	}
 }

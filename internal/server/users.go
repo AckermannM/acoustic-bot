@@ -34,13 +34,15 @@ func (a *api) listUsers(w http.ResponseWriter, r *http.Request, _ *caller) {
 		internalError(w, r, "list Voice identities", err)
 		return
 	}
+	byUser := map[int64][]voiceIdentityInfo{}
+	for _, v := range vis {
+		byUser[v.User] = append(byUser[v.User], newVoiceIdentityInfo(v))
+	}
 	out := make([]userInfo, 0, len(all))
 	for _, u := range all {
 		info := newUserInfo(u)
-		for _, v := range vis {
-			if v.User == u.ID {
-				info.VoiceIdentities = append(info.VoiceIdentities, newVoiceIdentityInfo(v))
-			}
+		if vs := byUser[u.ID]; vs != nil {
+			info.VoiceIdentities = vs
 		}
 		out = append(out, info)
 	}

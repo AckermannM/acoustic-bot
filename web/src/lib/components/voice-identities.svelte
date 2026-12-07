@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The signed-in User's own account: the Voice identities the bot
+  // The signed-in User's own Voice identities: the ones the bot
   // recognises them by in chat, and a code to link another.
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
@@ -74,7 +74,7 @@
 </script>
 
 <section class="grid gap-4">
-  <h1 class="text-xl font-semibold">Account</h1>
+  <h1 class="text-xl font-semibold">My Voice identities</h1>
 
   {#if error}
     <p class="text-sm text-destructive" role="alert">{error}</p>
