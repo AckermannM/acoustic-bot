@@ -59,3 +59,18 @@ func TestReopenKeepsTheSchema(t *testing.T) {
 		t.Errorf("schema version after reopen = %d, want %d", got, want)
 	}
 }
+
+func TestOpenAcceptsARelativeDataDir(t *testing.T) {
+	ctx := context.Background()
+	t.Chdir(t.TempDir())
+
+	s, err := store.Open(ctx, "data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if _, err := os.Stat(filepath.Join("data", "acoustic-bot.db")); err != nil {
+		t.Errorf("database file not in ./data: %v", err)
+	}
+}

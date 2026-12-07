@@ -32,6 +32,12 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
+	// A file: URL always gets "//", so a relative path would read as a host
+	// ("file://data/..."); SQLite needs it absolute.
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve data directory: %w", err)
+	}
 	dsn := (&url.URL{
 		Scheme: "file",
 		Path:   filepath.Join(dataDir, FileName),
