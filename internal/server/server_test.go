@@ -10,11 +10,26 @@ import (
 	"testing/fstest"
 
 	"github.com/AckermannM/acoustic-bot/internal/server"
+	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
-type pinger struct{ err error }
+// failingPing is a Store whose database doesn't answer.
+type failingPing struct {
+	*store.Store
+	err error
+}
 
-func (p pinger) Ping(context.Context) error { return p.err }
+func (f failingPing) Ping(context.Context) error { return f.err }
+
+func openStore(t *testing.T) *store.Store {
+	t.Helper()
+	s, err := store.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
 
 var ui = fstest.MapFS{
 	"index.html":       {Data: []byte("<!doctype html><title>acoustic-bot</title>")},
@@ -22,13 +37,18 @@ var ui = fstest.MapFS{
 	"assets/app-1.css": {Data: []byte("body{}")},
 }
 
-func newServer(db server.Pinger) http.Handler {
-	return server.New(server.Options{
-		DB:        db,
+func options(db server.Store) server.Options {
+	return server.Options{
+		Store:     db,
 		UI:        ui,
 		Version:   "1.2.3",
 		SourceURL: "https://git.example.org/fork",
-	})
+	}
+}
+
+func newServer(t *testing.T) http.Handler {
+	t.Helper()
+	return server.New(options(openStore(t)))
 }
 
 func do(t *testing.T, h http.Handler, method, target string) *httptest.ResponseRecorder {
@@ -51,7 +71,7 @@ func decode(t *testing.T, res *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestHealthIsOKWhenTheDatabaseAnswers(t *testing.T) {
-	res := do(t, newServer(pinger{}), http.MethodGet, "/api/v1/health")
+	res := do(t, newServer(t), http.MethodGet, "/api/v1/health")
 	if res.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", res.Code)
 	}
@@ -61,7 +81,7 @@ func TestHealthIsOKWhenTheDatabaseAnswers(t *testing.T) {
 }
 
 func TestHealthIsUnavailableWhenTheDatabaseFails(t *testing.T) {
-	res := do(t, newServer(pinger{err: errors.New("disk on fire")}), http.MethodGet, "/api/v1/health")
+	res := do(t, server.New(options(failingPing{openStore(t), errors.New("disk on fire")})), http.MethodGet, "/api/v1/health")
 	if res.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", res.Code)
 	}
@@ -75,7 +95,7 @@ func TestHealthIsUnavailableWhenTheDatabaseFails(t *testing.T) {
 }
 
 func TestAboutNamesTheReleaseAndTheSourceCode(t *testing.T) {
-	res := do(t, newServer(pinger{}), http.MethodGet, "/api/v1/about")
+	res := do(t, newServer(t), http.MethodGet, "/api/v1/about")
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
 	}
@@ -105,7 +125,7 @@ func TestUnknownAPIPathsAreJSONErrorsNotTheWebUI(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.method+" "+c.target, func(t *testing.T) {
-			res := do(t, newServer(pinger{}), c.method, c.target)
+			res := do(t, newServer(t), c.method, c.target)
 			if res.Code != c.status {
 				t.Errorf("status = %d, want %d", res.Code, c.status)
 			}
@@ -126,7 +146,7 @@ func TestWebUIIsServedWithClientSideRoutes(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.target, func(t *testing.T) {
-			res := do(t, newServer(pinger{}), http.MethodGet, c.target)
+			res := do(t, newServer(t), http.MethodGet, c.target)
 			if res.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200", res.Code)
 			}
@@ -141,7 +161,7 @@ func TestWebUIIsServedWithClientSideRoutes(t *testing.T) {
 }
 
 func TestMissingAssetsAreNotFound(t *testing.T) {
-	res := do(t, newServer(pinger{}), http.MethodGet, "/assets/gone-0.js")
+	res := do(t, newServer(t), http.MethodGet, "/assets/gone-0.js")
 	if res.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want 404 rather than index.html", res.Code)
 	}

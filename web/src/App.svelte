@@ -1,7 +1,16 @@
 <script lang="ts">
   import { ModeWatcher } from "mode-watcher";
   import ThemeMenu from "$lib/components/theme-menu.svelte";
-  import { getAbout, type About } from "$lib/api";
+  import SignInForm from "$lib/components/sign-in-form.svelte";
+  import { Button } from "$lib/components/ui/button/index.js";
+  import {
+    getAbout,
+    getSession,
+    getSetupRequired,
+    signOut,
+    type About,
+    type Session,
+  } from "$lib/api";
 
   // Shown only while /api/v1/about is unreachable, so the source link
   // (AGPL-3.0 §13) never disappears. Keep in step with
@@ -10,10 +19,29 @@
 
   let about = $state<About | null>(null);
   let error = $state<string | null>(null);
-  getAbout().then(
-    (a) => (about = a),
-    (e: unknown) => (error = e instanceof Error ? e.message : String(e)),
-  );
+  const showError = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
+  getAbout().then((a) => (about = a), showError);
+
+  // undefined while loading; null when signed out.
+  let session = $state<Session | null | undefined>(undefined);
+  let setupRequired = $state(false);
+
+  async function loadSession() {
+    const s = await getSession();
+    if (!s) setupRequired = await getSetupRequired();
+    session = s;
+  }
+  loadSession().catch(showError);
+
+  async function doSignOut() {
+    try {
+      await signOut();
+      session = null;
+      setupRequired = false;
+    } catch (e) {
+      showError(e);
+    }
+  }
 </script>
 
 <ModeWatcher />
@@ -21,13 +49,21 @@
 <div class="grid min-h-svh grid-rows-[auto_1fr_auto]">
   <header class="flex items-center justify-between border-b px-4 py-2">
     <span class="font-semibold">acoustic-bot</span>
-    <ThemeMenu />
+    <div class="flex items-center gap-2">
+      {#if session}
+        <span class="text-sm text-muted-foreground">{session.user.username}</span>
+        <Button variant="ghost" size="sm" onclick={doSignOut}>Sign out</Button>
+      {/if}
+      <ThemeMenu />
+    </div>
   </header>
 
   <main class="mx-auto w-full max-w-5xl px-4 py-6">
     {#if error}
       <p class="text-destructive" role="alert">The Host isn't answering: {error}</p>
-    {:else}
+    {:else if session === null}
+      <SignInForm setup={setupRequired} onSignedIn={(s) => (session = s)} />
+    {:else if session}
       <p class="text-muted-foreground">
         Nothing here yet. The Library, Playlists and Instances will live here.
       </p>
