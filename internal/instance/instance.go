@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"net"
 	"strings"
@@ -288,8 +289,18 @@ func (m *Manager) volume(id int64) int {
 	return store.DefaultVolume
 }
 
-// gain is the Player's gain for a volume in percent.
-func gain(percent int) float64 { return float64(percent) / 100 }
+// gain is the Player's gain for a volume in percent. Loudness is heard on
+// a log scale, so the volume is in decibels: 100 % is full scale, each
+// percent less is 0.5 dB quieter (50 % is −25 dB), and 0 % is silent.
+func gain(percent int) float64 {
+	if percent <= 0 {
+		return 0
+	}
+	return math.Pow(10, float64(percent-100)*dBPerPercent/20)
+}
+
+// dBPerPercent is how much quieter each percent below 100 % is.
+const dBPerPercent = 0.5
 
 func (m *Manager) running(id int64) *run {
 	m.mu.Lock()

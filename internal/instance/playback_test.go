@@ -137,8 +137,21 @@ func TestVolumeIsPerInstanceAndChangesWhilePlaying(t *testing.T) {
 		synctest.Wait()
 
 		got := levels(p.Live()[0])
-		if got[0] != 500 || got[499] != 200 {
-			t.Errorf("levels first %d, last %d; want 500 at 50 %%, then 200 at 20 %%", got[0], got[499])
+		// Volume is in decibels: 100 % is full scale, each percent less
+		// is 0.5 dB quieter. 1000 at −25 dB is 56; at −40 dB, 10.
+		if got[0] != 56 || got[499] != 10 {
+			t.Errorf("levels first %d, last %d; want 56 at 50 %%, then 10 at 20 %%", got[0], got[499])
+		}
+		m.SetVolume(7, 0)
+		m.SetVolume(8, 100) // another Instance's volume doesn't matter
+		if err := m.Play(7, track); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		// Mid-track, past the frames made before the change.
+		if got := levels(p.Live()[0]); got[len(got)-100] != 0 {
+			t.Errorf("level at 0 %% = %d, want silence", got[len(got)-100])
 		}
 	})
 }
