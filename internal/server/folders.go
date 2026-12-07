@@ -56,8 +56,8 @@ func (o *optionalID) UnmarshalJSON(b []byte) error {
 }
 
 // maxNameRunes bounds a folder's name and a Track's title, artist and
-// album as people type them.
-const maxNameRunes = 255
+// album as people type them, as long as a tag read from a file.
+const maxNameRunes = maxTagRunes
 
 // cleanName trims a name people typed and reports whether it is usable:
 // not blank, valid UTF-8 and not overly long.
@@ -101,7 +101,7 @@ func (a *api) createFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	f, err := a.o.Store.CreateFolder(r.Context(), name, e.ParentID.id, time.Now())
-	if !folderChanged(w, r, "create folder", err) {
+	if !folderError(w, r, "create folder", err) {
 		return
 	}
 	slog.InfoContext(r.Context(), "folder created", "folder_id", f.ID, "by", c.user.ID)
@@ -124,12 +124,12 @@ func (a *api) editFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 			writeError(w, http.StatusBadRequest, badFolderName)
 			return
 		}
-		if !folderChanged(w, r, "rename folder", a.o.Store.RenameFolder(r.Context(), id, name)) {
+		if !folderError(w, r, "rename folder", a.o.Store.RenameFolder(r.Context(), id, name)) {
 			return
 		}
 	}
 	if e.ParentID.set {
-		if !folderChanged(w, r, "move folder", a.o.Store.MoveFolder(r.Context(), id, e.ParentID.id)) {
+		if !folderError(w, r, "move folder", a.o.Store.MoveFolder(r.Context(), id, e.ParentID.id)) {
 			return
 		}
 	}
@@ -144,7 +144,7 @@ func (a *api) editFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 // folder returns the folder with that ID, or answers 404.
 func (a *api) folder(w http.ResponseWriter, r *http.Request, id int64) (store.Folder, bool) {
 	f, err := a.o.Store.Folder(r.Context(), id)
-	if !folderChanged(w, r, "look up folder", err) {
+	if !folderError(w, r, "look up folder", err) {
 		return store.Folder{}, false
 	}
 	return f, true
@@ -155,16 +155,16 @@ func (a *api) deleteFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
-	if !folderChanged(w, r, "delete folder", a.o.Store.DeleteFolder(r.Context(), id)) {
+	if !folderError(w, r, "delete folder", a.o.Store.DeleteFolder(r.Context(), id)) {
 		return
 	}
 	slog.InfoContext(r.Context(), "folder deleted", "folder_id", id, "by", c.user.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// folderChanged reports whether a change to a folder succeeded, and
+// folderError reports whether an operation on a folder succeeded, and
 // otherwise answers for err.
-func folderChanged(w http.ResponseWriter, r *http.Request, what string, err error) bool {
+func folderError(w http.ResponseWriter, r *http.Request, what string, err error) bool {
 	switch {
 	case err == nil:
 		return true

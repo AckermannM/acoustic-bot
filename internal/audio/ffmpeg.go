@@ -243,7 +243,10 @@ const maxCoverBytes = 16 << 20
 // image file it was stored as (usually JPEG or PNG).
 func Cover(ctx context.Context, path string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-		"-i", "file:"+path, "-map", "0:v:0", "-an", "-c:v", "copy", "-frames:v", "1",
+		"-i", "file:"+path,
+		// Video streams minus those that aren't attached pictures: the
+		// cover art, never a music video.
+		"-map", "0:v", "-map", "-0:V", "-an", "-c:v", "copy", "-frames:v", "1",
 		"-f", "image2pipe", "pipe:1")
 	stderr := &tailBuffer{}
 	cmd.Stderr = stderr

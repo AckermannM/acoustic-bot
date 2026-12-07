@@ -186,6 +186,11 @@ func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, folder
 		return store.Track{}, false
 	}
 	t, err := a.o.Store.CreateTrack(r.Context(), staged.Hash, folder, meta, c.user.ID, time.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		// The folder was deleted since the upload began.
+		writeError(w, http.StatusNotFound, "No such folder.")
+		return store.Track{}, false
+	}
 	if err != nil {
 		internalError(w, r, "create Track", err)
 		return store.Track{}, false

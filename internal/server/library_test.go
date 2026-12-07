@@ -198,8 +198,8 @@ func TestOrganisingFoldersNeedsItsPermission(t *testing.T) {
 
 func TestMetadataEditsGoToTheDatabaseNotTheBlob(t *testing.T) {
 	h := newHost(t)
-	const song = "tags:Wrong Title|Wrong Band|Wrong Album"
-	_, got, _ := h.owner.upload(upload{"a.flac", song})
+	const audio = "tags:Wrong Title|Wrong Band|Wrong Album"
+	_, got, _ := h.owner.upload(upload{"a.flac", audio})
 	path := fmt.Sprintf("/api/v1/tracks/%d", got[0].ID)
 
 	res := h.owner.do(http.MethodPatch, path, `{"title":" Right Title ","artist":"Right Band","album":""}`)
@@ -212,8 +212,8 @@ func TestMetadataEditsGoToTheDatabaseNotTheBlob(t *testing.T) {
 	if l := h.tracks()[0]; l.Title != "Right Title" || l.Artist != "Right Band" {
 		t.Errorf("listed Track = %+v, want the edit kept", l)
 	}
-	b, err := os.ReadFile(filepath.Join(h.blobs, sha(song)))
-	if err != nil || string(b) != song {
+	b, err := os.ReadFile(filepath.Join(h.blobs, sha(audio)))
+	if err != nil || string(b) != audio {
 		t.Errorf("blob = %q, %v; want it unchanged", b, err)
 	}
 
