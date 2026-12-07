@@ -24,6 +24,9 @@ type Player interface {
 // queueListMax is how many Queue items !queue lists.
 const queueListMax = 10
 
+// searchMax is how many Tracks !search lists.
+const searchMax = 10
+
 // playback returns the playback commands, with SinusBot's names and
 // aliases (PRD 4.6).
 func (r *Router) playback() []Command {
@@ -41,6 +44,8 @@ func (r *Router) playback() []Command {
 		{Name: "vol", Args: "[0-100]", Summary: "show or set the volume",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.volume},
 		{Name: "playing", Summary: "show what is playing", Run: r.playing},
+		{Name: "search", Args: "<words>", Summary: "find Tracks in the Library by title, artist or album",
+			Needs: []access.Permission{access.LibraryView, access.QueueAdd}, Run: r.search},
 	}
 }
 
@@ -176,6 +181,35 @@ func (r *Router) playing(c Call) string {
 		msg += fmt.Sprintf(" %d in the Queue.", n)
 	}
 	return msg
+}
+
+// search lists the Tracks with every word of the arguments in their
+// title, artist or album, with the IDs to queue them by.
+func (r *Router) search(c Call) string {
+	prefix := c.Prefix()
+	if c.Args == "" {
+		return fmt.Sprintf("Send %ssearch and words from a title, artist or album, such as %ssearch blue monday.", prefix, prefix)
+	}
+	found, err := r.o.Store.SearchTracks(c.Ctx, c.Args, searchMax+1)
+	if err != nil {
+		r.log.Error("chat: search Tracks", "err", err)
+		return internalErrorReply
+	}
+	if len(found) == 0 {
+		return fmt.Sprintf("No Track matches %q.", c.Args)
+	}
+	var b strings.Builder
+	b.WriteString("Found:")
+	for _, t := range found[:min(len(found), searchMax)] {
+		fmt.Fprintf(&b, "\n#%d %s", t.ID, instance.NewTrack(t, "").Name())
+	}
+	if len(found) > searchMax {
+		b.WriteString("\n… and more. Add words to narrow it down.")
+	}
+	if c.Permissions.Has(access.QueueAdd) {
+		fmt.Fprintf(&b, "\nQueue one with %sq #ID.", prefix)
+	}
+	return b.String()
 }
 
 func (r *Router) playerError(what string, err error) string {

@@ -56,7 +56,7 @@ func newDJ(t *testing.T, guests ...access.Permission) (*bot, *player) {
 	b := newBot(t, "!")
 	ctx := t.Context()
 	for _, m := range []store.TrackMeta{{Title: "Blue Monday", Artist: "New Order"}, {Title: "Ceremony", Artist: "New Order"}} {
-		if _, err := b.db.CreateTrack(ctx, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", m, b.owner.ID, now); err != nil {
+		if _, err := b.db.CreateTrack(ctx, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 0, m, b.owner.ID, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -187,5 +187,39 @@ func TestAGuestMayOnlyAskWhatIsPlaying(t *testing.T) {
 	}
 	if got := b.r.Handle(t.Context(), b.in.ID, voice.Message{Text: "!next", From: stranger}); !strings.Contains(got, "may not") {
 		t.Errorf("a Guest's !next in the channel = %q, want a refusal", got)
+	}
+}
+
+func TestSearchListsMatchingTracksToQueueByID(t *testing.T) {
+	b, p := newDJ(t, access.QueueAdd)
+
+	got := b.say(stranger, "!search new order")
+	if !strings.Contains(got, "#1 New Order – Blue Monday") || !strings.Contains(got, "#2 New Order – Ceremony") {
+		t.Errorf("!search = %q, want both Tracks with their IDs", got)
+	}
+	if !strings.Contains(got, "!q #") {
+		t.Errorf("!search = %q, want it to say how to queue a result", got)
+	}
+	if got := b.say(stranger, "!search order monday"); strings.Contains(got, "Ceremony") || !strings.Contains(got, "Blue Monday") {
+		t.Errorf("!search with two words = %q, want only Blue Monday", got)
+	}
+	if got := b.say(stranger, "!search polka"); !strings.Contains(got, "No Track") {
+		t.Errorf("!search without results = %q", got)
+	}
+	if got := b.say(stranger, "!search"); !strings.Contains(got, "!search") {
+		t.Errorf("!search without words = %q, want its usage", got)
+	}
+
+	// A result is queued by its ID.
+	b.say(stranger, "!q #2")
+	if p.playing == nil || p.playing.Title != "Ceremony" {
+		t.Errorf("after !q #2: playing %+v, want Ceremony", p.playing)
+	}
+}
+
+func TestSearchNeedsToSeeTheLibraryOrQueue(t *testing.T) {
+	b, _ := newDJ(t, access.PlaybackControl)
+	if got := b.say(stranger, "!search order"); !strings.Contains(got, "may not") {
+		t.Errorf("!search without queue add or library view = %q, want a refusal", got)
 	}
 }

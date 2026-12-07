@@ -1,23 +1,40 @@
 <script lang="ts">
-  // The Library: its Tracks, uploading more, and playing and queueing them
-  // on the Instance picked in the sidebar. Audio never plays or downloads
-  // in the browser: it leaves the Host only into voice channels.
+  // The Library: its folders and Tracks, uploading more, searching, fixing
+  // metadata, and playing and queueing Tracks on the Instance picked in the
+  // sidebar. Audio never plays or downloads in the browser: it leaves the
+  // Host only into voice channels.
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import FolderIcon from "@lucide/svelte/icons/folder";
+  import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
+  import MusicIcon from "@lucide/svelte/icons/music";
   import PlayIcon from "@lucide/svelte/icons/play";
+  import SearchIcon from "@lucide/svelte/icons/search";
   import { toast } from "svelte-sonner";
   import { formatTime } from "$lib/utils";
+  import * as Breadcrumb from "$lib/components/ui/breadcrumb/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
+  import * as Dialog from "$lib/components/ui/dialog/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
+  import { Input } from "$lib/components/ui/input/index.js";
+  import { Label } from "$lib/components/ui/label/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
     connectInstance,
+    createFolder,
+    deleteFolder,
+    deleteTrack,
+    editFolder,
+    editTrack,
     enqueue,
     enqueueFront,
+    listFolders,
     listTracks,
     playOnInstance,
+    trackCoverUrl,
     uploadTracks,
+    type Folder,
     type Instance,
     type Track,
   } from "$lib/api";
@@ -31,6 +48,7 @@
   const can = (p: string) => permissions.includes(p);
 
   let tracks = $state<Track[]>([]);
+  let folders = $state<Folder[]>([]);
   let error = $state<string | null>(null);
   let uploading = $state(false);
   let input = $state<HTMLInputElement | null>(null);
@@ -41,12 +59,79 @@
 
   async function refresh() {
     try {
-      tracks = await listTracks();
+      [tracks, folders] = await Promise.all([listTracks(), listFolders()]);
     } catch (e) {
       show(e);
     }
+    await search();
   }
   refresh();
+
+  // --- Folders -------------------------------------------------------
+
+  /** The folder being looked at; null is the top of the Library. */
+  let folderId = $state<number | null>(null);
+
+  const folderById = $derived(new Map(folders.map((f) => [f.id, f])));
+
+  /** The folders from the top down to id, id included. */
+  function ancestry(id: number | null): Folder[] {
+    const out: Folder[] = [];
+    for (let f = id === null ? undefined : folderById.get(id); f; f = f.parentId === null ? undefined : folderById.get(f.parentId)) {
+      out.unshift(f);
+      if (out.length > folders.length) break; // a cycle can't happen, but never loop
+    }
+    return out;
+  }
+  const pathName = (id: number | null) =>
+    ["Library", ...ancestry(id).map((f) => f.name)].join(" / ");
+
+  // A folder deleted meanwhile drops back to the top.
+  $effect(() => {
+    if (folderId !== null && folders.length > 0 && !folderById.has(folderId)) folderId = null;
+  });
+
+  const crumbs = $derived(ancestry(folderId));
+  const subfolders = $derived(folders.filter((f) => f.parentId === folderId));
+
+  /** Whether folder id is f or inside it. */
+  function within(id: number | null, f: Folder) {
+    return ancestry(id).some((a) => a.id === f.id);
+  }
+
+  // --- Search --------------------------------------------------------
+
+  let query = $state("");
+  /** The Tracks found for the query, or null while not searching. */
+  let results = $state<Track[] | null>(null);
+  let searchRun = 0;
+
+  async function search() {
+    const q = query.trim();
+    const run = ++searchRun;
+    if (!q) {
+      results = null;
+      return;
+    }
+    try {
+      const found = await listTracks(q);
+      if (run === searchRun) results = found;
+    } catch (e) {
+      if (run === searchRun) show(e);
+    }
+  }
+
+  // Search as the User types, once they pause.
+  $effect(() => {
+    void query;
+    const timer = setTimeout(search, 250);
+    return () => clearTimeout(timer);
+  });
+
+  const searching = $derived(results !== null);
+  const shown = $derived(results ?? tracks.filter((t) => t.folderId === folderId));
+
+  // --- Uploads -------------------------------------------------------
 
   async function upload(e: SubmitEvent) {
     e.preventDefault();
@@ -54,9 +139,12 @@
     error = null;
     uploading = true;
     try {
-      await uploadTracks(chosen);
+      const added = await uploadTracks(chosen, folderId);
       if (input) input.value = "";
       chosen = null;
+      toast.success(added.length === 1 ? "1 Track added" : `${added.length} Tracks added`, {
+        description: pathName(folderId),
+      });
     } catch (e) {
       show(e);
     } finally {
@@ -64,6 +152,98 @@
     }
     await refresh();
   }
+
+  // --- Editing -------------------------------------------------------
+
+  const organise = $derived(can("library.folders"));
+  const mayEdit = (t: Track) =>
+    can("library.edit.any") || (can("library.edit.own") && t.addedBy?.id === userId);
+  const mayDelete = (t: Track) =>
+    can("library.delete.any") || (can("library.delete.own") && t.addedBy?.id === userId);
+
+  /** Runs a change to the Library, then shows it afresh; reports what went wrong. */
+  async function change(f: () => Promise<unknown>, done?: string) {
+    try {
+      await f();
+      if (done) toast.success(done);
+      await refresh();
+      return true;
+    } catch (e) {
+      toast.error(message(e));
+      return false;
+    }
+  }
+
+  // The Track whose details are being edited.
+  let editing = $state<{ track: Track; title: string; artist: string; album: string } | null>(null);
+
+  function startEdit(t: Track) {
+    editing = { track: t, title: t.title, artist: t.artist, album: t.album };
+  }
+
+  async function saveEdit(e: SubmitEvent) {
+    e.preventDefault();
+    const ed = editing;
+    if (!ed) return;
+    const { title, artist, album } = ed;
+    if (await change(() => editTrack(ed.track.id, { title, artist, album }))) editing = null;
+  }
+
+  async function removeTrack(t: Track) {
+    if (!window.confirm(`Delete "${trackName(t)}" from the Library? This can't be undone.`)) return;
+    await change(() => deleteTrack(t.id), "Track deleted");
+  }
+
+  // A folder being created (folder null) or renamed.
+  let naming = $state<{ folder: Folder | null; name: string } | null>(null);
+
+  async function saveName(e: SubmitEvent) {
+    e.preventDefault();
+    const n = naming;
+    if (!n) return;
+    const ok = await change(() =>
+      n.folder ? editFolder(n.folder.id, { name: n.name }) : createFolder(n.name, folderId),
+    );
+    if (ok) naming = null;
+  }
+
+  async function removeFolder(f: Folder) {
+    if (!window.confirm(`Delete the empty folder "${f.name}"?`)) return;
+    await change(() => deleteFolder(f.id), "Folder deleted");
+  }
+
+  // A Track or folder being moved, and the folder it goes to ("" for the
+  // top).
+  let moving = $state<{ track?: Track; folder?: Folder; to: string } | null>(null);
+
+  function startMove(item: { track?: Track; folder?: Folder }) {
+    const from = item.track?.folderId ?? item.folder?.parentId ?? null;
+    moving = { ...item, to: from === null ? "" : String(from) };
+  }
+
+  // Where the item being moved can go, as paths: a folder never into
+  // itself or its own subfolders.
+  const targets = $derived(
+    [
+      { value: "", label: "Library" },
+      ...folders
+        .filter((f) => !moving?.folder || !within(f.id, moving.folder))
+        .map((f) => ({ value: String(f.id), label: pathName(f.id) })),
+    ].sort((a, b) => a.label.localeCompare(b.label)),
+  );
+
+  async function saveMove(e: SubmitEvent) {
+    e.preventDefault();
+    const m = moving;
+    if (!m) return;
+    const to = m.to === "" ? null : Number(m.to);
+    const ok = await change(() =>
+      m.track ? editTrack(m.track.id, { folderId: to }) : editFolder(m.folder!.id, { parentId: to }),
+    );
+    if (ok) moving = null;
+  }
+
+  // --- Playing -------------------------------------------------------
 
   // What a row can do with its Track on the picked Instance, each with the
   // Permission it needs there, in menu order.
@@ -100,6 +280,12 @@
     offered.includes(playNow) ? playNow : offered.includes(addToQueue) ? addToQueue : null,
   );
   const connected = $derived(target?.status.state === "connected");
+  // Whether any row has a menu of things to do.
+  const actionable = $derived(
+    offered.length > 0 ||
+      organise ||
+      ["library.edit.own", "library.edit.any", "library.delete.own", "library.delete.any"].some(can),
+  );
 
   const trackName = (t: Track) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
 
@@ -168,13 +354,41 @@
     run(primary, t);
   }
 
+  // Cover art that failed to load shows the placeholder instead.
+  let brokenCovers = $state(new Set<number>());
+
   // ▶ and ⋯ show on hover and focus, and always on touch screens.
   const reveal =
     "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 group-data-[state=open]:opacity-100 pointer-coarse:opacity-100";
 </script>
 
+{#snippet trackItems(t: Track, Item: typeof DropdownMenu.Item, Separator: typeof DropdownMenu.Separator)}
+  {#each offered as a (a.label)}
+    <Item disabled={!connected} onSelect={() => run(a, t)}>{a.label}</Item>
+  {/each}
+  {#if offered.length > 0 && (mayEdit(t) || organise || mayDelete(t))}
+    <Separator />
+  {/if}
+  {#if mayEdit(t)}
+    <Item onSelect={() => startEdit(t)}>Edit details…</Item>
+  {/if}
+  {#if organise}
+    <Item onSelect={() => startMove({ track: t })}>Move to…</Item>
+  {/if}
+  {#if mayDelete(t)}
+    <Item variant="destructive" onSelect={() => removeTrack(t)}>Delete</Item>
+  {/if}
+{/snippet}
+
 <section class="grid gap-4">
-  <h1 class="text-xl font-semibold">Library</h1>
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h1 class="text-xl font-semibold">Library</h1>
+    <label class="relative w-full sm:w-72">
+      <span class="sr-only">Search the Library</span>
+      <SearchIcon class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input class="pl-8" type="search" placeholder="Search title, artist, album" bind:value={query} />
+    </label>
+  </div>
 
   {#if offered.length > 0 && instances.list && !connected}
     <div class="flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm" role="status">
@@ -195,33 +409,103 @@
     <p class="text-sm text-destructive" role="alert">{error}</p>
   {/if}
 
-  {#if can("library.add")}
-    <Card.Root>
-      <Card.Content>
-        <form class="flex flex-wrap items-end gap-2" onsubmit={upload}>
-          <label class="grid gap-1 text-sm">
-            Audio files
-            <input
-              bind:this={input}
-              bind:files={chosen}
-              class="text-sm file:mr-2 file:rounded-md file:border file:bg-background file:px-2 file:py-1"
-              type="file"
-              accept="audio/*"
-              multiple
-            />
-          </label>
-          <Button type="submit" size="sm" disabled={uploading || !chosen?.length}>
-            {uploading ? "Uploading…" : "Upload"}
-          </Button>
-        </form>
-      </Card.Content>
-    </Card.Root>
+  {#if searching}
+    <p class="text-sm text-muted-foreground" role="status">
+      {shown.length === 1 ? "1 Track" : `${shown.length} Tracks`} found in the whole Library.
+    </p>
+  {:else}
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <Breadcrumb.Root>
+        <Breadcrumb.List>
+          <Breadcrumb.Item>
+            {#if folderId === null}
+              <Breadcrumb.Page>Library</Breadcrumb.Page>
+            {:else}
+              <Breadcrumb.Link href="#library" onclick={(e) => { e.preventDefault(); folderId = null; }}>Library</Breadcrumb.Link>
+            {/if}
+          </Breadcrumb.Item>
+          {#each crumbs as f, n (f.id)}
+            <Breadcrumb.Separator />
+            <Breadcrumb.Item>
+              {#if n === crumbs.length - 1}
+                <Breadcrumb.Page>{f.name}</Breadcrumb.Page>
+              {:else}
+                <Breadcrumb.Link href="#library" onclick={(e) => { e.preventDefault(); folderId = f.id; }}>{f.name}</Breadcrumb.Link>
+              {/if}
+            </Breadcrumb.Item>
+          {/each}
+        </Breadcrumb.List>
+      </Breadcrumb.Root>
+      {#if organise}
+        <Button size="sm" variant="outline" onclick={() => (naming = { folder: null, name: "" })}>
+          <FolderPlusIcon />
+          New folder
+        </Button>
+      {/if}
+    </div>
+
+    {#if can("library.add")}
+      <Card.Root>
+        <Card.Content>
+          <form class="flex flex-wrap items-end gap-2" onsubmit={upload}>
+            <label class="grid gap-1 text-sm">
+              Audio files to add to {crumbs.at(-1)?.name ?? "the Library"}
+              <input
+                bind:this={input}
+                bind:files={chosen}
+                class="text-sm file:mr-2 file:rounded-md file:border file:bg-background file:px-2 file:py-1"
+                type="file"
+                accept="audio/*"
+                multiple
+              />
+            </label>
+            <Button type="submit" size="sm" disabled={uploading || !chosen?.length}>
+              {uploading ? "Uploading…" : "Upload"}
+            </Button>
+          </form>
+        </Card.Content>
+      </Card.Root>
+    {/if}
+
+    {#if subfolders.length > 0}
+      <ul class="grid gap-1 sm:grid-cols-2 lg:grid-cols-3" aria-label="Folders">
+        {#each subfolders as f (f.id)}
+          <li class="group flex items-center gap-1 rounded-md border pr-1 hover:bg-muted/50">
+            <button
+              type="button"
+              class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+              onclick={() => (folderId = f.id)}
+            >
+              <FolderIcon class="size-4 shrink-0 text-muted-foreground" />
+              <span class="truncate">{f.name}</span>
+            </button>
+            {#if organise}
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger>
+                  {#snippet child({ props })}
+                    <Button {...props} size="icon-xs" variant="ghost" class={reveal} aria-label="More for folder {f.name}">
+                      <EllipsisIcon />
+                    </Button>
+                  {/snippet}
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Content align="end">
+                  <DropdownMenu.Item onSelect={() => (naming = { folder: f, name: f.name })}>Rename…</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => startMove({ folder: f })}>Move to…</DropdownMenu.Item>
+                  <DropdownMenu.Item variant="destructive" onSelect={() => removeFolder(f)}>Delete</DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Root>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
 
-  {#if tracks.length === 0}
-    <p class="text-muted-foreground">No Tracks yet.</p>
+  {#if shown.length === 0}
+    <p class="text-muted-foreground">
+      {searching ? "No Track matches." : subfolders.length > 0 ? "No Tracks in this folder." : folderId === null ? "No Tracks yet." : "This folder is empty."}
+    </p>
   {:else}
-    {@const actionable = offered.length > 0}
     <div class="overflow-x-auto">
       <table class="w-full text-sm">
         <thead class="text-left text-muted-foreground">
@@ -229,9 +513,14 @@
             {#if primary}
               <th class="w-8 py-1"><span class="sr-only">{primary.label}</span></th>
             {/if}
+            <th class="w-10 py-1"><span class="sr-only">Cover</span></th>
             <th class="py-1 pr-4 font-normal">Title</th>
             <th class="py-1 pr-4 font-normal">Artist</th>
             <th class="py-1 pr-4 font-normal">Album</th>
+            {#if searching}
+              <th class="py-1 pr-4 font-normal">Folder</th>
+            {/if}
+            <th class="py-1 pr-4 font-normal">Added by</th>
             <th class="py-1 pr-4 text-right font-normal">Length</th>
             <th class="py-1 text-right font-normal">Plays</th>
             {#if actionable}
@@ -240,7 +529,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each tracks as t (t.id)}
+          {#each shown as t (t.id)}
             <ContextMenu.Root>
               <ContextMenu.Trigger
                 class={[
@@ -276,9 +565,39 @@
                         </Tooltip.Root>
                       </td>
                     {/if}
+                    <td class="py-1 pr-2">
+                      {#if t.hasCover && !brokenCovers.has(t.id)}
+                        <img
+                          src={trackCoverUrl(t.id)}
+                          alt=""
+                          loading="lazy"
+                          class="size-8 rounded object-cover"
+                          onerror={() => (brokenCovers = new Set(brokenCovers).add(t.id))}
+                        />
+                      {:else}
+                        <div class="grid size-8 place-items-center rounded bg-muted text-muted-foreground">
+                          <MusicIcon class="size-4" />
+                        </div>
+                      {/if}
+                    </td>
                     <td class="py-1 pr-4">{t.title}</td>
                     <td class="py-1 pr-4">{t.artist}</td>
                     <td class="py-1 pr-4">{t.album}</td>
+                    {#if searching}
+                      <td class="py-1 pr-4">
+                        <button
+                          type="button"
+                          class="text-left text-muted-foreground underline-offset-4 hover:underline"
+                          onclick={() => {
+                            folderId = t.folderId;
+                            query = "";
+                          }}
+                        >
+                          {t.folderId === null ? "Library" : (folderById.get(t.folderId)?.name ?? "")}
+                        </button>
+                      </td>
+                    {/if}
+                    <td class="py-1 pr-4 text-muted-foreground">{t.addedBy?.username ?? ""}</td>
                     <td class="py-1 pr-4 text-right tabular-nums">{t.durationMs ? formatTime(t.durationMs) : ""}</td>
                     <td class="py-1 text-right tabular-nums">{t.playCount}</td>
                     {#if actionable}
@@ -292,18 +611,13 @@
                                 variant="ghost"
                                 class={reveal}
                                 aria-label="More for {t.title}"
-                                disabled={!connected}
                               >
                                 <EllipsisIcon />
                               </Button>
                             {/snippet}
                           </DropdownMenu.Trigger>
                           <DropdownMenu.Content align="end">
-                            {#each offered as a (a.label)}
-                              <DropdownMenu.Item onSelect={() => run(a, t)}>
-                                {a.label}
-                              </DropdownMenu.Item>
-                            {/each}
+                            {@render trackItems(t, DropdownMenu.Item, DropdownMenu.Separator)}
                           </DropdownMenu.Content>
                         </DropdownMenu.Root>
                       </td>
@@ -312,11 +626,7 @@
                 {/snippet}
               </ContextMenu.Trigger>
               <ContextMenu.Content>
-                {#each offered as a (a.label)}
-                  <ContextMenu.Item disabled={!connected} onSelect={() => run(a, t)}>
-                    {a.label}
-                  </ContextMenu.Item>
-                {/each}
+                {@render trackItems(t, ContextMenu.Item, ContextMenu.Separator)}
                 {#if actionable}
                   <ContextMenu.Separator />
                 {/if}
@@ -329,3 +639,83 @@
     </div>
   {/if}
 </section>
+
+<Dialog.Root open={editing !== null} onOpenChange={(o) => !o && (editing = null)}>
+  <Dialog.Content>
+    {#if editing}
+      <form class="grid gap-4" onsubmit={saveEdit}>
+        <Dialog.Header>
+          <Dialog.Title>Edit details</Dialog.Title>
+          <Dialog.Description>Changes are kept in the Library; the uploaded file stays as it is.</Dialog.Description>
+        </Dialog.Header>
+        <div class="grid gap-2">
+          <Label for="track-title">Title</Label>
+          <Input id="track-title" required maxlength={255} bind:value={editing.title} />
+        </div>
+        <div class="grid gap-2">
+          <Label for="track-artist">Artist</Label>
+          <Input id="track-artist" maxlength={255} bind:value={editing.artist} />
+        </div>
+        <div class="grid gap-2">
+          <Label for="track-album">Album</Label>
+          <Input id="track-album" maxlength={255} bind:value={editing.album} />
+        </div>
+        <Dialog.Footer>
+          <Button type="button" variant="outline" onclick={() => (editing = null)}>Cancel</Button>
+          <Button type="submit">Save</Button>
+        </Dialog.Footer>
+      </form>
+    {/if}
+  </Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root open={naming !== null} onOpenChange={(o) => !o && (naming = null)}>
+  <Dialog.Content>
+    {#if naming}
+      <form class="grid gap-4" onsubmit={saveName}>
+        <Dialog.Header>
+          <Dialog.Title>{naming.folder ? "Rename folder" : "New folder"}</Dialog.Title>
+          {#if !naming.folder}
+            <Dialog.Description>In {pathName(folderId)}.</Dialog.Description>
+          {/if}
+        </Dialog.Header>
+        <div class="grid gap-2">
+          <Label for="folder-name">Name</Label>
+          <Input id="folder-name" required maxlength={255} bind:value={naming.name} />
+        </div>
+        <Dialog.Footer>
+          <Button type="button" variant="outline" onclick={() => (naming = null)}>Cancel</Button>
+          <Button type="submit">{naming.folder ? "Rename" : "Create"}</Button>
+        </Dialog.Footer>
+      </form>
+    {/if}
+  </Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root open={moving !== null} onOpenChange={(o) => !o && (moving = null)}>
+  <Dialog.Content>
+    {#if moving}
+      <form class="grid gap-4" onsubmit={saveMove}>
+        <Dialog.Header>
+          <Dialog.Title>Move {moving.track ? `"${moving.track.title}"` : `the folder "${moving.folder?.name}"`}</Dialog.Title>
+        </Dialog.Header>
+        <div class="grid gap-2">
+          <Label for="move-to">To</Label>
+          <select
+            id="move-to"
+            class="h-9 rounded-md border bg-background px-2 text-sm"
+            bind:value={moving.to}
+          >
+            {#each targets as o (o.value)}
+              <option value={o.value}>{o.label}</option>
+            {/each}
+          </select>
+        </div>
+        <Dialog.Footer>
+          <Button type="button" variant="outline" onclick={() => (moving = null)}>Cancel</Button>
+          <Button type="submit">Move</Button>
+        </Dialog.Footer>
+      </form>
+    {/if}
+  </Dialog.Content>
+</Dialog.Root>

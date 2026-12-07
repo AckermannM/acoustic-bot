@@ -166,13 +166,15 @@ type Info struct {
 	Artist   string
 	Album    string
 	Duration time.Duration
+	// HasCover reports whether the file has cover art, which Cover reads.
+	HasCover bool
 }
 
 // Probe reads an audio file's tags and length with ffprobe. A file without
 // an audio stream is ErrNotAudio.
 func Probe(ctx context.Context, path string) (Info, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe", "-hide_banner", "-loglevel", "error",
-		"-show_entries", "format=duration:format_tags:stream=codec_type:stream_tags",
+		"-show_entries", "format=duration:format_tags:stream=codec_type:stream_tags:stream_disposition=attached_pic",
 		"-of", "json", "file:"+path)
 	stderr := &tailBuffer{}
 	cmd.Stderr = stderr
@@ -189,8 +191,11 @@ func Probe(ctx context.Context, path string) (Info, error) {
 			Tags     map[string]string `json:"tags"`
 		} `json:"format"`
 		Streams []struct {
-			CodecType string            `json:"codec_type"`
-			Tags      map[string]string `json:"tags"`
+			CodecType   string            `json:"codec_type"`
+			Tags        map[string]string `json:"tags"`
+			Disposition struct {
+				AttachedPic int `json:"attached_pic"`
+			} `json:"disposition"`
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal(out, &probe); err != nil {
@@ -208,21 +213,70 @@ func Probe(ctx context.Context, path string) (Info, error) {
 		}
 	}
 	add(probe.Format.Tags)
-	hasAudio := false
+	hasAudio, hasCover := false, false
 	for _, s := range probe.Streams {
-		if s.CodecType == "audio" {
+		switch {
+		case s.CodecType == "audio":
 			hasAudio = true
 			add(s.Tags)
+		case s.CodecType == "video" && s.Disposition.AttachedPic == 1:
+			hasCover = true
 		}
 	}
 	if !hasAudio {
 		return Info{}, ErrNotAudio
 	}
-	info := Info{Title: tags["title"], Artist: tags["artist"], Album: tags["album"]}
+	info := Info{Title: tags["title"], Artist: tags["artist"], Album: tags["album"], HasCover: hasCover}
 	if secs, err := strconv.ParseFloat(probe.Format.Duration, 64); err == nil && secs > 0 {
 		info.Duration = time.Duration(secs * float64(time.Second))
 	}
 	return info, nil
+}
+
+// ErrNoCover is an audio file without cover art.
+var ErrNoCover = errors.New("no cover art")
+
+// maxCoverBytes bounds the cover art Cover reads.
+const maxCoverBytes = 16 << 20
+
+// Cover returns the cover art embedded in the audio file at path, as the
+// image file it was stored as (usually JPEG or PNG).
+func Cover(ctx context.Context, path string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+		"-i", "file:"+path, "-map", "0:v:0", "-an", "-c:v", "copy", "-frames:v", "1",
+		"-f", "image2pipe", "pipe:1")
+	stderr := &tailBuffer{}
+	cmd.Stderr = stderr
+	img := &cappedBuffer{max: maxCoverBytes}
+	cmd.Stdout = img
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if img.over {
+		return nil, fmt.Errorf("cover art is over %d MiB", maxCoverBytes>>20)
+	}
+	// Without a video stream FFmpeg fails on the -map; with one but no
+	// picture, it writes nothing.
+	if err != nil || img.Len() == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrNoCover, stderr)
+	}
+	return img.Bytes(), nil
+}
+
+// cappedBuffer is a buffer that refuses to grow past max bytes.
+type cappedBuffer struct {
+	bytes.Buffer
+	max  int
+	over bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > b.max {
+		b.over = true
+		return 0, errors.New("too much data")
+	}
+	return b.Buffer.Write(p)
 }
 
 // tailBuffer keeps the last bytes written to it, for error messages.

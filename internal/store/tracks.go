@@ -14,6 +14,8 @@ type TrackMeta struct {
 	Artist   string
 	Album    string
 	Duration time.Duration
+	// HasCover reports whether the blob has cover art.
+	HasCover bool
 }
 
 // Track is one playable piece of music in the Library.
@@ -23,52 +25,91 @@ type Track struct {
 	// store.
 	Blob string
 	TrackMeta
-	// AddedBy is the User who added it, 0 if that User is gone.
-	AddedBy   int64
-	CreatedAt time.Time
+	// Folder is the folder it is in, 0 at the top of the Library.
+	Folder int64
+	// AddedBy is the User who added it, 0 if that User is gone, and
+	// AddedByName their username.
+	AddedBy     int64
+	AddedByName string
+	CreatedAt   time.Time
 	// PlayCount is how often it has started playing, on any Instance.
 	PlayCount int64
 }
 
-const trackColumns = `id, blob, title, artist, album, duration_ms, added_by, created_at, play_count`
+// selectTracks selects Tracks with their adder's username, as scanTrack
+// reads them; t is the Track.
+const selectTracks = `SELECT t.id, t.blob, t.title, t.artist, t.album, t.duration_ms, t.has_cover,
+	ifnull(t.folder_id, 0), t.added_by, ifnull(u.username, ''), t.created_at, t.play_count
+	FROM tracks t LEFT JOIN users u ON u.id = t.added_by`
 
-// CreateTrack adds a Track on the blob with that hash.
-func (s *Store) CreateTrack(ctx context.Context, blob string, meta TrackMeta, addedBy int64, now time.Time) (Track, error) {
+// CreateTrack adds a Track on the blob with that hash, in folder, or at
+// the top of the Library for 0. A folder or User that doesn't exist is
+// ErrNotFound.
+func (s *Store) CreateTrack(ctx context.Context, blob string, folder int64, meta TrackMeta, addedBy int64, now time.Time) (Track, error) {
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO tracks (blob, title, artist, album, duration_ms, added_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		blob, meta.Title, meta.Artist, meta.Album, meta.Duration.Milliseconds(), addedBy, now.Unix())
+		INSERT INTO tracks (blob, folder_id, title, artist, album, duration_ms, has_cover, added_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		blob, nullID(folder), meta.Title, meta.Artist, meta.Album, meta.Duration.Milliseconds(), meta.HasCover,
+		addedBy, now.Unix())
 	if err != nil {
-		return Track{}, err
+		return Track{}, fkErr(err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		return Track{}, err
 	}
-	return Track{ID: id, Blob: blob, TrackMeta: meta, AddedBy: addedBy, CreatedAt: time.Unix(now.Unix(), 0)}, nil
+	return s.Track(ctx, id)
+}
+
+// TrackTags are a Track's metadata that people edit.
+type TrackTags struct {
+	Title  string
+	Artist string
+	Album  string
+}
+
+// SetTrackTags changes a Track's title, artist and album. Its blob stays
+// as it is.
+func (s *Store) SetTrackTags(ctx context.Context, id int64, tags TrackTags) error {
+	return one(s.db.ExecContext(ctx, `UPDATE tracks SET title = ?, artist = ?, album = ? WHERE id = ?`,
+		tags.Title, tags.Artist, tags.Album, id))
+}
+
+// MoveTrack moves a Track into folder, or to the top of the Library for 0.
+// A Track or folder that doesn't exist is ErrNotFound.
+func (s *Store) MoveTrack(ctx context.Context, id, folder int64) error {
+	return fkErr(one(s.db.ExecContext(ctx, `UPDATE tracks SET folder_id = ? WHERE id = ?`, nullID(folder), id)))
+}
+
+// DeleteTrack removes a Track and returns its blob, and whether another
+// Track still uses that blob.
+func (s *Store) DeleteTrack(ctx context.Context, id int64) (blob string, used bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `DELETE FROM tracks WHERE id = ? RETURNING blob`, id).Scan(&blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, ErrNotFound
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tracks WHERE blob = ?)`, blob).Scan(&used); err != nil {
+		return "", false, err
+	}
+	return blob, used, tx.Commit()
 }
 
 // Tracks returns every Track, oldest first.
 func (s *Store) Tracks(ctx context.Context) ([]Track, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+trackColumns+` FROM tracks ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Track{}
-	for rows.Next() {
-		t, err := scanTrack(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return s.queryTracks(ctx, ` ORDER BY t.id`)
 }
 
 // Track returns the Track with that ID.
 func (s *Store) Track(ctx context.Context, id int64) (Track, error) {
-	t, err := scanTrack(s.db.QueryRowContext(ctx, `SELECT `+trackColumns+` FROM tracks WHERE id = ?`, id))
+	t, err := scanTrack(s.db.QueryRowContext(ctx, selectTracks+` WHERE t.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Track{}, ErrNotFound
 	}
@@ -80,13 +121,27 @@ func (s *Store) CountPlay(ctx context.Context, id int64) error {
 	return one(s.db.ExecContext(ctx, `UPDATE tracks SET play_count = play_count + 1 WHERE id = ?`, id))
 }
 
-// SearchTracks returns up to limit Tracks whose title, artist or album
-// contains query, ignoring case (ASCII only), oldest first.
+// SearchTracks returns up to limit Tracks with every word of query in
+// their title, artist or album, ignoring case (ASCII only), oldest first.
+// A query without words finds nothing.
 func (s *Store) SearchTracks(ctx context.Context, query string, limit int) ([]Track, error) {
-	pattern := "%" + likeEscaper.Replace(query) + "%"
-	rows, err := s.db.QueryContext(ctx, `SELECT `+trackColumns+` FROM tracks
-		WHERE title LIKE ?1 ESCAPE '\' OR artist LIKE ?1 ESCAPE '\' OR album LIKE ?1 ESCAPE '\'
-		ORDER BY id LIMIT ?2`, pattern, limit)
+	words := strings.Fields(query)
+	if len(words) == 0 {
+		return []Track{}, nil
+	}
+	var where []string
+	var args []any
+	for _, w := range words {
+		where = append(where, `(t.title LIKE ? ESCAPE '\' OR t.artist LIKE ? ESCAPE '\' OR t.album LIKE ? ESCAPE '\')`)
+		pattern := "%" + likeEscaper.Replace(w) + "%"
+		args = append(args, pattern, pattern, pattern)
+	}
+	return s.queryTracks(ctx, ` WHERE `+strings.Join(where, " AND ")+` ORDER BY t.id LIMIT ?`, append(args, limit)...)
+}
+
+// queryTracks returns the Tracks selectTracks+rest selects.
+func (s *Store) queryTracks(ctx context.Context, rest string, args ...any) ([]Track, error) {
+	rows, err := s.db.QueryContext(ctx, selectTracks+rest, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +164,8 @@ func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 	var t Track
 	var durationMs, created int64
 	var addedBy sql.NullInt64
-	err := row.Scan(&t.ID, &t.Blob, &t.Title, &t.Artist, &t.Album, &durationMs, &addedBy, &created, &t.PlayCount)
+	err := row.Scan(&t.ID, &t.Blob, &t.Title, &t.Artist, &t.Album, &durationMs, &t.HasCover,
+		&t.Folder, &addedBy, &t.AddedByName, &created, &t.PlayCount)
 	if err != nil {
 		return Track{}, err
 	}

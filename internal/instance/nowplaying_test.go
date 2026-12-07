@@ -39,7 +39,7 @@ func newLibrary(t *testing.T, set store.InstanceSettings) *library {
 	}
 	l := &library{db: db, in: in}
 	for _, m := range []store.TrackMeta{{Title: "Blue Monday", Artist: "New Order"}, {Title: "Untitled"}} {
-		st, err := db.CreateTrack(ctx, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", m, u.ID, now)
+		st, err := db.CreateTrack(ctx, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 0, m, u.ID, now)
 		if err != nil {
 			t.Fatal(err)
 		}

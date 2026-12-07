@@ -15,7 +15,7 @@ func addTrack(t *testing.T, s *store.Store, title, artist string) store.Track {
 			t.Fatal(err)
 		}
 	}
-	tr, err := s.CreateTrack(t.Context(), sha64, store.TrackMeta{Title: title, Artist: artist, Duration: time.Minute}, u.ID, now)
+	tr, err := s.CreateTrack(t.Context(), sha64, 0, store.TrackMeta{Title: title, Artist: artist, Duration: time.Minute}, u.ID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +74,12 @@ func TestTracksAreFoundByTitleOrArtist(t *testing.T) {
 	}
 	if got := titles("_"); len(got) != 1 {
 		t.Errorf("_ = %v, want only the artist with an underscore", got)
+	}
+	// Every word must match, in any field and any order.
+	if got := titles("order  monday"); len(got) != 1 || got[0] != "Blue Monday" {
+		t.Errorf("two words = %v, want only Blue Monday", got)
+	}
+	if got := titles("  "); len(got) != 0 {
+		t.Errorf("blank query = %v, want nothing", got)
 	}
 }
