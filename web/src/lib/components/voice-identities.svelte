@@ -74,8 +74,6 @@
 </script>
 
 <section class="grid gap-4">
-  <h2 class="text-lg font-semibold">Voice identities</h2>
-
   {#if error}
     <p class="text-sm text-destructive" role="alert">{error}</p>
   {/if}

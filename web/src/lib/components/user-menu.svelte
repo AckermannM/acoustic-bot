@@ -15,8 +15,7 @@
 <DropdownMenu.Root>
   <DropdownMenu.Trigger class={buttonVariants({ variant: "ghost", size: "sm" })}>
     <UserIcon />
-    <span class="hidden sm:inline">{username}</span>
-    <span class="sr-only sm:hidden">{username}</span>
+    <span class="max-sm:sr-only">{username}</span>
   </DropdownMenu.Trigger>
   <DropdownMenu.Content align="end">
     <DropdownMenu.Item onSelect={onProfile}>

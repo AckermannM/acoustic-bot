@@ -1,6 +1,7 @@
 <script lang="ts">
   // The Library: its Tracks, and uploading more. There is no playback or
   // download here: audio leaves the Host only into voice channels.
+  import { formatTime } from "$lib/utils";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import { listTracks, uploadTracks, type Track } from "$lib/api";
@@ -44,11 +45,6 @@
     await refresh();
   }
 
-  function duration(ms: number) {
-    if (!ms) return "";
-    const s = Math.round(ms / 1000);
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-  }
 </script>
 
 <section class="grid gap-4">
@@ -101,7 +97,7 @@
               <td class="py-1 pr-4">{t.title}</td>
               <td class="py-1 pr-4">{t.artist}</td>
               <td class="py-1 pr-4">{t.album}</td>
-              <td class="py-1 pr-4 text-right tabular-nums">{duration(t.durationMs)}</td>
+              <td class="py-1 pr-4 text-right tabular-nums">{t.durationMs ? formatTime(t.durationMs) : ""}</td>
               <td class="py-1 text-right tabular-nums">{t.playCount}</td>
             </tr>
           {/each}

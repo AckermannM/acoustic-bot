@@ -47,7 +47,8 @@ type Status struct {
 	Queue []QueueItem `json:"queue"`
 	// Position is how far into Playing the Instance was at PositionAt,
 	// in ms; 0 while nothing plays. While the Instance is connected and
-	// not paused, it moves on in real time from there.
+	// not paused, it moves on in real time from there. PositionAt may be
+	// a moment ahead, when the Track's audio starts.
 	Position   int64     `json:"position"`
 	PositionAt time.Time `json:"positionAt"`
 	// Paused is whether playback holds still by request.
@@ -759,7 +760,12 @@ func (r *run) getStatus() Status {
 	if r.player != nil {
 		if t, ok := r.player.Playing().(Track); ok {
 			st.Playing = &t
-			st.Position = r.player.Position().Milliseconds()
+			pos := r.player.Position()
+			if pos < 0 {
+				// The Track starts reaching the Voice server shortly.
+				st.PositionAt, pos = st.PositionAt.Add(-pos), 0
+			}
+			st.Position = pos.Milliseconds()
 			st.Duration = t.Duration.Milliseconds()
 		}
 	}

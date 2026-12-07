@@ -4,13 +4,14 @@
   // timeline moves on from there by itself, and snaps to each new report.
   import { onDestroy } from "svelte";
   import type { Instance } from "$lib/api";
+  import { formatTime } from "$lib/utils";
 
   let { status }: { status: Instance["status"] } = $props();
 
   const moving = $derived(status.playing !== null && status.state === "connected" && !status.paused);
-  // When the reported position was measured, by this browser's clock; a
-  // Host clock ahead of it counts from now.
-  const measured = $derived(Math.min(Date.parse(status.positionAt) || Date.now(), Date.now()));
+  // When playback was at the reported position. It may be a moment ahead,
+  // when the audio of a new Track is about to start; until then it holds.
+  const measured = $derived(Date.parse(status.positionAt) || Date.now());
 
   let now = $state(Date.now());
   let frame = 0;
@@ -30,31 +31,26 @@
     const at = status.position + (moving ? Math.max(now - measured, 0) : 0);
     return status.duration > 0 ? Math.min(at, status.duration) : at;
   });
-
-  function format(ms: number) {
-    const s = Math.floor(ms / 1000);
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const ss = String(s % 60).padStart(2, "0");
-    return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
-  }
+  const total = $derived(status.playing && status.duration > 0 ? status.duration : null);
 </script>
 
 <div class="flex w-full items-center gap-2 text-xs text-muted-foreground tabular-nums">
-  <span class="w-12 text-right">{status.playing ? format(elapsed) : "–:––"}</span>
+  <span class="w-12 text-right">{formatTime(status.playing ? elapsed : null)}</span>
   <div
     class="h-1 flex-1 overflow-hidden rounded-full bg-muted"
     role="progressbar"
-    aria-label="Position in the Track"
+    aria-label="Position in what plays"
     aria-valuemin={0}
-    aria-valuemax={status.duration || undefined}
+    aria-valuemax={total ?? undefined}
     aria-valuenow={status.playing ? elapsed : undefined}
-    aria-valuetext={status.playing ? `${format(elapsed)} of ${status.duration ? format(status.duration) : "unknown"}` : "Nothing playing"}
+    aria-valuetext={status.playing
+      ? `${formatTime(elapsed)} of ${total === null ? "unknown" : formatTime(total)}`
+      : "Nothing playing"}
   >
     <div
       class="h-full bg-foreground/70"
-      style:width={status.duration > 0 ? `${(elapsed / status.duration) * 100}%` : "0%"}
+      style:width={total === null ? "0%" : `${(elapsed / total) * 100}%`}
     ></div>
   </div>
-  <span class="w-12">{status.playing && status.duration > 0 ? format(status.duration) : "–:––"}</span>
+  <span class="w-12">{formatTime(total)}</span>
 </div>

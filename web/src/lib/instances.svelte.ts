@@ -1,7 +1,15 @@
 // The Host's Instances as the web UI knows them, kept current through the
 // Host's live events without polling, and the Instance the User picked in
 // the header: the one the page and the player bar show.
-import { listInstances, watchEvents, type Instance } from "$lib/api";
+import { listInstances, watchEvents, type Instance, type InstanceState } from "$lib/api";
+
+/** The colour of the dot that shows an Instance's state. */
+export const stateDot: Record<InstanceState, string> = {
+  disconnected: "bg-muted-foreground",
+  connecting: "bg-yellow-500",
+  connected: "bg-green-500",
+  reconnecting: "bg-yellow-500",
+};
 
 const selectedKey = "acoustic-bot.instance";
 

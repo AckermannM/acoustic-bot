@@ -4,8 +4,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import { buttonVariants } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
-  import type { InstanceState } from "$lib/api";
-  import type { Instances } from "$lib/instances.svelte";
+  import { stateDot, type Instances } from "$lib/instances.svelte";
 
   let {
     instances,
@@ -13,12 +12,6 @@
     onCreate,
   }: { instances: Instances; canCreate: boolean; onCreate: () => void } = $props();
 
-  const stateDot: Record<InstanceState, string> = {
-    disconnected: "bg-muted-foreground",
-    connecting: "bg-yellow-500",
-    connected: "bg-green-500",
-    reconnecting: "bg-yellow-500",
-  };
 </script>
 
 <DropdownMenu.Root>

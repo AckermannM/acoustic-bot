@@ -27,7 +27,7 @@
     type Track,
   } from "$lib/api";
 
-  import type { Instances } from "$lib/instances.svelte";
+  import { stateDot, type Instances } from "$lib/instances.svelte";
 
   let {
     instances,
@@ -103,12 +103,6 @@
     connecting: "Connecting…",
     connected: "Connected",
     reconnecting: "Reconnecting…",
-  };
-  const stateDot: Record<InstanceState, string> = {
-    disconnected: "bg-muted-foreground",
-    connecting: "bg-yellow-500",
-    connected: "bg-green-500",
-    reconnecting: "bg-yellow-500",
   };
 </script>
 

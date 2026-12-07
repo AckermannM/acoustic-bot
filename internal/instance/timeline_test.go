@@ -15,16 +15,15 @@ import (
 func position(st instance.Status) time.Duration {
 	at := time.Duration(st.Position) * time.Millisecond
 	if !st.Paused && st.State == instance.Connected && st.Playing != nil {
-		at += time.Since(st.PositionAt)
+		at += max(time.Since(st.PositionAt), 0)
 	}
 	return at
 }
 
-// near reports whether got is within a few frames' time of want: the
-// audio in flight between the mixer and the Voice server.
+// near reports whether got is within a frame or two of want.
 func near(got, want time.Duration) bool {
 	d := got - want
-	return d > -400*time.Millisecond && d < 400*time.Millisecond
+	return d > -50*time.Millisecond && d < 50*time.Millisecond
 }
 
 func TestTheStatusSaysHowFarIntoTheTrackPlaybackIs(t *testing.T) {
@@ -82,12 +81,15 @@ func TestThePositionHoldsWhileReconnectingAndRestartsForTheNextTrack(t *testing.
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		if st := m.Status(7); st.Playing.ID != 43 || !near(position(st), 0) || st.Duration != 0 {
-			t.Errorf("the next Track: status = %+v, want it at 0 with an unknown duration", st)
+		start := m.Status(7)
+		if start.Playing.ID != 43 || start.Position != 0 || start.Duration != 0 {
+			t.Errorf("the next Track: status = %+v, want it at 0 with an unknown duration", start)
 		}
+		// The last of the Track before is still on its way to the Voice
+		// server; extrapolating from the first report allows for that.
 		time.Sleep(2 * time.Second)
-		if got := position(m.Status(7)); !near(got, 2*time.Second) {
-			t.Errorf("2 s into the next Track: position %v, want 2s", got)
+		if got, want := position(start), position(m.Status(7)); !near(got, want) || want < time.Second {
+			t.Errorf("2 s later: extrapolated %v, measured %v; want them to agree", got, want)
 		}
 	})
 }
