@@ -11,7 +11,7 @@ acoustic-bot is self-hosted and non-commercial. Some of its features sit against
 
 ## Development
 
-You need Go (see `go.mod`), Node (see `web/.nvmrc`) and pnpm. The pnpm version is pinned in `web/package.json`; `corepack enable` installs exactly that one.
+You need Go (see `go.mod`), Node (see `web/.nvmrc`) and pnpm. The pnpm version is pinned in `web/package.json`; `corepack enable` installs exactly that one (without it, `scripts/dev.sh` runs it through corepack).
 
 ```sh
 scripts/dev.sh                     # Host on :8080 (data in ./data) + web UI with hot reload on :5173
@@ -22,4 +22,4 @@ scripts/licence-audit.sh           # the CI licence audit
 scripts/image-smoke-test.sh IMAGE  # checks a built image
 ```
 
-`scripts/dev.sh` doesn't rebuild Go on changes: restart it after editing Go code. The web UI reloads by itself.
+The web UI reloads by itself; Go changes need a restart of the Host. Inside [herdr](https://herdr.dev), `scripts/dev.sh` opens an "acoustic-bot dev" tab with one shell pane for the Host and one for the web UI, so restarting the Host is Ctrl+C, Up, Enter in its pane. Elsewhere (or with `--no-herdr`) it runs both in the current terminal, and Ctrl+C stops both. `scripts/dev.sh backend` and `scripts/dev.sh frontend` run one half each.
