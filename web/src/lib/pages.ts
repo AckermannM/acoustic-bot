@@ -1,0 +1,34 @@
+// The pages of the web UI, as the sidebar lists them and the breadcrumbs
+// name them.
+import DiscIcon from "@lucide/svelte/icons/disc-3";
+import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
+import LibraryIcon from "@lucide/svelte/icons/library";
+import ShieldIcon from "@lucide/svelte/icons/shield";
+import UserIcon from "@lucide/svelte/icons/user";
+import UsersIcon from "@lucide/svelte/icons/users";
+
+export type Page = "instance" | "library" | "users" | "roles" | "account" | "voice";
+
+export type PageInfo = {
+  page: Page;
+  title: string;
+  /** The section it belongs to, the first breadcrumb. */
+  section: string;
+  icon: typeof DiscIcon;
+  /** The Host-wide Permission it needs, if any. */
+  needs?: string;
+};
+
+export const pages: PageInfo[] = [
+  { page: "instance", title: "Instance", section: "Music", icon: DiscIcon },
+  { page: "library", title: "Library", section: "Music", icon: LibraryIcon, needs: "library.view" },
+  { page: "users", title: "Users", section: "Administration", icon: UsersIcon, needs: "users.manage" },
+  { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
+  { page: "account", title: "Account", section: "Profile", icon: UserIcon },
+  { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },
+];
+
+/** The pages under the User's own menu. */
+export const profilePages = pages.filter((p) => p.section === "Profile");
+
+export const pageInfo = (p: Page) => pages.find((x) => x.page === p) ?? pages[0];

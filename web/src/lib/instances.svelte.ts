@@ -1,0 +1,81 @@
+// The Host's Instances as the web UI knows them, kept current through the
+// Host's live events without polling, and the Instance the User picked in
+// the header: the one the page and the player bar show.
+import { listInstances, watchEvents, type Instance, type InstanceState } from "$lib/api";
+
+/** The colour of the dot that shows an Instance's state. */
+export const stateDot: Record<InstanceState, string> = {
+  disconnected: "bg-muted-foreground",
+  connecting: "bg-yellow-500",
+  connected: "bg-green-500",
+  reconnecting: "bg-yellow-500",
+};
+
+const selectedKey = "acoustic-bot.instance";
+
+function loadSelected(): number | null {
+  try {
+    const v = Number(localStorage.getItem(selectedKey));
+    return Number.isInteger(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export class Instances {
+  /** Every Instance the User sees, by ID; null until loaded. */
+  list = $state<Instance[] | null>(null);
+  /** Whether live events arrive; without them the list may be out of date. */
+  live = $state(true);
+  error = $state<string | null>(null);
+  /** Whether the form for a new Instance is open. */
+  creating = $state(false);
+  #picked = $state<number | null>(loadSelected());
+
+  /** The picked Instance, or the first one when none is picked or it is gone. */
+  selected = $derived(
+    this.list?.find((i) => i.id === this.#picked) ?? this.list?.[0] ?? null,
+  );
+
+  select(id: number) {
+    this.#picked = id;
+    try {
+      localStorage.setItem(selectedKey, String(id));
+    } catch {
+      // not kept: the first Instance is picked next time
+    }
+  }
+
+  /** Puts i in the list, in place of the Instance it was. */
+  replace(i: Instance) {
+    const all = this.list ?? [];
+    this.list = all.some((x) => x.id === i.id)
+      ? all.map((x) => (x.id === i.id ? i : x))
+      : [...all, i].sort((a, b) => a.id - b.id);
+  }
+
+  remove(id: number) {
+    this.list = (this.list ?? []).filter((x) => x.id !== id);
+  }
+
+  /** Loads the Instances and follows the live events; returns a function that stops. */
+  watch() {
+    listInstances().then(
+      (l) => (this.list = l),
+      (e) => (this.error = e instanceof Error ? e.message : String(e)),
+    );
+    const stop = watchEvents(
+      (e) => {
+        if (e.type === "instances") this.list = e.instances;
+        else if (e.type === "instance") this.replace(e.instance);
+        else this.remove(e.id);
+      },
+      (l) => (this.live = l),
+    );
+    return () => {
+      stop();
+      this.list = null;
+      this.creating = false;
+    };
+  }
+}

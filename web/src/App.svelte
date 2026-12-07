@@ -6,8 +6,16 @@
   import Library from "$lib/components/library.svelte";
   import Users from "$lib/components/users.svelte";
   import Roles from "$lib/components/roles.svelte";
+  import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
-  import { Button } from "$lib/components/ui/button/index.js";
+  import AppSidebar from "$lib/components/app-sidebar.svelte";
+  import PlayerBar from "$lib/components/player-bar.svelte";
+  import { Toaster } from "$lib/components/ui/sonner/index.js";
+  import * as Breadcrumb from "$lib/components/ui/breadcrumb/index.js";
+  import * as Sidebar from "$lib/components/ui/sidebar/index.js";
+  import { Separator } from "$lib/components/ui/separator/index.js";
+  import { Instances as InstanceStore } from "$lib/instances.svelte";
+  import { pageInfo, type Page } from "$lib/pages";
   import {
     getAbout,
     getSession,
@@ -16,7 +24,6 @@
     signOut,
     type About,
     type Session,
-    type Track,
   } from "$lib/api";
 
   // Shown only while /api/v1/about is unreachable, so the source link
@@ -32,21 +39,26 @@
   // undefined while loading; null when signed out.
   let session = $state<Session | null | undefined>(undefined);
   let setupRequired = $state(false);
-  let tracks = $state<Track[]>([]);
 
-  // The pages the signed-in User may open; the first is the default.
-  type View = "music" | "users" | "roles" | "voice";
-  let view = $state<View>("music");
-  const views = $derived(
-    (
-      [
-        ["music", "Instances & Library", null],
-        ["users", "Users", "users.manage"],
-        ["roles", "Roles & Grants", "roles.manage"],
-        ["voice", "Voice identities", null],
-      ] as const
-    ).filter(([, , p]) => p === null || session?.permissions.includes(p)),
-  );
+  let page = $state<Page>("instance");
+  const may = (s: Session, p: Page) => {
+    const needs = pageInfo(p).needs;
+    return !needs || s.permissions.includes(needs);
+  };
+  // A page the User may no longer open falls back to the first.
+  const shown = $derived(session && may(session, page) ? page : "instance");
+  const info = $derived(pageInfo(shown));
+
+  // The Instances, followed live while someone is signed in.
+  const instances = new InstanceStore();
+  $effect(() => {
+    if (session) return instances.watch();
+  });
+
+  function newInstance() {
+    page = "instance";
+    instances.creating = true;
+  }
 
   async function loadSession() {
     const s = await getSession();
@@ -66,7 +78,7 @@
       await signOut();
       session = null;
       setupRequired = false;
-      view = "music";
+      page = "instance";
     } catch (e) {
       showError(e);
     }
@@ -74,65 +86,97 @@
 </script>
 
 <ModeWatcher />
+<Toaster />
 
-<div class="grid min-h-svh grid-rows-[auto_1fr_auto]">
-  <header class="flex items-center justify-between border-b px-4 py-2">
-    <span class="font-semibold">acoustic-bot</span>
-    <div class="flex items-center gap-2">
-      {#if session}
-        <span class="text-sm text-muted-foreground">{session.user.username}</span>
-        <Button variant="ghost" size="sm" onclick={doSignOut}>Sign out</Button>
-      {/if}
-      <ThemeMenu />
-    </div>
-  </header>
+{#if session}
+  <Sidebar.Provider>
+    <AppSidebar
+      {session}
+      {instances}
+      current={shown}
+      onOpen={(p) => (page = p)}
+      onCreateInstance={newInstance}
+      onSignOut={doSignOut}
+      {about}
+      sourceUrl={upstreamSourceUrl}
+    />
+    <Sidebar.Inset class="h-svh">
+      <div
+        class="flex h-12 shrink-0 items-center gap-2 border-b px-4 transition-[width,height] ease-linear"
+      >
+        <Sidebar.Trigger class="-ms-1" />
+        <Separator orientation="vertical" class="me-2 data-vertical:h-4 data-vertical:self-auto" />
+        <Breadcrumb.Root>
+          <Breadcrumb.List>
+            <Breadcrumb.Item class="hidden md:block">{info.section}</Breadcrumb.Item>
+            <Breadcrumb.Separator class="hidden md:block" />
+            {#if info.section === "Music" && instances.selected}
+              <Breadcrumb.Item class="hidden md:block">{instances.selected.name}</Breadcrumb.Item>
+              <Breadcrumb.Separator class="hidden md:block" />
+            {/if}
+            <Breadcrumb.Item>
+              <Breadcrumb.Page>{info.title}</Breadcrumb.Page>
+            </Breadcrumb.Item>
+          </Breadcrumb.List>
+        </Breadcrumb.Root>
+      </div>
 
-  <main class="mx-auto w-full max-w-5xl px-4 py-6">
-    {#if error}
-      <p class="text-destructive" role="alert">The Host isn't answering: {error}</p>
-    {:else if session === null}
-      <SignInForm setup={setupRequired} onSignedIn={(s) => (session = s)} />
-    {:else if session}
-      {#if views.length > 1}
-        <nav class="mb-6 flex flex-wrap gap-1" aria-label="Pages">
-          {#each views as [v, label] (v)}
-            <Button
-              size="sm"
-              variant={view === v ? "secondary" : "ghost"}
-              aria-current={view === v ? "page" : undefined}
-              onclick={() => (view = v)}
-            >
-              {label}
-            </Button>
-          {/each}
-        </nav>
-      {/if}
-      {#if view === "users" && session.permissions.includes("users.manage")}
-        <Users {session} />
-      {:else if view === "roles" && session.permissions.includes("roles.manage")}
-        <Roles {session} onChanged={reloadSession} />
-      {:else if view === "voice"}
-        <VoiceIdentities />
-      {:else}
-        <div class="grid gap-10">
-          <Instances permissions={session.permissions} userId={session.user.id} {tracks} />
-          {#if session.permissions.includes("library.view")}
-            <Library permissions={session.permissions} bind:tracks />
+      <main class="min-h-0 flex-1 overflow-y-auto">
+        <div class="p-4">
+          {#if error}
+            <p class="text-destructive" role="alert">The Host isn't answering: {error}</p>
+          {:else if shown === "users"}
+            <Users {session} />
+          {:else if shown === "roles"}
+            <Roles {session} onChanged={reloadSession} />
+          {:else if shown === "account"}
+            <Account {session} onSignOut={doSignOut} />
+          {:else if shown === "voice"}
+            <VoiceIdentities />
+          {:else if shown === "library"}
+            <Library permissions={session.permissions} userId={session.user.id} {instances} />
+          {:else}
+            <Instances
+              {instances}
+              permissions={session.permissions}
+              userId={session.user.id}
+            />
           {/if}
         </div>
-      {/if}
-    {/if}
-  </main>
+      </main>
 
-  <footer class="flex flex-wrap items-center gap-2 border-t px-4 py-3 text-sm text-muted-foreground">
-    {#if about}
-      <span>{about.name} {about.version}</span>
-      <span aria-hidden="true">·</span>
-      <span>{about.licence}</span>
-      <span aria-hidden="true">·</span>
-      <a class="underline-offset-4 hover:underline" href={about.sourceUrl} rel="noopener noreferrer">Source code</a>
-    {:else if error}
-      <a class="underline-offset-4 hover:underline" href={upstreamSourceUrl} rel="noopener noreferrer">Source code</a>
-    {/if}
-  </footer>
-</div>
+      {#if instances.selected}
+        <footer class="shrink-0 border-t bg-background px-4 py-3">
+          <PlayerBar {instances} />
+        </footer>
+      {/if}
+    </Sidebar.Inset>
+  </Sidebar.Provider>
+{:else}
+  <div class="grid min-h-svh grid-rows-[auto_1fr_auto]">
+    <div class="flex items-center justify-between px-4 py-2">
+      <span class="font-semibold">acoustic-bot</span>
+      <ThemeMenu />
+    </div>
+    <main class="mx-auto w-full max-w-5xl px-4 py-6">
+      {#if error}
+        <p class="text-destructive" role="alert">The Host isn't answering: {error}</p>
+      {:else if session === null}
+        <SignInForm setup={setupRequired} onSignedIn={(s) => (session = s)} />
+      {/if}
+    </main>
+    <footer class="flex flex-wrap items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
+      {#if about}
+        <span>{about.name} {about.version}</span>
+        <span aria-hidden="true">·</span>
+        <span>{about.licence}</span>
+        <span aria-hidden="true">·</span>
+      {/if}
+      <a
+        class="underline-offset-4 hover:underline"
+        href={about?.sourceUrl ?? upstreamSourceUrl}
+        rel="noopener noreferrer">Source code</a
+      >
+    </footer>
+  </div>
+{/if}

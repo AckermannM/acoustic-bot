@@ -45,6 +45,16 @@ type Status struct {
 	Playing *Track `json:"playing"`
 	// Queue is what plays next, in order.
 	Queue []QueueItem `json:"queue"`
+	// Position is how far into Playing the Instance was at PositionAt,
+	// in ms; 0 while nothing plays. While the Instance is connected and
+	// not paused, it moves on in real time from there. PositionAt may be
+	// a moment ahead, when the Track's audio starts.
+	Position   int64     `json:"position"`
+	PositionAt time.Time `json:"positionAt"`
+	// Paused is whether playback holds still by request.
+	Paused bool `json:"paused"`
+	// Duration is how long Playing is, in ms; 0 when unknown or live.
+	Duration int64 `json:"duration"`
 }
 
 // Track is a Track as an Instance plays it.
@@ -54,12 +64,14 @@ type Track struct {
 	Artist string `json:"artist"`
 	// Path is the file the Track's audio is in.
 	Path string `json:"-"`
+	// Duration is how long the Library says the Track is; 0 if unknown.
+	Duration time.Duration `json:"-"`
 }
 
 // NewTrack is the Library's Track t, whose audio is in the file at path,
 // as an Instance plays it.
 func NewTrack(t store.Track, path string) Track {
-	return Track{ID: t.ID, Title: t.Title, Artist: t.Artist, Path: path}
+	return Track{ID: t.ID, Title: t.Title, Artist: t.Artist, Path: path, Duration: t.Duration}
 }
 
 // Name is how the Track is named in chat: "Artist – Title", or the title
@@ -744,9 +756,17 @@ func (r *run) getStatus() Status {
 		ch := r.session.Channel()
 		st.Channel = &ch
 	}
+	st.PositionAt = time.Now()
 	if r.player != nil {
 		if t, ok := r.player.Playing().(Track); ok {
 			st.Playing = &t
+			pos := r.player.Position()
+			if pos < 0 {
+				// The Track starts reaching the Voice server shortly.
+				st.PositionAt, pos = st.PositionAt.Add(-pos), 0
+			}
+			st.Position = pos.Milliseconds()
+			st.Duration = t.Duration.Milliseconds()
 		}
 	}
 	st.Queue = slices.Clone(r.queue)

@@ -256,3 +256,78 @@ func TestTheWebSocketTellsOfQueueChangesWithoutPolling(t *testing.T) {
 		}
 	}
 }
+
+type timeline struct {
+	Status struct {
+		Playing *struct {
+			ID int64 `json:"id"`
+		} `json:"playing"`
+		Position   *int64     `json:"position"`
+		PositionAt *time.Time `json:"positionAt"`
+		Paused     *bool      `json:"paused"`
+		Duration   *int64     `json:"duration"`
+	} `json:"status"`
+}
+
+func TestTheTimelineIsInTheStatusAndOnTheWebSocketWithoutATimer(t *testing.T) {
+	h := newHost(t)
+	id, base, tr := h.connectedWithTracks("A")
+	srv := httptest.NewServer(h.h)
+	t.Cleanup(srv.Close)
+	header := http.Header{"Cookie": {h.owner.cookie.String()}}
+	conn, res, err := websocket.Dial(t.Context(), srv.URL+"/api/v1/events", &websocket.DialOptions{HTTPHeader: header})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Body != nil {
+		res.Body.Close()
+	}
+	defer func() { _ = conn.CloseNow() }()
+	read := func(ctx context.Context) (struct {
+		Type     string   `json:"type"`
+		Instance timeline `json:"instance"`
+	}, error) {
+		var e struct {
+			Type     string   `json:"type"`
+			Instance timeline `json:"instance"`
+		}
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return e, err
+		}
+		return e, json.Unmarshal(data, &e)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := read(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	h.owner.do(http.MethodPost, base+"/play", trackJSON(tr["A"]))
+	for {
+		e, err := read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := e.Instance.Status
+		if st.Playing == nil {
+			continue
+		}
+		if st.Position == nil || st.PositionAt == nil || st.Paused == nil || *st.Paused || st.Duration == nil || *st.Duration != 3000 {
+			t.Errorf("event status = %+v, want a position, not paused, 3000 ms long", st)
+		}
+		break
+	}
+
+	time.Sleep(300 * time.Millisecond)
+	got := decodeAs[timeline](t, h.owner.do(http.MethodGet, fmt.Sprintf("/api/v1/instances/%d", id), "")).Status
+	if got.Position == nil || *got.Position <= 0 || got.PositionAt == nil || time.Since(*got.PositionAt) > time.Second || *got.Duration != 3000 {
+		t.Errorf("GET status = %+v, want a position measured just now, 3000 ms long", got)
+	}
+
+	quiet, stop := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	defer stop()
+	if e, err := read(quiet); err == nil {
+		t.Errorf("an event came while nothing changed: %+v", e)
+	}
+}

@@ -66,11 +66,15 @@ type Player struct {
 	once    sync.Once
 	wg      sync.WaitGroup
 
-	mu     sync.Mutex
-	src    io.ReadCloser
-	tag    any
-	tail   int
-	volume float64
+	mu   sync.Mutex
+	src  io.ReadCloser
+	tag  any
+	tail int
+	// srcFrames counts the frames mixed from src.
+	srcFrames int
+	// mixedFrames counts every frame mixed, silence included.
+	mixedFrames int
+	volume      float64
 	// wake has a token when a source was set while the mixer was idle.
 	wake chan struct{}
 	sink Sink
@@ -112,7 +116,7 @@ func NewPlayer(o PlayerOptions) *Player {
 func (p *Player) Play(src io.ReadCloser, tag any) {
 	p.mu.Lock()
 	old := p.src
-	p.src, p.tag, p.tail = src, tag, 0
+	p.src, p.tag, p.tail, p.srcFrames = src, tag, 0, 0
 	p.mu.Unlock()
 	if old != nil {
 		old.Close()
@@ -128,7 +132,7 @@ func (p *Player) Stop() {
 	p.mu.Lock()
 	src := p.src
 	if src != nil {
-		p.src, p.tag, p.tail = nil, nil, flushFrames
+		p.src, p.tag, p.tail, p.srcFrames = nil, nil, flushFrames, 0
 	}
 	p.mu.Unlock()
 	if src != nil {
@@ -141,6 +145,21 @@ func (p *Player) Playing() any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.tag
+}
+
+// Position returns how much of the source that plays now has been sent
+// to the Sink: the frames mixed from it, less those still on their way
+// through the encoder. It is negative while audio from before the source
+// is still on its way, by how much; it holds still while no Sink is
+// attached, and is 0 while nothing plays.
+func (p *Player) Position() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.src == nil {
+		return 0
+	}
+	inFlight := p.mixedFrames - p.stats.Sent - p.stats.Dropped
+	return time.Duration(p.srcFrames-inFlight) * FrameDuration
 }
 
 // SetVolume sets the gain, 0 to 1. It applies from the next frame the
@@ -245,6 +264,7 @@ func (p *Player) fill(buf []byte) bool {
 				return false
 			}
 			p.tail--
+			p.mixedFrames++
 			clear(buf)
 			return true
 		}
@@ -256,7 +276,13 @@ func (p *Player) fill(buf []byte) bool {
 		var ended any
 		if err != nil && !replaced {
 			ended = p.tag
-			p.src, p.tag, p.tail = nil, nil, flushFrames
+			p.src, p.tag, p.tail, p.srcFrames = nil, nil, flushFrames, 0
+		}
+		if !replaced && n > 0 {
+			p.mixedFrames++
+			if err == nil {
+				p.srcFrames++
+			}
 		}
 		p.mu.Unlock()
 		if ended != nil && p.onEnd != nil {
