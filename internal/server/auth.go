@@ -47,10 +47,10 @@ var (
 // requires asks for a session whose User holds any of ps on the Host.
 func requires(ps ...access.Permission) need { return need{signedIn: true, perms: ps} }
 
-// onInstance asks for a session whose User holds p on the Instance the
-// path's {id} names.
-func onInstance(p access.Permission) need {
-	return need{signedIn: true, perms: []access.Permission{p}, onInstance: true}
+// onInstance asks for a session whose User holds any of ps on the
+// Instance the path's {id} names.
+func onInstance(ps ...access.Permission) need {
+	return need{signedIn: true, perms: ps, onInstance: true}
 }
 
 func (n need) String() string {

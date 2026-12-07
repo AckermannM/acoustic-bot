@@ -181,6 +181,14 @@ func (s *session) Reply(ctx context.Context, m voice.Message, text string) error
 	return classify(s.c.SendPrivateMessage(ctx, teamspeak.ClientID(clid), text))
 }
 
+func (s *session) SendChannelMessage(ctx context.Context, text string) error {
+	return classify(s.c.SendChannelMessage(ctx, text))
+}
+
+func (s *session) SetDescription(ctx context.Context, text string) error {
+	return classify(s.c.EditClient(ctx, s.c.ClientID(), teamspeak.ClientEditOptions{Description: &text}))
+}
+
 func (s *session) Done() <-chan struct{} { return s.done }
 
 func (s *session) Err() error {

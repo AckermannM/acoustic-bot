@@ -23,6 +23,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ts3"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/web"
 )
 
@@ -81,11 +82,16 @@ func serve() error {
 		return err
 	}
 
-	commands := chat.New(chat.Options{Store: db, SourceURL: cfg.SourceURL, Log: log})
+	// The chat commands play on the Instances, which pass them their chat:
+	// commands is set before any Instance connects.
+	var commands *chat.Router
 	instances := instance.NewManager(instance.Options{
 		Platform: ts3.Platform{Log: log},
 		Log:      log,
-		Chat:     commands.Handle,
+		Store:    db,
+		Chat: func(ctx context.Context, id int64, m voice.Message) string {
+			return commands.Handle(ctx, id, m)
+		},
 		// An Instance that gave up, after a ban for example, stays
 		// disconnected after a restart too.
 		OnGiveUp: func(id int64, _ error) {
@@ -93,6 +99,13 @@ func serve() error {
 				log.Error("mark Instance disconnected", "instance", id, "err", err)
 			}
 		},
+	})
+	commands = chat.New(chat.Options{
+		Store:     db,
+		SourceURL: cfg.SourceURL,
+		Log:       log,
+		Player:    instances,
+		TrackPath: blobs.Path,
 	})
 	if err := resumeInstances(ctx, db, instances); err != nil {
 		return err

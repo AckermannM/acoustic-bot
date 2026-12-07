@@ -28,39 +28,46 @@ const disconnectTimeout = 10 * time.Second
 // identity's secret never leave the Host: the API says only whether a
 // password is set, and shows the identity's public UID.
 type instanceInfo struct {
-	ID                 int64           `json:"id"`
-	Name               string          `json:"name"`
-	Nickname           string          `json:"nickname"`
-	ServerAddress      string          `json:"serverAddress"`
-	HasServerPassword  bool            `json:"hasServerPassword"`
-	Channel            string          `json:"channel"`
-	ChannelID          string          `json:"channelId"`
-	HasChannelPassword bool            `json:"hasChannelPassword"`
-	Identity           string          `json:"identity"`
-	Connected          bool            `json:"connected"`
-	Volume             int             `json:"volume"`
-	CommandPrefix      string          `json:"commandPrefix"`
-	Status             instance.Status `json:"status"`
+	ID                 int64  `json:"id"`
+	Name               string `json:"name"`
+	Nickname           string `json:"nickname"`
+	ServerAddress      string `json:"serverAddress"`
+	HasServerPassword  bool   `json:"hasServerPassword"`
+	Channel            string `json:"channel"`
+	ChannelID          string `json:"channelId"`
+	HasChannelPassword bool   `json:"hasChannelPassword"`
+	Identity           string `json:"identity"`
+	Connected          bool   `json:"connected"`
+	Volume             int    `json:"volume"`
+	CommandPrefix      string `json:"commandPrefix"`
+	// NowPlayingInChat and NowPlayingInDescription say whether a Track
+	// that starts is announced in chat and shown in the Instance's
+	// description.
+	NowPlayingInChat        bool            `json:"nowPlayingInChat"`
+	NowPlayingInDescription bool            `json:"nowPlayingInDescription"`
+	Status                  instance.Status `json:"status"`
 	// Permissions are what the caller may do on this Instance.
 	Permissions []access.Permission `json:"permissions"`
 }
 
 func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 	return instanceInfo{
-		ID:                 in.ID,
-		Name:               in.Settings.Name,
-		Nickname:           in.Settings.Nickname,
-		ServerAddress:      in.Settings.ServerAddress,
-		HasServerPassword:  in.Settings.ServerPassword != "",
-		Channel:            in.Settings.Channel,
-		ChannelID:          in.Settings.ChannelID,
-		HasChannelPassword: in.Settings.ChannelPassword != "",
-		Identity:           in.Identity.Public,
-		Connected:          in.Connected,
-		Volume:             in.Volume,
-		CommandPrefix:      in.Settings.CommandPrefix,
-		Status:             a.o.Instances.Status(in.ID),
-		Permissions:        c.on(in).List(),
+		ID:                      in.ID,
+		Name:                    in.Settings.Name,
+		Nickname:                in.Settings.Nickname,
+		ServerAddress:           in.Settings.ServerAddress,
+		HasServerPassword:       in.Settings.ServerPassword != "",
+		Channel:                 in.Settings.Channel,
+		ChannelID:               in.Settings.ChannelID,
+		HasChannelPassword:      in.Settings.ChannelPassword != "",
+		Identity:                in.Identity.Public,
+		Connected:               in.Connected,
+		Volume:                  in.Volume,
+		CommandPrefix:           in.Settings.CommandPrefix,
+		NowPlayingInChat:        in.Settings.NowPlayingInChat,
+		NowPlayingInDescription: in.Settings.NowPlayingInDescription,
+		Status:                  a.o.Instances.Status(in.ID),
+		Permissions:             c.on(in).List(),
 	}
 }
 
@@ -75,6 +82,9 @@ type instanceEdit struct {
 	ChannelID       *string `json:"channelId"`
 	ChannelPassword *string `json:"channelPassword"`
 	CommandPrefix   *string `json:"commandPrefix"`
+
+	NowPlayingInChat        *bool `json:"nowPlayingInChat"`
+	NowPlayingInDescription *bool `json:"nowPlayingInDescription"`
 }
 
 func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
@@ -94,6 +104,12 @@ func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
 		if f.src != nil {
 			*f.dst = *f.src
 		}
+	}
+	if e.NowPlayingInChat != nil {
+		set.NowPlayingInChat = *e.NowPlayingInChat
+	}
+	if e.NowPlayingInDescription != nil {
+		set.NowPlayingInDescription = *e.NowPlayingInDescription
 	}
 	set.Name = strings.TrimSpace(set.Name)
 	set.Nickname = strings.TrimSpace(set.Nickname)
@@ -222,6 +238,7 @@ func (a *api) createInstance(w http.ResponseWriter, r *http.Request, c *caller) 
 		internalError(w, r, "create Instance", err)
 		return
 	}
+	a.o.Instances.Changed(in.ID)
 	writeJSON(w, http.StatusCreated, a.instanceInfo(in, c))
 }
 
@@ -247,6 +264,7 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	in.Settings = set
 	a.o.Instances.Reconfigure(in.ID, instance.Config(in))
+	a.o.Instances.Changed(in.ID)
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
@@ -268,6 +286,7 @@ func (a *api) deleteInstance(w http.ResponseWriter, r *http.Request, _ *caller) 
 		internalError(w, r, "delete Instance", err)
 		return
 	}
+	a.o.Instances.Changed(in.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -373,10 +392,6 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
-type playRequest struct {
-	TrackID int64 `json:"trackId"`
-}
-
 // playOnInstance plays a Track on the Instance now, in place of what plays.
 // While the Instance reconnects, the Track starts once it is back.
 func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -384,25 +399,11 @@ func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, c *caller) 
 	if !ok {
 		return
 	}
-	var req playRequest
-	if !readJSON(w, r, &req, "Send a JSON object with trackId.") {
+	t, ok := a.libraryTrack(w, r)
+	if !ok {
 		return
 	}
-	t, err := a.o.Store.Track(r.Context(), req.TrackID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "No such Track.")
-		return
-	}
-	if err != nil {
-		internalError(w, r, "look up Track", err)
-		return
-	}
-	path, err := a.o.Blobs.Path(t.Blob)
-	if err != nil {
-		internalError(w, r, "find the Track's audio", err)
-		return
-	}
-	err = a.o.Instances.Play(in.ID, instance.Track{ID: t.ID, Title: t.Title, Path: path})
+	err := a.o.Instances.Play(in.ID, t)
 	if errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
 		return

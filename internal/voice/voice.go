@@ -79,6 +79,11 @@ type Session interface {
 	// Reply answers m where it was sent: privately to its sender, or in
 	// the channel.
 	Reply(ctx context.Context, m Message, text string) error
+	// SendChannelMessage says text in the Session's channel.
+	SendChannelMessage(ctx context.Context, text string) error
+	// SetDescription sets the Session's own description on the Voice
+	// server; "" clears it.
+	SetDescription(ctx context.Context, text string) error
 }
 
 // Message is a chat message a Session received.

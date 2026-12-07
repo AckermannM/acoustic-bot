@@ -112,9 +112,11 @@ type Session struct {
 	ended        bool
 	disconnected bool
 
-	audio    audiotest.Sink
-	messages chan voice.Message
-	replies  []Reply
+	audio       audiotest.Sink
+	messages    chan voice.Message
+	replies     []Reply
+	said        []string
+	description string
 }
 
 // Reply is an answer a Session sent.
@@ -143,6 +145,40 @@ func (s *Session) Reply(_ context.Context, m voice.Message, text string) error {
 	}
 	s.replies = append(s.replies, Reply{To: m, Text: text})
 	return nil
+}
+
+func (s *Session) SendChannelMessage(_ context.Context, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return errors.New("voicetest: not connected")
+	}
+	s.said = append(s.said, text)
+	return nil
+}
+
+// Said returns what the Session said in its channel, other than replies.
+func (s *Session) Said() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.said...)
+}
+
+func (s *Session) SetDescription(_ context.Context, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return errors.New("voicetest: not connected")
+	}
+	s.description = text
+	return nil
+}
+
+// Description returns the Session's description.
+func (s *Session) Description() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.description
 }
 
 // Replies returns the answers the Session has sent.

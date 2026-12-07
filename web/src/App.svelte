@@ -115,7 +115,7 @@
         <VoiceIdentities />
       {:else}
         <div class="grid gap-10">
-          <Instances permissions={session.permissions} {tracks} />
+          <Instances permissions={session.permissions} userId={session.user.id} {tracks} />
           {#if session.permissions.includes("library.view")}
             <Library permissions={session.permissions} bind:tracks />
           {/if}

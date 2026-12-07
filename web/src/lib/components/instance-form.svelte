@@ -49,6 +49,8 @@
     channelId = id;
   }
   let commandPrefix = $state(initial?.commandPrefix ?? "!");
+  let nowPlayingInChat = $state(initial?.nowPlayingInChat ?? false);
+  let nowPlayingInDescription = $state(initial?.nowPlayingInDescription ?? false);
   let channelPassword = $state("");
   let clearChannelPassword = $state(false);
   let error = $state<string | null>(null);
@@ -74,6 +76,8 @@
       serverPassword: password(serverPassword, clearServerPassword),
       channelPassword: password(channelPassword, clearChannelPassword),
       commandPrefix,
+      nowPlayingInChat,
+      nowPlayingInDescription,
     };
     try {
       onSaved(await (initial ? editInstance(initial.id, s) : createInstance(s)));
@@ -178,6 +182,16 @@
       Chat commands start with it, such as {commandPrefix || "!"}help.
     </p>
   </div>
+  <fieldset class="grid gap-2">
+    <legend class="mb-2 text-sm font-medium">When a Track starts</legend>
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" bind:checked={nowPlayingInChat} /> Announce it in the channel's chat
+    </label>
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" bind:checked={nowPlayingInDescription} /> Show it in the Instance's
+      description on the Voice server
+    </label>
+  </fieldset>
   {#if error}
     <p class="text-sm text-destructive sm:col-span-2" role="alert">{error}</p>
   {/if}

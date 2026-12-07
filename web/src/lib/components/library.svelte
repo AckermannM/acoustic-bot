@@ -91,7 +91,8 @@
             <th class="py-1 pr-4 font-normal">Title</th>
             <th class="py-1 pr-4 font-normal">Artist</th>
             <th class="py-1 pr-4 font-normal">Album</th>
-            <th class="py-1 text-right font-normal">Length</th>
+            <th class="py-1 pr-4 text-right font-normal">Length</th>
+            <th class="py-1 text-right font-normal">Plays</th>
           </tr>
         </thead>
         <tbody>
@@ -100,7 +101,8 @@
               <td class="py-1 pr-4">{t.title}</td>
               <td class="py-1 pr-4">{t.artist}</td>
               <td class="py-1 pr-4">{t.album}</td>
-              <td class="py-1 text-right tabular-nums">{duration(t.durationMs)}</td>
+              <td class="py-1 pr-4 text-right tabular-nums">{duration(t.durationMs)}</td>
+              <td class="py-1 text-right tabular-nums">{t.playCount}</td>
             </tr>
           {/each}
         </tbody>

@@ -1,0 +1,216 @@
+package instance_test
+
+import (
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
+)
+
+func tr(id int64, title string) instance.Track {
+	return instance.Track{ID: id, Title: title, Path: "/blobs/" + title}
+}
+
+func item(t instance.Track, by int64) instance.QueueItem {
+	return instance.QueueItem{Track: t, AddedBy: by}
+}
+
+func mustEnqueue(t *testing.T, m *instance.Manager, id int64, it instance.QueueItem, front bool) {
+	t.Helper()
+	if _, err := m.Enqueue(id, it, front); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// queued returns the Track IDs in the Instance's Queue, in order.
+func queued(m *instance.Manager, id int64) []int64 {
+	var out []int64
+	for _, it := range m.Status(id).Queue {
+		out = append(out, it.Track.ID)
+	}
+	return out
+}
+
+func playing(m *instance.Manager, id int64) int64 {
+	if p := m.Status(id).Playing; p != nil {
+		return p.ID
+	}
+	return 0
+}
+
+func equal(a, b []int64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestTheQueuePlaysInOrderAfterTheCurrentTrack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Each Track is 50 frames: one second.
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(50, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+
+		a, b, c := tr(1, "a"), tr(2, "b"), tr(3, "c")
+		for _, x := range []instance.Track{a, b, c} {
+			if _, err := m.Enqueue(7, item(x, 0), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		if got := playing(m, 7); got != 1 {
+			t.Fatalf("playing %d, want the first queued Track to start at once", got)
+		}
+		if got := queued(m, 7); !equal(got, []int64{2, 3}) {
+			t.Fatalf("queue = %v, want [2 3]", got)
+		}
+
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		if got := playing(m, 7); got != 2 {
+			t.Fatalf("after the first ends: playing %d, want 2", got)
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if got, q := playing(m, 7), queued(m, 7); got != 0 || len(q) != 0 {
+			t.Errorf("after all: playing %d, queue %v; want nothing", got, q)
+		}
+	})
+}
+
+func TestAddToFrontPutsAnItemAtPositionOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		for _, x := range []instance.Track{tr(1, "a"), tr(2, "b"), tr(3, "c")} {
+			if _, err := m.Enqueue(7, item(x, 0), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pos, err := m.Enqueue(7, item(tr(4, "d"), 0), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pos != 1 {
+			t.Errorf("position = %d, want 1", pos)
+		}
+		if got := queued(m, 7); !equal(got, []int64{4, 2, 3}) {
+			t.Errorf("queue = %v, want [4 2 3]", got)
+		}
+	})
+}
+
+func TestNextSkipsToTheNextQueueItem(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, s := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "a"), 0), false)
+		mustEnqueue(t, m, 7, item(tr(2, "b"), 0), false)
+
+		if err := m.Next(7); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := playing(m, 7); got != 2 || !s.get("/blobs/a").Closed() {
+			t.Errorf("after next: playing %d, want 2 with the first closed", got)
+		}
+		if err := m.Next(7); err != nil {
+			t.Fatal(err)
+		}
+		if got := playing(m, 7); got != 0 {
+			t.Errorf("next with an empty Queue: playing %d, want nothing", got)
+		}
+	})
+}
+
+func TestQueueItemsAreReorderedAndRemovedOnlyByWhoMay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "playing"), 0), false)
+		var ids []int64
+		for i, by := range []int64{10, 20, 10} {
+			if _, err := m.Enqueue(7, item(tr(int64(i+2), "x"), by), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, it := range m.Status(7).Queue {
+			ids = append(ids, it.ID)
+		}
+		own := func(user int64) func(instance.QueueItem) bool {
+			return func(it instance.QueueItem) bool { return it.AddedBy == user }
+		}
+
+		if err := m.RemoveFromQueue(7, ids[1], own(10)); !errors.Is(err, instance.ErrNotAllowed) {
+			t.Errorf("removing another's item = %v, want ErrNotAllowed", err)
+		}
+		// Moving one's own item past another's would jump the Queue.
+		if err := m.MoveInQueue(7, ids[2], 1, own(10)); !errors.Is(err, instance.ErrNotAllowed) {
+			t.Errorf("moving past another's item = %v, want ErrNotAllowed", err)
+		}
+		anyItem := func(instance.QueueItem) bool { return true }
+		if err := m.MoveInQueue(7, ids[2], 1, anyItem); err != nil {
+			t.Fatal(err)
+		}
+		if got := queued(m, 7); !equal(got, []int64{4, 2, 3}) {
+			t.Errorf("after moving to 1: queue = %v, want [4 2 3]", got)
+		}
+		// Among one's own items, reordering is free.
+		if err := m.MoveInQueue(7, ids[0], 1, own(10)); err != nil {
+			t.Fatal(err)
+		}
+		if got := queued(m, 7); !equal(got, []int64{2, 4, 3}) {
+			t.Errorf("after reordering own items: queue = %v, want [2 4 3]", got)
+		}
+		if err := m.RemoveFromQueue(7, ids[1], own(20)); err != nil {
+			t.Fatal(err)
+		}
+		if got := queued(m, 7); !equal(got, []int64{2, 4}) {
+			t.Errorf("after remove: queue = %v, want [2 4]", got)
+		}
+		if err := m.RemoveFromQueue(7, 9999, own(10)); !errors.Is(err, instance.ErrNoSuchItem) {
+			t.Errorf("removing a missing item = %v, want ErrNoSuchItem", err)
+		}
+	})
+}
+
+func TestTheQueueSurvivesAReconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "a"), 0), false)
+		mustEnqueue(t, m, 7, item(tr(2, "b"), 0), false)
+
+		p.Live()[0].Drop(errors.New("connection timed out"))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if st := m.Status(7); st.State != instance.Connected || playing(m, 7) != 1 || !equal(queued(m, 7), []int64{2}) {
+			t.Errorf("after reconnecting: %+v, want playing 1 with [2] queued", st)
+		}
+	})
+}
+
+func TestAnInstanceThatIsNotRunningHasNoQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(10, 1) })
+		if _, err := m.Enqueue(7, item(tr(1, "a"), 0), false); !errors.Is(err, instance.ErrNotConnected) {
+			t.Errorf("Enqueue = %v, want ErrNotConnected", err)
+		}
+		if err := m.Next(7); !errors.Is(err, instance.ErrNotConnected) {
+			t.Errorf("Next = %v, want ErrNotConnected", err)
+		}
+	})
+}
