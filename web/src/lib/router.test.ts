@@ -45,7 +45,7 @@ describe("parse", () => {
   });
 
   it("reads the other pages, with ?instance= anywhere", () => {
-    for (const page of ["queue", "users", "roles", "activity", "settings", "egresses", "import", "account", "voice"] as const) {
+    for (const page of ["queue", "users", "roles", "activity", "settings", "egresses", "import", "account", "voice", "about"] as const) {
       expect(parse(`/${page}`)).toStrictEqual({ view: { page }, instance: null });
     }
     expect(parse("/users?instance=4")).toStrictEqual({ view: { page: "users" }, instance: 4 });
