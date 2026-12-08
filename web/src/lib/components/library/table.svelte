@@ -15,7 +15,9 @@
   // Shift+click selects a range, Ctrl/⌘+click toggles a row, Ctrl/⌘+A
   // selects every row, Space, Enter and double-click toggle the focused
   // row, Shift+↑/↓ extend the selection, and Esc clears it, then leaves
-  // selecting. Long lists render only the rows near the screen.
+  // selecting. Rows drag onto folder rows to move there (the whole
+  // selection when a selected row is dragged). Long lists render only the
+  // rows near the screen.
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -36,6 +38,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import FolderNameInput from "./folder-name-input.svelte";
   import Highlighted from "./highlighted.svelte";
+  import { dropClass, type RowDrag } from "./row-drag.svelte";
   import { rowItem, type Item } from "./selection";
   import { sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
 
@@ -62,6 +65,7 @@
     selection,
     onDelete,
     onLeaveSelection,
+    drag = null,
   }: {
     folders: FolderItem[];
     tracks: TrackItem[];
@@ -101,6 +105,8 @@
     onDelete: (row: Row) => void;
     /** Leaves selecting, on Esc with nothing selected. */
     onLeaveSelection: () => void;
+    /** Dragging rows to move them, or null when rows can't be dragged. */
+    drag?: RowDrag | null;
   } = $props();
 
   type Shown = Row | { kind: "new" };
@@ -363,6 +369,19 @@
     openRow(i, row);
   }
 
+  // --- Dragging to move ---------------------------------------------
+
+  // Any row but one being named drags; folder rows take drops.
+  const draggable = (row: Row) => drag !== null && !(row.kind === "folder" && naming?.folder?.id === row.folder.id);
+
+  function onRowDragStart(e: DragEvent, row: Row) {
+    if (!drag || !draggable(row)) return;
+    drag.start(e, rowItem(row), row.kind === "folder" ? row.folder.name : row.track.title, selection);
+  }
+
+  const dropTarget = (row: Row) =>
+    drag && row.kind === "folder" ? drag.target(row.folder.id, rowKey(row)) : {};
+
   // Cover art that failed to load shows the placeholder instead.
   const brokenCovers = new SvelteSet<number>();
 
@@ -370,7 +389,7 @@
   const reveal =
     "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 group-data-[state=open]:opacity-100 pointer-coarse:opacity-100";
   const rowClass =
-    "group h-10 border-t outline-none hover:bg-muted/50 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-[state=open]:bg-muted";
+    `group h-10 border-t outline-none hover:bg-muted/50 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-[state=open]:bg-muted data-drop:ring-inset ${dropClass}`;
   const hasMenu = $derived(trackMenu !== null || folderMenu !== null);
 </script>
 
@@ -517,6 +536,7 @@
         alt=""
         loading="lazy"
         class="size-8 rounded object-cover"
+        draggable="false"
         onerror={() => brokenCovers.add(t.id)}
       />
     {:else}
@@ -596,6 +616,7 @@
           {@const selected = isSelected(row)}
           <ContextMenu.Root>
             <ContextMenu.Trigger
+              {...dropTarget(row)}
               class={[rowClass, selected && "bg-muted/70", row.kind === "folder" && row.folder.id === dropFolder && "bg-primary/10 ring-2 ring-primary ring-inset"]}
               data-index={i}
               data-folder-id={row.kind === "folder" ? row.folder.id : undefined}
@@ -605,6 +626,9 @@
               onmousedown={onRowMouseDown}
               ondblclick={(e: MouseEvent) => onRowDoubleClick(e, i, row)}
               onkeydown={(e: KeyboardEvent) => onRowKey(e, i, row)}
+              draggable={draggable(row) ? "true" : undefined}
+              ondragstart={(e: DragEvent) => onRowDragStart(e, row)}
+              ondragend={() => drag?.end()}
             >
               {#snippet child({ props })}
                 <tr {...props}>
