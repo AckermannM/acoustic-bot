@@ -29,10 +29,11 @@ const eventWriteTimeout = 10 * time.Second
 //     carries no Library data: clients showing one of them fetch it again.
 //
 // Instances are shown as GET /api/v1/instances/{id} shows them, with what
-// the User may do on each.
+// the User may do on each. instances is omitzero, not omitempty, so that
+// the first event lists no Instances as [], not as nothing.
 type event struct {
 	Type      string         `json:"type"`
-	Instances []instanceInfo `json:"instances,omitempty"`
+	Instances []instanceInfo `json:"instances,omitzero"`
 	Instance  *instanceInfo  `json:"instance,omitempty"`
 	ID        int64          `json:"id,omitempty"`
 	Folders   []*int64       `json:"folders,omitempty"`
