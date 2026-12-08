@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -138,6 +139,7 @@ func (a *api) createFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "folder created", "folder_id", f.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.FolderCreated, f.Name, "")
 	writeJSON(w, http.StatusCreated, newFolderInfo(f))
 }
 
@@ -171,6 +173,7 @@ func (a *api) editFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "folder edited", "folder_id", id, "by", c.user.ID)
+	a.record(r, c.user, activity.FolderEdited, f.Name, "")
 	writeJSON(w, http.StatusOK, newFolderInfo(f))
 }
 

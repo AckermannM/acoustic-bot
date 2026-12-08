@@ -1,0 +1,39 @@
+// How the activity log says what someone did. Pure, so it is tested on its
+// own. The actions are internal/activity's.
+
+/** What each action did, with {s} standing for its subject. */
+const phrases: Record<string, string> = {
+  "session.signed_in": "signed in",
+  "track.added": "added the Track {s}",
+  "track.edited": "edited the Track {s}",
+  "track.deleted": "deleted the Track {s}",
+  "folder.created": "created the folder {s}",
+  "folder.edited": "edited the folder {s}",
+  "folder.deleted": "deleted the folder {s}",
+  "library.moved": "moved {s}",
+  "library.deleted": "deleted {s}",
+  "playlist.created": "created the Playlist {s}",
+  "playlist.edited": "edited the Playlist {s}",
+  "playlist.deleted": "deleted the Playlist {s}",
+  "queue.skipped": "skipped {s}",
+  "queue.removed": "removed {s} from the Queue",
+  "queue.cleared": "cleared {s} from the Queue",
+  "role.created": "created the Role {s}",
+  "role.edited": "edited the Role {s}",
+  "role.deleted": "deleted the Role {s}",
+  "grant.created": "granted {s}",
+  "grant.deleted": "removed the Grant of {s}",
+  "user.made_owner": "made {s} an Owner",
+  "user.unmade_owner": "made {s} no longer an Owner",
+};
+
+/**
+ * What an entry says was done, after who did it: "skipped Band – Song on
+ * Lounge". An action this UI doesn't know yet shows as it is.
+ */
+export function whatHappened(e: { action: string; subject: string; instance: string }): string {
+  const phrase = phrases[e.action];
+  let s = phrase ? phrase.replace("{s}", e.subject) : [e.action, e.subject].filter(Boolean).join(" ");
+  if (e.instance) s += ` on ${e.instance}`;
+  return s;
+}
