@@ -171,3 +171,55 @@ func TestSeekingBelowZeroStartsOverAndPastTheEndPlaysTheNextQueueItem(t *testing
 		}
 	})
 }
+
+func TestSeekingWhilePausedStaysPausedAtTheTargetAndResumesFromThere(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p, _ := newSeekingManager(t)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		if err := m.Play(7, aMinute); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		if err := m.Pause(7); err != nil {
+			t.Fatal(err)
+		}
+		// What was already on its way to the Voice server arrives.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		sess := p.Live()[0]
+		held := len(sess.Audio())
+
+		if err := m.SeekTo(7, 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		st := m.Status(7)
+		if !st.Paused || st.Playing == nil || st.Position != 30000 {
+			t.Errorf("status after seeking while paused = %+v, want paused at 30000 ms", st)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := len(sess.Audio()); n != held {
+			t.Errorf("the Voice server got %d frames after seeking while paused, want none", n-held)
+		}
+		if later := m.Status(7); !later.Paused || later.Position != 30000 {
+			t.Errorf("status a minute later = %+v, want still paused at 30000 ms", later)
+		}
+
+		if err := m.Resume(7); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		got := levels(sess)[held:]
+		if len(got) == 0 {
+			t.Fatal("no audio after resuming")
+		}
+		for i, l := range got {
+			if l != int16(1500+i) {
+				t.Fatalf("frame %d after resuming has level %d, want %d: the audio goes on from 30 s", i, l, 1500+i)
+			}
+		}
+	})
+}

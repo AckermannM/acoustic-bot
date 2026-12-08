@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -100,5 +101,37 @@ func TestSeekingJumpsToAPositionOrByAnOffsetAndGoesOutOnTheWebSocket(t *testing.
 	got := decodeAs[seekBody](t, h.owner.do(http.MethodPost, base+"/seek", `{"positionMs":3000}`))
 	if got.Status.Playing == nil || got.Status.Playing.ID != tr["B"] {
 		t.Errorf("after seeking to A's end: %+v, want B playing", got.Status)
+	}
+}
+
+func TestSeekingWhilePausedStaysPausedAtTheNewPosition(t *testing.T) {
+	h := newHost(t)
+	id, base, tr := h.connectedWithTracks("A")
+	h.owner.do(http.MethodPost, base+"/play", trackJSON(tr["A"]))
+	time.Sleep(200 * time.Millisecond)
+	if res := h.owner.do(http.MethodPost, base+"/pause", ""); res.Code != http.StatusOK {
+		t.Fatalf("pause: status = %d, body %s", res.Code, res.Body)
+	}
+
+	res := h.owner.do(http.MethodPost, base+"/seek", `{"positionMs":1500}`)
+	if res.Code != http.StatusOK {
+		t.Fatalf("seek while paused: status = %d, body %s", res.Code, res.Body)
+	}
+	st := decodeAs[timeline](t, res).Status
+	if st.Paused == nil || !*st.Paused || st.Playing == nil || st.Position == nil || *st.Position != 1500 {
+		t.Errorf("the answer to seeking while paused = %+v, want A paused at 1500 ms", st)
+	}
+	time.Sleep(500 * time.Millisecond)
+	later := decodeAs[timeline](t, h.owner.do(http.MethodGet, fmt.Sprintf("/api/v1/instances/%d", id), "")).Status
+	if later.Paused == nil || !*later.Paused || later.Position == nil || *later.Position != 1500 {
+		t.Errorf("GET 500 ms later = %+v, want still paused at 1500 ms", later)
+	}
+
+	res = h.owner.do(http.MethodPost, base+"/resume", "")
+	if res.Code != http.StatusOK {
+		t.Fatalf("resume: status = %d, body %s", res.Code, res.Body)
+	}
+	if st := decodeAs[timeline](t, res).Status; st.Paused == nil || *st.Paused || st.Position == nil || *st.Position < 1500 {
+		t.Errorf("the answer to resume = %+v, want A playing on from 1500 ms", st)
 	}
 }

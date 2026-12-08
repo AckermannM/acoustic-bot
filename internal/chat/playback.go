@@ -276,7 +276,11 @@ func (r *Router) seek(c Call) string {
 	if st.Playing == nil {
 		return "That was past the end. The Queue is empty."
 	}
-	return fmt.Sprintf("Playing %s from %s.", st.Playing.Name(), formatClock(time.Duration(st.Position)*time.Millisecond))
+	at := formatClock(time.Duration(st.Position) * time.Millisecond)
+	if st.Paused {
+		return fmt.Sprintf("Paused %s at %s. Send %sresume to play on.", st.Playing.Name(), at, c.Prefix())
+	}
+	return fmt.Sprintf("Playing %s from %s.", st.Playing.Name(), at)
 }
 
 // parseClock parses "90" seconds, "1:23" or "1:02:03".

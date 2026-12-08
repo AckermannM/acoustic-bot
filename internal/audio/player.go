@@ -116,9 +116,22 @@ func NewPlayer(o PlayerOptions) *Player {
 // whatever plays now. tag is what Playing reports until src ends. The
 // Player closes src.
 func (p *Player) Play(src io.ReadCloser, tag any) {
+	p.replace(src, tag, false)
+}
+
+// Seek is Play, but a paused source's place is taken by src paused: it
+// starts once Resume comes. Play otherwise.
+func (p *Player) Seek(src io.ReadCloser, tag any) {
+	p.replace(src, tag, true)
+}
+
+// replace plays src in place of what plays now, paused if keepPause and
+// a source is paused now.
+func (p *Player) replace(src io.ReadCloser, tag any, keepPause bool) {
 	p.mu.Lock()
 	old := p.src
-	p.src, p.tag, p.tail, p.srcFrames, p.paused = src, tag, 0, 0, false
+	paused := keepPause && old != nil && p.paused
+	p.src, p.tag, p.tail, p.srcFrames, p.paused = src, tag, 0, 0, paused
 	p.mu.Unlock()
 	if old != nil {
 		old.Close()

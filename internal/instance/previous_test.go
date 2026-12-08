@@ -256,3 +256,107 @@ func TestThePlayHistoryLastsThroughReconnectsButNotADisconnect(t *testing.T) {
 		}
 	})
 }
+
+func TestPreviousEndsAPauseWhenItStartsTheTrackAgainAndWhenItGoesBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "a"), 0), false)
+		mustEnqueue(t, m, 7, item(tr(2, "b"), 0), false)
+		if err := m.Next(7); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(4 * time.Second)
+		sess := p.Live()[0]
+		// plays reports whether audio reaches the Voice server over the
+		// next second.
+		plays := func() bool {
+			synctest.Wait()
+			before := len(sess.Audio())
+			time.Sleep(time.Second)
+			synctest.Wait()
+			return len(sess.Audio()) > before
+		}
+
+		// Later in a Track, previous starts it again, playing.
+		if err := m.Pause(7); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		if err := m.Previous(7, 99, "dj"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st := m.Status(7); st.Paused || playing(m, 7) != 2 || !near(position(st), 0) {
+			t.Errorf("after previous while paused 4 s in: status = %+v, want 2 playing from the start", st)
+		}
+		if !plays() {
+			t.Error("no audio after previous started the paused Track again")
+		}
+
+		// Early in it, previous goes back to the Track before, playing.
+		if err := m.Pause(7); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		if err := m.Previous(7, 99, "dj"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st := m.Status(7); st.Paused || playing(m, 7) != 1 || !equal(queued(m, 7), []int64{2}) {
+			t.Errorf("after previous while paused 1 s in: status = %+v, want 1 playing and 2 queued", st)
+		}
+		if !plays() {
+			t.Error("no audio after previous went back from a paused Track")
+		}
+	})
+}
+
+func TestTheDescriptionShowsTheTrackPlayingAfterPreviousEndsAPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLibrary(t, store.InstanceSettings{NowPlayingInDescription: true})
+		m, p := newManagerWithLibrary(t, l)
+		m.Connect(l.in.ID, cfg)
+		synctest.Wait()
+		s := p.Live()[0]
+
+		// With no history, previous starts the paused Track again.
+		if err := m.Play(l.in.ID, l.tracks[0]); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Pause(l.in.ID); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if d := s.Description(); d != "⏸ New Order – Blue Monday" {
+			t.Fatalf("description while paused = %q, want the Track marked paused", d)
+		}
+		if err := m.Previous(l.in.ID, 0, "dj"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if d := s.Description(); d != "♪ New Order – Blue Monday" {
+			t.Errorf("description after previous started the paused Track again = %q, want it playing", d)
+		}
+
+		// With history, previous goes back from the paused Track.
+		if err := m.Play(l.in.ID, l.tracks[1]); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Pause(l.in.ID); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if d := s.Description(); d != "⏸ Untitled" {
+			t.Fatalf("description while paused = %q, want the Track marked paused", d)
+		}
+		if err := m.Previous(l.in.ID, 0, "dj"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if d := s.Description(); d != "♪ New Order – Blue Monday" {
+			t.Errorf("description after previous went back from the paused Track = %q, want the Track before playing", d)
+		}
+	})
+}

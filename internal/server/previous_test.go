@@ -32,3 +32,32 @@ func TestPreviousGoesBackWithPlaybackControl(t *testing.T) {
 		t.Errorf("B back in the Queue = %+v, want it added by alice, who went back", it)
 	}
 }
+
+func TestPreviousEndsAPause(t *testing.T) {
+	h := newHost(t)
+	_, base, tr := h.connectedWithTracks("A", "B")
+	// previous pauses, goes back and returns the answer's status.
+	previous := func() timeline {
+		t.Helper()
+		if res := h.owner.do(http.MethodPost, base+"/pause", ""); res.Code != http.StatusOK {
+			t.Fatalf("pause: status = %d, body %s", res.Code, res.Body)
+		}
+		res := h.owner.do(http.MethodPost, base+"/previous", "")
+		if res.Code != http.StatusOK {
+			t.Fatalf("previous: status = %d, body %s", res.Code, res.Body)
+		}
+		return decodeAs[timeline](t, res)
+	}
+
+	// With no history, previous starts the paused Track again.
+	h.owner.do(http.MethodPost, base+"/play", trackJSON(tr["A"]))
+	if st := previous().Status; st.Paused == nil || *st.Paused || st.Playing == nil || st.Playing.ID != tr["A"] {
+		t.Errorf("the answer to previous on paused A with no history = %+v, want A playing", st)
+	}
+
+	// With history, previous goes back from the paused Track.
+	h.owner.do(http.MethodPost, base+"/play", trackJSON(tr["B"]))
+	if st := previous().Status; st.Paused == nil || *st.Paused || st.Playing == nil || st.Playing.ID != tr["A"] {
+		t.Errorf("the answer to previous on paused B = %+v, want A playing", st)
+	}
+}
