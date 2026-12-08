@@ -8,7 +8,7 @@
   import ListChecksIcon from "@lucide/svelte/icons/list-checks";
   import SearchIcon from "@lucide/svelte/icons/search";
   import { untrack } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { MediaQuery, SvelteMap } from "svelte/reactivity";
   import { toast } from "svelte-sonner";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
@@ -43,6 +43,7 @@
   import FolderPath from "./library/folder-path.svelte";
   import MoveDialog from "./library/move-dialog.svelte";
   import { freeName } from "./library/naming";
+  import { RowDrag } from "./library/row-drag.svelte";
   import { itemKey, prune, split, undoMoves, type Item, type Move } from "./library/selection";
   import type { FolderItem, Row, TrackItem } from "./library/sort";
   import Table, { type Naming } from "./library/table.svelte";
@@ -360,6 +361,15 @@
     await refresh();
   }
 
+  // With organise folders and a pointer that hovers, rows drag onto
+  // folders to move there; touch screens keep Move to… only.
+  const hovers = new MediaQuery("(hover: hover) and (pointer: fine)");
+  const rowDrag = new RowDrag(
+    (id) => folderById.get(id)?.parentId,
+    (m) => void move(m),
+  );
+  const drag = $derived(organise && hovers.current ? rowDrag : null);
+
   function moveSelection() {
     const items = split(picked.values());
     moveDialog?.start(items, count(picked.size, "selected item", "selected items"));
@@ -659,6 +669,7 @@
         ancestors={current?.ancestors ?? []}
         {folderHref}
         onOpenFolder={openFolder}
+        {drag}
       />
       {#if organise}
         <Button size="sm" variant="outline" onclick={newFolder}>
@@ -707,6 +718,7 @@
       {selection}
       onDelete={deleteKey}
       onLeaveSelection={stopSelecting}
+      {drag}
     />
   {/if}
 </section>
