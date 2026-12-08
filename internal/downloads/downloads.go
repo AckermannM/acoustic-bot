@@ -12,9 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
@@ -209,7 +207,7 @@ func (d *Downloader) known(ctx context.Context, link string, user int64, perms a
 
 // playlist saves a playlist link's items and makes them a Playlist.
 func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source string, user int64) (Result, error) {
-	name := clean(info.Title)
+	name := store.CleanTag(info.Title)
 	if name == "" {
 		name = "Untitled playlist"
 	}
@@ -386,7 +384,7 @@ func (d *Downloader) SaveStream(ctx context.Context, t instance.Track, user int6
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return store.Track{}, false, err
 	}
-	m := store.TrackMeta{Title: clean(t.Title), Artist: clean(t.Artist), Duration: t.Duration}
+	m := store.TrackMeta{Title: store.CleanTag(t.Title), Artist: store.CleanTag(t.Artist), Duration: t.Duration}
 	path, ok := d.o.Cached(t.URL)
 	if !ok {
 		return store.Track{}, false, ErrNotCached
@@ -397,7 +395,7 @@ func (d *Downloader) SaveStream(ctx context.Context, t instance.Track, user int6
 
 // meta is the metadata yt-dlp gives an item.
 func meta(info ytdlp.Info) store.TrackMeta {
-	return store.TrackMeta{Title: clean(info.Title), Artist: clean(info.Artist()), Duration: info.Duration()}
+	return store.TrackMeta{Title: store.CleanTag(info.Title), Artist: store.CleanTag(info.Artist()), Duration: info.Duration()}
 }
 
 // download downloads link's audio through a Route for job and adds it to
@@ -439,15 +437,15 @@ func (d *Downloader) add(ctx context.Context, path string, m store.TrackMeta, fo
 		return store.Track{}, false, fmt.Errorf("probe the download: %w", err)
 	}
 	if m.Title == "" {
-		m.Title = clean(info.Title)
+		m.Title = store.CleanTag(info.Title)
 	}
 	if m.Title == "" {
 		m.Title = m.SourceURL
 	}
 	if m.Artist == "" {
-		m.Artist = clean(info.Artist)
+		m.Artist = store.CleanTag(info.Artist)
 	}
-	m.Album = clean(info.Album)
+	m.Album = store.CleanTag(info.Album)
 	if info.Duration > 0 {
 		m.Duration = info.Duration
 	}
@@ -537,17 +535,4 @@ func (d *Downloader) record(ctx context.Context, by int64, action activity.Actio
 	if err := d.o.Store.RecordActivity(context.WithoutCancel(ctx), e); err != nil {
 		d.o.Log.Error("record activity", "action", action, "user_id", by, "err", err)
 	}
-}
-
-// maxTagRunes bounds a title, artist, album or folder name from a link.
-const maxTagRunes = 255
-
-// clean cleans up a piece of metadata from a link: valid UTF-8, trimmed
-// and not overly long.
-func clean(s string) string {
-	s = strings.TrimSpace(strings.ToValidUTF8(s, "�"))
-	if utf8.RuneCountInString(s) > maxTagRunes {
-		s = string([]rune(s)[:maxTagRunes])
-	}
-	return s
 }

@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
@@ -22,9 +21,6 @@ import (
 
 // maxUploadBytes bounds one upload request, all its files together.
 const maxUploadBytes = 2 << 30
-
-// maxTagRunes bounds a title, artist or album taken from a file.
-const maxTagRunes = 255
 
 // trackInfo is a Track as the API shows it: metadata only. No route
 // returns a Track's audio (PRD 3.1).
@@ -172,14 +168,14 @@ func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, folder
 		return store.Track{}, false, false
 	}
 	meta := store.TrackMeta{
-		Title:    tag(info.Title),
-		Artist:   tag(info.Artist),
-		Album:    tag(info.Album),
+		Title:    store.CleanTag(info.Title),
+		Artist:   store.CleanTag(info.Artist),
+		Album:    store.CleanTag(info.Album),
 		Duration: info.Duration,
 		HasCover: info.HasCover,
 	}
 	if meta.Title == "" {
-		meta.Title = tag(strings.TrimSuffix(name, filepath.Ext(name)))
+		meta.Title = store.CleanTag(strings.TrimSuffix(name, filepath.Ext(name)))
 	}
 	if meta.Title == "" {
 		meta.Title = "Untitled"
@@ -223,16 +219,6 @@ func baseName(name string) string {
 		name = name[i+1:]
 	}
 	return name
-}
-
-// tag cleans up a piece of metadata from a file: valid UTF-8, trimmed and
-// not overly long.
-func tag(s string) string {
-	s = strings.TrimSpace(strings.ToValidUTF8(s, "�"))
-	if utf8.RuneCountInString(s) > maxTagRunes {
-		s = string([]rune(s)[:maxTagRunes])
-	}
-	return s
 }
 
 func uploadError(w http.ResponseWriter, r *http.Request, err error) {

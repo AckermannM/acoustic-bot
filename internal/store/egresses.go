@@ -33,7 +33,7 @@ type Egress struct {
 // an Egress named name, and returns it with when it expires. Only its hash
 // is stored.
 func (s *Store) CreateEgressPairing(ctx context.Context, userID int64, name string, now time.Time) (string, time.Time, error) {
-	token := newSecret()
+	token := newToken()
 	expires := time.Unix(now.Add(EgressPairingLifetime).Unix(), 0)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM egress_pairings WHERE expires_at <= ?`, now.Unix()); err != nil {
@@ -54,7 +54,7 @@ func (s *Store) CreateEgressPairing(ctx context.Context, userID int64, name stri
 // with the long-lived credential the Egress authenticates with. A token
 // that is wrong, used or expired gives ErrNotFound.
 func (s *Store) PairEgress(ctx context.Context, token string, now time.Time) (Egress, string, error) {
-	cred := newSecret()
+	cred := newToken()
 	var e Egress
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var userID int64
@@ -165,8 +165,9 @@ func scanEgress(row interface{ Scan(...any) error }) (Egress, error) {
 	return e, nil
 }
 
-// newSecret returns 256 random bits, base64url-encoded.
-func newSecret() string {
+// newToken returns a random secret, for a link, a session or an Egress:
+// 256 bits, base64url-encoded. Only its hash is stored.
+func newToken() string {
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw) // never fails (crypto/rand)
 	return base64.RawURLEncoding.EncodeToString(raw)

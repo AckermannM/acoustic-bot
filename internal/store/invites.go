@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"time"
 )
@@ -20,23 +18,11 @@ type Invite struct {
 	ExpiresAt time.Time
 }
 
-// newToken returns a random token for a link: 256 bits, URL-safe.
-func newToken() (string, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
-}
-
 // CreateInvite issues an invite, to email or ("") by link, and returns it
 // with its token, which is shown once: only its hash is stored. Expired
 // invites are cleared out on the way.
 func (s *Store) CreateInvite(ctx context.Context, email string, by int64, now, expires time.Time) (Invite, string, error) {
-	token, err := newToken()
-	if err != nil {
-		return Invite{}, "", err
-	}
+	token := newToken()
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM invites WHERE expires_at <= ?`, now.Unix()); err != nil {
 		return Invite{}, "", err
 	}

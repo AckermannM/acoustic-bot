@@ -2,10 +2,8 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"time"
 
@@ -173,11 +171,7 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (User, erro
 // token, which is shown once: only its hash is stored. Expired sessions are
 // cleared out on the way.
 func (s *Store) CreateSession(ctx context.Context, userID int64, now, expires time.Time) (string, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
+	token := newToken()
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now.Unix()); err != nil {
 		return "", err
 	}
