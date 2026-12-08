@@ -40,12 +40,26 @@
   const total = $derived(status.playing && status.duration > 0 ? status.duration : null);
 
   // The position being dragged to, shown until the Host confirms the seek.
+  // The slider also reports a value with nobody touching it, whenever it
+  // snaps the position it's given to a step or into a shorter Track; taken
+  // as a drag, that froze the timeline. So only a pointer pressed on the
+  // slider drags it.
+  let held = false;
   let dragging = $state<number | null>(null);
   const shown = $derived(dragging ?? elapsed);
 
+  function drag(positionMs: number) {
+    if (held) dragging = positionMs;
+  }
+
+  // On release, or a key: show the target until the seek is answered.
   function seek(positionMs: number) {
+    held = false;
     if (!onseek) return;
-    onseek(positionMs).finally(() => (dragging = null));
+    dragging = positionMs;
+    onseek(positionMs).finally(() => {
+      if (!held) dragging = null;
+    });
   }
 </script>
 
@@ -60,7 +74,8 @@
       step={1000}
       thumbLabel="Position in what plays"
       value={shown}
-      onValueChange={(v) => (dragging = v)}
+      onpointerdown={() => (held = true)}
+      onValueChange={drag}
       onValueCommit={seek}
     />
   {:else}
