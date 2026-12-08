@@ -60,7 +60,11 @@
       {#if st.playing}
         <p class="truncate font-medium">{st.playing.title}</p>
         <p class="truncate text-muted-foreground">
-          {st.playing.station ? "Station · live" : st.playing.artist}{st.paused
+          {st.playing.station
+            ? "Station · live"
+            : st.playing.stream
+              ? [st.playing.artist, "Stream"].filter(Boolean).join(" · ")
+              : st.playing.artist}{st.paused
             ? " · paused"
             : st.state === "reconnecting"
               ? " · paused while reconnecting"

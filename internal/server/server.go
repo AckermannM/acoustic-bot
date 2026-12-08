@@ -137,6 +137,8 @@ type Store interface {
 	Activity(ctx context.Context, before int64, limit int) ([]activity.Entry, error)
 	ActivityRetention(ctx context.Context) (days int, err error)
 	SetActivityRetention(ctx context.Context, days int) error
+	StreamCacheLimits(ctx context.Context) (store.StreamCacheLimits, error)
+	SetStreamCacheLimits(ctx context.Context, l store.StreamCacheLimits) error
 	PruneActivity(ctx context.Context, now time.Time) error
 
 	CreateEgressPairing(ctx context.Context, userID int64, name string, now time.Time) (string, time.Time, error)
@@ -175,6 +177,9 @@ type Options struct {
 	// through proxyURL, and says what it found; egress.Check in
 	// production.
 	EgressCheck func(ctx context.Context, proxyURL string) (string, error)
+	// Links turns links into Streams for the web UI's Play; nil means the
+	// Host plays no links.
+	Links Links
 	// UI holds the built web UI, with index.html at its root.
 	UI fs.FS
 	// Version is the running release.
@@ -258,6 +263,9 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/resume", onInstance(access.PlaybackControl), a.resume},
 		{"POST /api/v1/instances/{id}/seek", onInstance(access.PlaybackControl), a.seek},
 		{"POST /api/v1/instances/{id}/playlist", onInstance(access.PlaybackControl), a.playPlaylist},
+		// Playing a link starts playback, which needs control; going
+		// through an Egress needs Stream from links.
+		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl), a.streamLink},
 		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
 		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.enqueue},
@@ -294,6 +302,8 @@ func (a *api) routes() []route {
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},
 		{"DELETE /api/v1/settings/smtp", ownerOnly, a.deleteSMTP},
 		{"POST /api/v1/settings/smtp/test", ownerOnly, a.testSMTP},
+		{"GET /api/v1/settings/stream-cache", requires(access.EditHostSettings), a.getStreamCache},
+		{"PUT /api/v1/settings/stream-cache", requires(access.EditHostSettings), a.putStreamCache},
 
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},

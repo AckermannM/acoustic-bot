@@ -126,6 +126,29 @@ func TestDecodingStartsAtTheGivenPosition(t *testing.T) {
 	}
 }
 
+func TestAudioIsDecodedAsItIsRead(t *testing.T) {
+	needFFmpeg(t)
+	f, err := os.Open(clip(t, 2, "tone.webm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// Not an *os.File, as yt-dlp's output isn't either.
+	src, err := audio.DecodeReader(io.MultiReader(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, err := io.ReadAll(src)
+	src.Close()
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	got := time.Duration(len(pcm)/audio.FrameBytes) * audio.FrameDuration
+	if d := got - 2*time.Second; d < -100*time.Millisecond || d > 100*time.Millisecond {
+		t.Errorf("decoding gave %v of audio, want 2s", got)
+	}
+}
+
 func TestAStreamIsDecodedFromItsLink(t *testing.T) {
 	needFFmpeg(t)
 	path := clip(t, 2, "tone.flac")

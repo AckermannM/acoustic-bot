@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,8 +26,10 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/sinusbot"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/streams"
 	"github.com/AckermannM/acoustic-bot/internal/ts3"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
+	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 	"github.com/AckermannM/acoustic-bot/web"
 )
 
@@ -94,9 +97,15 @@ func serve() error {
 		return err
 	}
 
-	// The chat commands play on the Instances, which pass them their chat:
-	// commands is set before any Instance connects.
+	// The chat commands play on the Instances, which pass them their chat,
+	// and the Instances open Streams with links: both are set before any
+	// Instance connects.
 	var commands *chat.Router
+	var links *streams.Streamer
+	streamCache, err := streams.OpenCache(filepath.Join(cfg.DataDir, "stream-cache"))
+	if err != nil {
+		return err
+	}
 	library := instance.Library{Store: db, TrackPath: blobs.Path}
 	instances := instance.NewManager(instance.Options{
 		Platform: ts3.Platform{Log: log},
@@ -106,6 +115,8 @@ func serve() error {
 		Chat: func(ctx context.Context, id int64, m voice.Message) string {
 			return commands.Handle(ctx, id, m)
 		},
+		OpenStream: func(t instance.Track, from time.Duration) (io.ReadCloser, error) { return links.Open(t, from) },
+		Upcoming:   func(t instance.Track) { links.Upcoming(t) },
 		// An Instance that gave up, after a ban for example, stays
 		// disconnected after a restart too.
 		OnGiveUp: func(id int64, _ error) {
@@ -114,17 +125,6 @@ func serve() error {
 			}
 		},
 	})
-	commands = chat.New(chat.Options{
-		Store:     db,
-		SourceURL: cfg.SourceURL,
-		PublicURL: cfg.PublicURL,
-		Log:       log,
-		Player:    instances,
-		TrackPath: blobs.Path,
-	})
-	if err := resumeInstances(ctx, db, instances); err != nil {
-		return err
-	}
 	go pruneActivity(ctx, db, log)
 
 	// The Egresses' tunnels, and the proxy yt-dlp reaches them through. It
@@ -141,6 +141,38 @@ func serve() error {
 	if err := egresses.ListenProxy(ctx, "127.0.0.1:0"); err != nil {
 		return err
 	}
+	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Log: log})
+
+	// Links play as Streams through the requester's Egress, into the
+	// Stream cache.
+	links = streams.New(streams.Options{
+		Router: streams.Egress(router),
+		YTDLP:  ytdlp.Program{},
+		Cache:  streamCache,
+		Limits: func(ctx context.Context) (streams.Limits, error) {
+			l, err := db.StreamCacheLimits(ctx)
+			return streams.Limits{MaxAge: time.Duration(l.MaxAgeDays) * 24 * time.Hour, MaxBytes: int64(l.MaxGB * 1e9)}, err
+		},
+		Log: log,
+	})
+	go links.PruneEvery(ctx, time.Hour)
+	commands = chat.New(chat.Options{
+		Store:     db,
+		SourceURL: cfg.SourceURL,
+		PublicURL: cfg.PublicURL,
+		Log:       log,
+		Player:    instances,
+		TrackPath: blobs.Path,
+		Links:     links,
+		Later: func(ctx context.Context, id int64, m voice.Message, text string) {
+			if err := instances.Reply(ctx, id, m, text); err != nil {
+				log.Warn("couldn't answer in chat", "instance", id, "err", err)
+			}
+		},
+	})
+	if err := resumeInstances(ctx, db, instances); err != nil {
+		return err
+	}
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
@@ -152,6 +184,7 @@ func serve() error {
 			Cover:       audio.Cover,
 			Egresses:    egresses,
 			EgressCheck: egress.Check,
+			Links:       links,
 			UI:          web.UI(),
 			Version:     version,
 			SourceURL:   cfg.SourceURL,

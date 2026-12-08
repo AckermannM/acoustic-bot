@@ -66,7 +66,7 @@ type Status struct {
 	Shuffle bool             `json:"shuffle"`
 }
 
-// Track is a Track, or a Station, as an Instance plays it.
+// Track is a Track, a Station or a Stream as an Instance plays it.
 type Track struct {
 	ID     int64  `json:"id"`
 	Title  string `json:"title"`
@@ -74,10 +74,16 @@ type Track struct {
 	// Station is set for a Station: its ID is a Station's and its audio
 	// comes live from URL. It is never downloaded.
 	Station bool `json:"station"`
+	// Stream is set for a Stream: audio from the link URL that isn't in
+	// the Library. Its ID is 0, and Options.OpenStream opens its audio.
+	Stream bool `json:"stream"`
 	// Path is the file the Track's audio is in.
 	Path string `json:"-"`
-	// URL is the link a Station's audio streams from.
+	// URL is the link a Station's or a Stream's audio comes from.
 	URL string `json:"-"`
+	// Requester is the User who asked for a Stream: its audio comes
+	// through their Egress.
+	Requester int64 `json:"-"`
 	// Duration is how long the Library says the Track is; 0 if unknown.
 	Duration time.Duration `json:"-"`
 	// Live is set for audio that plays without end, such as a Station's;
@@ -141,6 +147,15 @@ type Options struct {
 	// Stream starts decoding live audio from a Station's link to PCM;
 	// nil means FFmpeg. Nothing of it is kept.
 	Stream func(url string) (io.ReadCloser, error)
+	// OpenStream starts decoding a Stream's audio to PCM from the
+	// position from on; nil means the Instances play no Streams. It must
+	// return at once: what takes a while, such as a download, waits for
+	// the first read.
+	OpenStream func(t Track, from time.Duration) (io.ReadCloser, error)
+	// Upcoming, if set, is told each Stream that comes up next in an
+	// Instance's Queue, so that its audio can be fetched ahead. It must
+	// return at once.
+	Upcoming func(t Track)
 	// Chat, if set, answers the chat messages an Instance receives, one
 	// at a time; the Instance sends back what it returns, unless "".
 	Chat func(ctx context.Context, id int64, m voice.Message) string
@@ -251,6 +266,8 @@ var (
 	// ErrNotSeekable is returned for a seek in live audio, such as a
 	// Station's.
 	ErrNotSeekable = errors.New("can't seek in live audio")
+	// errNoStreams fails a Stream on Instances that can't open one.
+	errNoStreams = errors.New("this Host plays no Streams")
 )
 
 // NewManager returns a Manager with no Instance running.
@@ -366,6 +383,17 @@ func (m *Manager) Move(ctx context.Context, id int64, channelID, password string
 	r.cfg.Channel, r.cfg.ChannelID, r.cfg.ChannelPassword = s.Channel().Path, channelID, password
 	r.mu.Unlock()
 	return nil
+}
+
+// Reply answers the chat message m that the connected Instance received,
+// where m was sent, after its command has already returned: for answers
+// that take a while.
+func (m *Manager) Reply(ctx context.Context, id int64, msg voice.Message, text string) error {
+	_, s := m.session(id)
+	if s == nil {
+		return ErrNotConnected
+	}
+	return s.Reply(ctx, msg, text)
 }
 
 // Channels returns the channels on the connected Instance's Voice server.
@@ -490,6 +518,7 @@ func (m *Manager) Previous(id int64, by Adder) error {
 			it = *cur.item
 		}
 		r.queue = slices.Insert(r.queue, 0, it)
+		r.upcomingLocked()
 	}
 	return nil
 }
@@ -719,6 +748,7 @@ func (m *Manager) EnqueueAll(id int64, items []QueueItem, front bool) (int, erro
 		front = true
 	}
 	defer m.Changed(id)
+	defer r.upcomingLocked()
 	if front {
 		r.queue = slices.Insert(r.queue, 0, items...)
 		return pos, nil
@@ -777,6 +807,7 @@ func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) []Queu
 		return ErrNoSuchItem
 	}
 	r.queue = edit(slices.Clone(r.queue), i)
+	r.upcomingLocked()
 	m.Changed(id)
 	return nil
 }
@@ -786,7 +817,7 @@ func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) []Queu
 // its end, since its audio is already open, but nothing starts it again:
 // not previous, not repeat one.
 func (m *Manager) ForgetTrack(trackID int64) {
-	m.forgetAll(func(t Track) bool { return !t.Station && t.ID == trackID })
+	m.forgetAll(func(t Track) bool { return t.isTrack() && t.ID == trackID })
 }
 
 // ForgetStation removes the Station with that ID, which left the Library,
@@ -795,6 +826,10 @@ func (m *Manager) ForgetTrack(trackID int64) {
 func (m *Manager) ForgetStation(stationID int64) {
 	m.forgetAll(func(t Track) bool { return t.Station && t.ID == stationID })
 }
+
+// isTrack reports whether t is a Track from the Library, not a Station or
+// a Stream.
+func (t Track) isTrack() bool { return !t.Station && !t.Stream }
 
 func (m *Manager) forgetAll(gone func(Track) bool) {
 	for _, r := range m.allRuns() {
@@ -832,7 +867,7 @@ func (r *run) forget(gone func(Track) bool) bool {
 // its Tracks as they were when it started.
 func (m *Manager) RenameTrack(trackID int64, title, artist string) {
 	m.rename(func(t *Track) bool {
-		if t.Station || t.ID != trackID {
+		if !t.isTrack() || t.ID != trackID {
 			return false
 		}
 		t.Title, t.Artist = title, artist
@@ -1110,6 +1145,22 @@ type run struct {
 	// asked is the last move the Instance was asked for, with the
 	// channel's password.
 	asked askedMove
+	// upcoming is the Queue item last told to Options.Upcoming.
+	upcoming int64
+}
+
+// upcomingLocked tells Options.Upcoming about the first Queue item, if it
+// is a Stream not told about yet. r.mu is held.
+func (r *run) upcomingLocked() {
+	f := r.m.o.Upcoming
+	if f == nil || len(r.queue) == 0 || r.queue[0].ID == r.upcoming {
+		return
+	}
+	it := r.queue[0]
+	r.upcoming = it.ID
+	if it.Track.Stream {
+		f(it.Track)
+	}
 }
 
 // play plays t in place of what plays now.
@@ -1210,6 +1261,7 @@ func (r *run) nextLocked() bool {
 		r.queue = r.queue[1:]
 		err := r.startItemLocked(it)
 		if err == nil {
+			r.upcomingLocked()
 			return true
 		}
 		r.m.log.Warn("a queued Track didn't start", "instance", r.id, "track", it.Track.ID, "err", err)
@@ -1359,9 +1411,14 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 	}
 	var src io.ReadCloser
 	var err error
-	if p.Station {
+	switch {
+	case p.Station:
 		src, err = r.m.o.Stream(p.URL)
-	} else {
+	case p.Stream && r.m.o.OpenStream == nil:
+		err = errNoStreams
+	case p.Stream:
+		src, err = r.m.o.OpenStream(p.Track, from)
+	default:
 		src, err = r.m.o.Decode(p.Path, from)
 	}
 	if err != nil {
@@ -1466,9 +1523,9 @@ func (r *run) countLocked(t Track) {
 }
 
 // countPlay counts a play of t; a Track no longer in the Library isn't
-// counted, and neither is a Station, which has no play count.
+// counted, and neither is a Station or a Stream, which have no play count.
 func countPlay(ctx context.Context, st Store, log *slog.Logger, t Track) {
-	if t.Station {
+	if !t.isTrack() {
 		return
 	}
 	if err := st.CountPlay(ctx, t.ID); err != nil && !errors.Is(err, store.ErrNotFound) {

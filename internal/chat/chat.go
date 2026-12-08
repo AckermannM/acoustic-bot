@@ -54,6 +54,16 @@ type Options struct {
 	// TrackPath returns the file a Track's blob is in; the playback
 	// commands need it.
 	TrackPath func(blob string) (string, error)
+	// Links, if set with Player, adds the commands that play links as
+	// Streams.
+	Links Links
+	// Later, if set, sends an answer to the chat message m on the
+	// Instance with that ID after its command returned, for link
+	// commands that take longer than LinkWait. Without it they wait.
+	Later func(ctx context.Context, instanceID int64, m voice.Message, text string)
+	// LinkWait is how long a link command waits for its answer before
+	// it says that the answer comes later; DefaultLinkWait if 0.
+	LinkWait time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	Log *slog.Logger
@@ -70,6 +80,9 @@ type Command struct {
 	// Needs lists Permissions on the Instance, any of which allows the
 	// command; none means everyone may use it.
 	Needs []access.Permission
+	// NeedsAll lists Permissions on the Instance the command needs, on
+	// top of Needs, every one of them.
+	NeedsAll []access.Permission
 	// Run carries the command out and returns the answer.
 	Run func(Call) string
 }
@@ -104,6 +117,9 @@ func New(o Options, extra ...Command) *Router {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.LinkWait == 0 {
+		o.LinkWait = DefaultLinkWait
+	}
 	r := &Router{o: o, log: o.Log}
 	if r.log == nil {
 		r.log = slog.Default()
@@ -116,6 +132,9 @@ func New(o Options, extra ...Command) *Router {
 	}, extra...)
 	if o.Player != nil {
 		r.commands = append(r.commands, r.playback()...)
+	}
+	if o.Player != nil && o.Links != nil {
+		r.commands = append(r.commands, r.links()...)
 	}
 	return r
 }
@@ -216,6 +235,11 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 }
 
 func allowed(c Command, perms access.Set) bool {
+	for _, p := range c.NeedsAll {
+		if !perms.Has(p) {
+			return false
+		}
+	}
 	return len(c.Needs) == 0 || slices.ContainsFunc(c.Needs, perms.Has)
 }
 

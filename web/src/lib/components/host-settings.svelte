@@ -6,6 +6,7 @@
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import { toast } from "svelte-sonner";
+  import StreamCacheSettings from "$lib/components/stream-cache-settings.svelte";
   import { getSmtp, removeSmtp, saveSmtp, sendTestMail, type Smtp, type SmtpSecurity } from "$lib/api";
 
   let { session, onChanged }: { session: { email: string | null }; onChanged: () => void } = $props();
@@ -166,4 +167,6 @@
       {/if}
     </Card.Content>
   </Card.Root>
+
+  <StreamCacheSettings />
 </section>

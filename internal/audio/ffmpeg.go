@@ -114,14 +114,29 @@ func Decode(path string, from time.Duration) (io.ReadCloser, error) {
 	args = append(args, "-i", "file:"+path, "-vn")
 	args = append(args, pcmArgs...)
 	args = append(args, "pipe:1")
-	return startDecoder(args)
+	return startDecoder(args, nil)
+}
+
+// DecodeReader starts decoding the audio read from r, such as a live
+// Stream as yt-dlp fetches it, to the pipeline's PCM. Nothing is written
+// to disk. The decoder runs until r ends or it is closed; closing it
+// doesn't close r.
+func DecodeReader(r io.Reader) (io.ReadCloser, error) {
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-i", "pipe:0", "-vn"}
+	args = append(args, pcmArgs...)
+	args = append(args, "pipe:1")
+	return startDecoder(args, r)
 }
 
 // startDecoder runs FFmpeg with args, which write PCM to its standard
-// output.
-func startDecoder(args []string) (io.ReadCloser, error) {
+// output, reading stdin, if not nil, on its standard input.
+func startDecoder(args []string, stdin io.Reader) (io.ReadCloser, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd.Stdin = stdin
+	// Waiting for FFmpeg includes copying stdin, which may block on a
+	// source that stalls.
+	cmd.WaitDelay = 5 * time.Second
 	stderr := &tailBuffer{}
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()
@@ -148,7 +163,7 @@ func Stream(url string) (io.ReadCloser, error) {
 		"-i", url, "-vn"}
 	args = append(args, pcmArgs...)
 	args = append(args, "pipe:1")
-	return startDecoder(args)
+	return startDecoder(args, nil)
 }
 
 type decoder struct {

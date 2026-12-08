@@ -180,8 +180,11 @@ export type PlaylistStatus = {
   length: number;
 };
 
-/** A Track, or a Station (live, by its Station ID), as an Instance plays it. */
-export type PlayingTrack = { id: number; title: string; artist: string; station: boolean };
+/**
+ * A Track, a Station (live, by its Station ID) or a Stream (from a link, not in the
+ * Library: its id is 0), as an Instance plays it.
+ */
+export type PlayingTrack = { id: number; title: string; artist: string; station: boolean; stream: boolean };
 
 /** One item in an Instance's Queue. */
 export type QueueItem = {
@@ -280,6 +283,13 @@ export const playStationOnInstance = (id: number, stationId: number) =>
 /** Adds a Station to the Instance's Queue, at its end or at its front. */
 export const enqueueStation = (id: number, stationId: number, front = false) =>
   call<Instance>("POST", `/instances/${id}/queue${front ? "/front" : ""}`, { stationId });
+
+/**
+ * Plays a link (YouTube, SoundCloud, …) as a Stream now, or adds it to the end of the Queue; a
+ * playlist link's items follow the first. Answers once the first can play, which may take a while.
+ */
+export const streamLink = (id: number, url: string, queue = false) =>
+  call<Instance>("POST", `/instances/${id}/streams`, { url, queue });
 
 export const removeFromQueue = (id: number, item: number) =>
   call<Instance>("DELETE", `/instances/${id}/queue/${item}`);
@@ -686,6 +696,14 @@ export type Smtp = {
 };
 
 export const getSmtp = () => call<Smtp>("GET", "/settings/smtp");
+
+/** How long, and how much, the Stream cache keeps the audio of links played as Streams. */
+export type StreamCacheLimits = { maxAgeDays: number; maxGB: number };
+
+export const getStreamCache = () => call<StreamCacheLimits>("GET", "/settings/stream-cache");
+
+export const saveStreamCache = (l: StreamCacheLimits) =>
+  call<StreamCacheLimits>("PUT", "/settings/stream-cache", l);
 
 /** Saves the SMTP settings; password undefined keeps the saved one. */
 export const saveSmtp = (s: Omit<Smtp, "passwordSet" | "saved"> & { password?: string }) =>
