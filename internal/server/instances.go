@@ -45,7 +45,8 @@ type instanceInfo struct {
 	// description.
 	NowPlayingInChat        bool `json:"nowPlayingInChat"`
 	NowPlayingInDescription bool `json:"nowPlayingInDescription"`
-	// Repeat and Shuffle say how it plays Playlists.
+	// Repeat is what it repeats: nothing, the Track that plays or its
+	// Playlist. Shuffle is whether it plays Playlists in a random order.
 	Repeat  store.RepeatMode `json:"repeat"`
 	Shuffle bool             `json:"shuffle"`
 	// IdleSource plays when it has nothing to play, StartupSource when it

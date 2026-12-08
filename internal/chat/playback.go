@@ -329,9 +329,6 @@ func (r *Router) repeat(c Call) string {
 	switch {
 	case c.Args == "":
 		mode = repeatCycle[c.Instance.Repeat]
-		if mode == "" {
-			mode = store.RepeatOne
-		}
 	case !mode.Valid():
 		p := c.Prefix()
 		return fmt.Sprintf("Send %srepeat one, %srepeat playlist or %srepeat off, or %srepeat alone to switch.", p, p, p, p)

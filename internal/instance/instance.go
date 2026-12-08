@@ -354,10 +354,7 @@ func (m *Manager) Stop(id int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.playlist = nil
-	if r.player != nil {
-		r.player.Stop()
-		r.nowPlayingLocked(nil)
-	}
+	r.stopLocked()
 	return nil
 }
 
@@ -724,6 +721,9 @@ type run struct {
 	// started is set once the run has connected and played its startup
 	// source.
 	started bool
+	// plays counts the starts and stops of what plays, so that a Track's
+	// end is acted on only while nothing has happened since.
+	plays uint64
 	// announced counts the changes of what plays, so that only the
 	// latest is announced.
 	announced uint64
@@ -743,26 +743,34 @@ func (r *run) play(t Track) error {
 	return r.startLocked(t)
 }
 
+// playing is what an Instance's Player plays: the Track, and which start
+// it is.
+type playing struct {
+	Track
+	play uint64
+}
+
 // ended plays what comes next after the Track tagged tag ended on its own,
-// unless something else plays by now: the same Track again with repeat
-// one, else the next one.
+// unless something else started or someone stopped it since: the same
+// Track again with repeat one, else the next one.
 func (r *run) ended(tag any) {
 	r.mu.Lock()
-	if r.stopped || r.player == nil || r.player.Playing() != nil {
+	p, ok := tag.(playing)
+	if !ok || r.stopped || r.player == nil || p.play != r.plays {
 		r.mu.Unlock()
 		return
 	}
-	if t, ok := tag.(Track); ok && r.m.repeat(r.id) == store.RepeatOne {
-		err := r.loopLocked(t)
+	if r.m.repeat(r.id) == store.RepeatOne {
+		err := r.loopLocked(p.Track)
 		if err == nil {
 			r.mu.Unlock()
 			return
 		}
-		r.m.log.Warn("a looping Track didn't start again", "instance", r.id, "track", t.ID, "err", err)
+		r.m.log.Warn("a looping Track didn't start again", "instance", r.id, "track", p.ID, "err", err)
 	}
-	ok := r.nextLocked()
+	started := r.nextLocked()
 	r.mu.Unlock()
-	if !ok {
+	if !started {
 		r.fallback(false)
 	}
 }
@@ -783,11 +791,17 @@ func (r *run) nextLocked() bool {
 	if r.playlistLocked() {
 		return true
 	}
+	r.stopLocked()
+	return false
+}
+
+// stopLocked stops what plays, if anything. r.mu is held.
+func (r *run) stopLocked() {
+	r.plays++
 	if r.player != nil {
 		r.player.Stop()
 		r.nowPlayingLocked(nil)
 	}
-	return false
 }
 
 // playlistLocked plays the Playlist's next Track that starts and reports
@@ -883,7 +897,8 @@ func (r *run) playLocked(t Track, announce bool) error {
 	if err != nil {
 		return fmt.Errorf("decode the Track: %w", err)
 	}
-	r.player.Play(src, t)
+	r.plays++
+	r.player.Play(src, playing{Track: t, play: r.plays})
 	if !announce {
 		r.countLocked(t)
 		return nil
@@ -998,7 +1013,8 @@ func (r *run) getStatus() Status {
 	}
 	st.PositionAt = time.Now()
 	if r.player != nil {
-		if t, ok := r.player.Playing().(Track); ok {
+		if p, ok := r.player.Playing().(playing); ok {
+			t := p.Track
 			st.Playing = &t
 			pos := r.player.Position()
 			if pos < 0 {

@@ -132,6 +132,7 @@
                   size="icon-sm"
                   variant={st.repeat === "off" ? "ghost" : "secondary"}
                   aria-label="Repeat: {repeatNames[st.repeat]}"
+                  aria-pressed={st.repeat !== "off"}
                   onclick={() => act(() => setRepeat(i.id, nextRepeat[st.repeat]))}
                 >
                   {#if st.repeat === "one"}
