@@ -219,6 +219,12 @@ export const stopInstance = (id: number) => call<Instance>("POST", `/instances/$
 export const setInstanceVolume = (id: number, volume: number) =>
   call<Instance>("POST", `/instances/${id}/volume`, { volume });
 
+/** Holds what plays at its position until resumed; next, play now and stop end the pause too. */
+export const pauseInstance = (id: number) => call<Instance>("POST", `/instances/${id}/pause`);
+
+/** Plays on what was paused, from where it stopped. */
+export const resumeInstance = (id: number) => call<Instance>("POST", `/instances/${id}/resume`);
+
 /** Skips to the first Queue item, or stops when the Queue is empty. */
 export const nextOnInstance = (id: number) => call<Instance>("POST", `/instances/${id}/next`);
 

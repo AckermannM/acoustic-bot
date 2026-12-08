@@ -24,6 +24,7 @@ type player struct {
 	history         []instance.Track
 	previousBy      string
 	previousAddedBy int64
+	paused          bool
 }
 
 func (p *player) Previous(_ int64, addedBy int64, by string) error {
@@ -40,6 +41,22 @@ func (p *player) Previous(_ int64, addedBy int64, by string) error {
 	return nil
 }
 
+func (p *player) Pause(int64) error {
+	if p.playing == nil {
+		return instance.ErrNothingPlaying
+	}
+	p.paused = true
+	return nil
+}
+
+func (p *player) Resume(int64) error {
+	if !p.paused {
+		return instance.ErrNotPaused
+	}
+	p.paused = false
+	return nil
+}
+
 func (p *player) PlayPlaylist(_ int64, pl instance.Playlist) error {
 	if len(pl.Tracks) == 0 {
 		return instance.ErrEmptyPlaylist
@@ -52,15 +69,15 @@ func (p *player) SetRepeat(_ int64, mode store.RepeatMode) { p.repeat = mode }
 
 func (p *player) SetShuffle(_ int64, on bool) { p.shuffle = on }
 
-func (p *player) Play(_ int64, t instance.Track) error { p.playing = &t; return nil }
+func (p *player) Play(_ int64, t instance.Track) error { p.playing, p.paused = &t, false; return nil }
 
-func (p *player) Stop(int64) error { p.playing = nil; return nil }
+func (p *player) Stop(int64) error { p.playing, p.paused = nil, false; return nil }
 
 func (p *player) Next(int64) error {
 	if p.playing != nil {
 		p.history = append(p.history, *p.playing)
 	}
-	p.playing = nil
+	p.playing, p.paused = nil, false
 	if len(p.queue) > 0 {
 		p.playing, p.queue = &p.queue[0].Track, p.queue[1:]
 	}
@@ -83,7 +100,7 @@ func (p *player) Enqueue(_ int64, it instance.QueueItem, front bool) (int, error
 func (p *player) SetVolume(_ int64, v int) { p.volume = v }
 
 func (p *player) Status(int64) instance.Status {
-	st := instance.Status{State: instance.Connected, Playing: p.playing, Queue: p.queue, Repeat: p.repeat, Shuffle: p.shuffle}
+	st := instance.Status{State: instance.Connected, Playing: p.playing, Queue: p.queue, Paused: p.paused, Repeat: p.repeat, Shuffle: p.shuffle}
 	if p.playlist != nil {
 		st.Playlist = &instance.PlaylistStatus{ID: p.playlist.ID, Name: p.playlist.Name, Position: 1, Length: len(p.playlist.Tracks)}
 	}
@@ -394,5 +411,65 @@ func TestPrevNeedsPlaybackControl(t *testing.T) {
 	}
 	if help := b.say(stranger, "!help"); strings.Contains(help, "!prev") {
 		t.Errorf("help = %q, want no !prev", help)
+	}
+}
+
+func TestPauseTogglesAndResumeAndPlayAloneResume(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+
+	for _, cmd := range []string{"!pause", "!resume", "!play"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "Nothing is") || p.paused {
+			t.Errorf("%s with nothing playing = %q, want it to say so", cmd, got)
+		}
+	}
+
+	b.say(stranger, "!play blue monday")
+	if got := b.say(stranger, "!pause"); !strings.Contains(got, "Paused") || !strings.Contains(got, "Blue Monday") || !p.paused {
+		t.Errorf("!pause while playing = %q, paused %v; want it paused", got, p.paused)
+	}
+	if got := b.say(stranger, "!pause"); !strings.Contains(got, "Resumed") || p.paused {
+		t.Errorf("!pause while paused = %q, paused %v; want it resumed", got, p.paused)
+	}
+	if got := b.say(stranger, "!resume"); !strings.Contains(got, "Nothing is paused") {
+		t.Errorf("!resume while playing = %q, want it to say nothing is paused", got)
+	}
+	b.say(stranger, "!pause")
+	if got := b.say(stranger, "!resume"); !strings.Contains(got, "Resumed") || p.paused {
+		t.Errorf("!resume while paused = %q, paused %v", got, p.paused)
+	}
+	b.say(stranger, "!pause")
+	if got := b.say(stranger, "!p"); !strings.Contains(got, "Resumed") || p.paused || p.playing.Title != "Blue Monday" {
+		t.Errorf("!p alone while paused = %q, paused %v, playing %+v; want Blue Monday resumed", got, p.paused, p.playing)
+	}
+	if got := b.say(stranger, "!play"); !strings.Contains(got, "Nothing is paused") || !strings.Contains(got, "#ID") {
+		t.Errorf("!play alone while playing = %q, want it to say so and how to name a Track", got)
+	}
+	if got := b.say(stranger, "!playing"); !strings.Contains(got, "Blue Monday") {
+		t.Errorf("!playing = %q", got)
+	}
+	b.say(stranger, "!pause")
+	if got := b.say(stranger, "!playing"); !strings.Contains(got, "Paused: New Order – Blue Monday") {
+		t.Errorf("!playing while paused = %q, want it to say the Track is paused", got)
+	}
+}
+
+func TestPauseAndResumeNeedPlaybackControl(t *testing.T) {
+	b, p := newDJ(t, access.QueueAdd)
+	b.say(stranger, "!q blue")
+	for _, cmd := range []string{"!pause", "!resume", "!play"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
+			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
+		}
+	}
+	if p.paused {
+		t.Error("a Listener without playback control paused")
+	}
+	if help := b.say(stranger, "!help"); strings.Contains(help, "!pause") || strings.Contains(help, "!resume") {
+		t.Errorf("help = %q, want neither !pause nor !resume", help)
+	}
+
+	b2, _ := newDJ(t, access.PlaybackControl)
+	if help := b2.say(stranger, "!help"); !strings.Contains(help, "!pause") || !strings.Contains(help, "!resume") {
+		t.Errorf("help with playback control = %q, want !pause and !resume", help)
 	}
 }

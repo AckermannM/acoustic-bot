@@ -219,6 +219,11 @@ var (
 	// ErrNothingBefore is returned by Previous when nothing plays and the
 	// play history is empty.
 	ErrNothingBefore = errors.New("nothing to go back to")
+	// ErrNothingPlaying is returned for pausing an Instance that plays
+	// nothing.
+	ErrNothingPlaying = errors.New("nothing is playing")
+	// ErrNotPaused is returned for resuming an Instance that isn't paused.
+	ErrNotPaused = errors.New("nothing is paused")
 )
 
 // NewManager returns a Manager with no Instance running.
@@ -438,6 +443,50 @@ func (m *Manager) Previous(id, addedBy int64, by string) error {
 		}
 		r.queue = slices.Insert(r.queue, 0, it)
 	}
+	return nil
+}
+
+// Pause holds what the Instance plays where it is, without a timeout and
+// through reconnects, until Resume, or until next, play now or stop plays
+// something else. Pausing a paused Instance does nothing.
+func (m *Manager) Pause(id int64) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return ErrNotConnected
+	}
+	if r.player == nil || r.player.Playing() == nil {
+		return ErrNothingPlaying
+	}
+	if r.player.Paused() {
+		return nil
+	}
+	if !r.player.Pause() {
+		return ErrNothingPlaying
+	}
+	r.describePauseLocked()
+	return nil
+}
+
+// Resume plays what the Instance paused on from where it stopped.
+func (m *Manager) Resume(id int64) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return ErrNotConnected
+	}
+	if r.player == nil || !r.player.Resume() {
+		return ErrNotPaused
+	}
+	r.describePauseLocked()
 	return nil
 }
 
@@ -790,9 +839,10 @@ type run struct {
 	// plays counts the starts and stops of what plays, so that a Track's
 	// end is acted on only while nothing has happened since.
 	plays uint64
-	// announced counts the changes of what plays, so that only the
-	// latest is announced.
-	announced uint64
+	// announced counts the changes of what plays, and described the
+	// changes of the description, so that only the latest of each is
+	// announced.
+	announced, described uint64
 	// announceMu keeps announcements in order.
 	announceMu sync.Mutex
 	// stopped is set once the run ends; nothing plays after it.
@@ -1006,19 +1056,49 @@ const nowPlayingTimeout = 10 * time.Second
 // When Tracks change quickly, only the last is announced; every one is
 // counted. r.mu is held.
 func (r *run) nowPlayingLocked(t *Track) {
+	chat, desc := "", ""
+	if t != nil {
+		chat, desc = "Now playing: "+t.Name(), "♪ "+t.Name()
+	}
+	r.announced++
+	r.announceLocked(t, chat, desc)
+}
+
+// describePauseLocked marks the Track that plays paused in the
+// description, or playing again, as the Instance's settings ask. r.mu is
+// held.
+func (r *run) describePauseLocked() {
+	p, ok := r.player.Playing().(playing)
+	if !ok {
+		r.m.Changed(r.id)
+		return
+	}
+	desc := "♪ " + p.Name()
+	if r.player.Paused() {
+		desc = "⏸ " + p.Name()
+	}
+	r.announceLocked(nil, "", desc)
+}
+
+// announceLocked counts a play of count, if not nil, sends chat to the
+// channel and sets the description to desc, as the Instance's settings
+// ask, in the background. The chat message goes out only while no newer
+// Track was announced, and the description is set only while no newer one
+// was. r.mu is held.
+func (r *run) announceLocked(count *Track, chat, desc string) {
 	r.m.Changed(r.id)
 	st := r.m.o.Store
 	if st == nil {
 		return
 	}
-	r.announced++
-	seq := r.announced
+	r.described++
+	chatSeq, descSeq := r.announced, r.described
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), nowPlayingTimeout)
 		defer cancel()
 		log := r.m.log.With("instance", r.id)
-		if t != nil {
-			countPlay(ctx, st, log, *t)
+		if count != nil {
+			countPlay(ctx, st, log, *count)
 		}
 		in, err := st.Instance(ctx, r.id)
 		if err != nil {
@@ -1028,21 +1108,18 @@ func (r *run) nowPlayingLocked(t *Track) {
 		r.announceMu.Lock()
 		defer r.announceMu.Unlock()
 		r.mu.Lock()
-		s, latest := r.session, seq == r.announced
+		s := r.session
+		latestChat, latestDesc := chatSeq == r.announced, descSeq == r.described
 		r.mu.Unlock()
-		if s == nil || !latest {
+		if s == nil {
 			return
 		}
-		if in.Settings.NowPlayingInChat && t != nil {
-			if err := s.SendChannelMessage(ctx, "Now playing: "+t.Name()); err != nil {
+		if in.Settings.NowPlayingInChat && chat != "" && latestChat {
+			if err := s.SendChannelMessage(ctx, chat); err != nil {
 				log.Warn("couldn't announce a Track in chat", "err", err)
 			}
 		}
-		if in.Settings.NowPlayingInDescription {
-			desc := ""
-			if t != nil {
-				desc = "♪ " + t.Name()
-			}
+		if in.Settings.NowPlayingInDescription && latestDesc {
 			if err := s.SetDescription(ctx, desc); err != nil {
 				log.Warn("couldn't set the description", "err", err)
 			}
@@ -1114,6 +1191,7 @@ func (r *run) getStatus() Status {
 			}
 			st.Position = pos.Milliseconds()
 			st.Duration = t.Duration.Milliseconds()
+			st.Paused = r.player.Paused()
 		}
 	}
 	st.Queue = slices.Clone(r.queue)

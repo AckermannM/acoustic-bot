@@ -166,6 +166,8 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/volume", onInstance(access.PlaybackControl), a.setInstanceVolume},
 		{"POST /api/v1/instances/{id}/next", onInstance(access.PlaybackControl), a.next},
 		{"POST /api/v1/instances/{id}/previous", onInstance(access.PlaybackControl), a.previous},
+		{"POST /api/v1/instances/{id}/pause", onInstance(access.PlaybackControl), a.pause},
+		{"POST /api/v1/instances/{id}/resume", onInstance(access.PlaybackControl), a.resume},
 		{"POST /api/v1/instances/{id}/playlist", onInstance(access.PlaybackControl), a.playPlaylist},
 		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
