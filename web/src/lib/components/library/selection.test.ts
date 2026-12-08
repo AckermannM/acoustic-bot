@@ -48,10 +48,11 @@ describe("undoMoves", () => {
     const groups = undoMoves({
       folders: [{ id: 1, from: null }, { id: 2, from: 9 }],
       tracks: [{ id: 3, from: 9 }, { id: 4, from: null }],
+      stations: [{ id: 5, from: 9 }],
     });
     expect(groups).toEqual([
-      { target: null, folderIds: [1], trackIds: [4] },
-      { target: 9, folderIds: [2], trackIds: [3] },
+      { target: null, folderIds: [1], trackIds: [4], stationIds: [] },
+      { target: 9, folderIds: [2], trackIds: [3], stationIds: [5] },
     ]);
   });
 });

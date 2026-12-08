@@ -1,11 +1,13 @@
 <script lang="ts">
   // The Library as a file manager: the open folder's subfolders and Tracks
-  // in one table, uploading more, searching, fixing metadata, and playing
-  // and queueing Tracks on the Instance picked in the sidebar. Audio never
+  // in one table, and its Stations below, uploading more, adding Stations,
+  // searching, fixing metadata, and playing and queueing Tracks and
+  // Stations on the Instance picked in the sidebar. Audio never
   // plays or downloads in the browser: it leaves the Host only into voice
   // channels. The pieces live in ./library/.
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
   import ListChecksIcon from "@lucide/svelte/icons/list-checks";
+  import RadioIcon from "@lucide/svelte/icons/radio";
   import SearchIcon from "@lucide/svelte/icons/search";
   import UploadIcon from "@lucide/svelte/icons/upload";
   import { untrack } from "svelte";
@@ -22,11 +24,13 @@
     enqueue,
     enqueueFolder,
     enqueueFront,
+    enqueueStation,
     folderContents,
     listFolders,
     moveItems,
     playFolderOnInstance,
     playOnInstance,
+    playStationOnInstance,
     searchLibrary,
     type Folder,
     type FolderContents,
@@ -34,6 +38,7 @@
     type LibraryItems,
     type MovedItems,
     type SearchResult,
+    type Station,
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
@@ -49,6 +54,8 @@
   import { itemKey, prune, split, undoMoves, type Item, type Move } from "./library/selection";
   import type { FolderItem, Row, TrackItem } from "./library/sort";
   import Table, { type Naming } from "./library/table.svelte";
+  import StationDialog from "./library/station-dialog.svelte";
+  import StationList from "./library/station-list.svelte";
   import UploadDialog from "./library/upload-dialog.svelte";
   import DropOverlay from "./library/drop-overlay.svelte";
   import UploadList from "./library/upload-list.svelte";
@@ -211,6 +218,8 @@
   });
 
   const searching = $derived(results !== null);
+  /** The open folder's Stations; a search finds none. */
+  const shownStations = $derived<Station[]>(searching ? [] : (current?.stations ?? []));
   const shownFolders = $derived<FolderItem[]>(results?.folders ?? current?.folders ?? []);
   const shownTracks = $derived<TrackItem[]>(results?.tracks ?? current?.tracks ?? []);
   /** How many folders and Tracks a search found, as words. */
@@ -258,8 +267,10 @@
   const organise = $derived(can("library.folders"));
   const mayEdit = (t: Track) =>
     can("library.edit.any") || (can("library.edit.own") && t.addedBy?.id === userId);
-  const mayDelete = (t: Track) =>
+  const mayDelete = (t: Track | Station) =>
     can("library.delete.any") || (can("library.delete.own") && t.addedBy?.id === userId);
+  const mayEditStation = (s: Station) =>
+    can("library.edit.any") || (can("library.edit.own") && s.addedBy?.id === userId);
 
   /** Runs a change to the Library, then shows it afresh; reports what went wrong. */
   async function change(f: () => Promise<unknown>, done?: string) {
@@ -298,6 +309,7 @@
   let moveDialog = $state<MoveDialog>();
   let deleteDialog = $state<DeleteDialog>();
   let playlistDialog = $state<AddToPlaylistDialog>();
+  let stationDialog = $state<StationDialog>();
 
   // --- Selecting -----------------------------------------------------
 
@@ -347,7 +359,7 @@
       toast.error(message(e));
       return false;
     }
-    const n = moved.folders.length + moved.tracks.length;
+    const n = moved.folders.length + moved.tracks.length + moved.stations.length;
     toast.success(n === 1 ? "Moved" : `${n} items moved`, {
       description: `To ${pathName(m.target)}`,
       action: { label: "Undo", onClick: () => undoMove(moved) },
@@ -393,6 +405,8 @@
     } else if (row.kind === "track" && mayDelete(row.track)) removeTrack(row.track);
     else if (row.kind === "folder" && organise) removeFolder(row.folder);
   }
+
+  const removeStation = (s: Station) => askDelete({ folderIds: [], trackIds: [], stationIds: [s.id] });
 
   async function deleted(items: LibraryItems) {
     for (const id of items.folderIds) picked.delete(`f${id}`);
@@ -513,7 +527,7 @@
       const q = after.status.queue;
       let at = -1;
       q.forEach((it, n) => {
-        const mine = !old.has(it.id) && it.addedBy === userId && it.track.id === t.id;
+        const mine = !old.has(it.id) && it.addedBy === userId && !it.track.station && it.track.id === t.id;
         if (mine && (at < 0 || it.id > q[at].id)) at = n;
       });
       if (at >= 0) return `Added to ${after.name}'s Queue at position ${at + 1}`;
@@ -545,6 +559,31 @@
       toast.error(message(e));
     }
   }
+
+  // Stations play now or join the Queue as Tracks do.
+  const stationCalls = new Map<Action, (instance: number, station: number) => Promise<Instance>>([
+    [playNow, playStationOnInstance],
+    [playNext, (i, s) => enqueueStation(i, s, true)],
+    [addToQueue, (i, s) => enqueueStation(i, s)],
+  ]);
+
+  async function runStation(a: Action, s: Station) {
+    const i = target;
+    const call = stationCalls.get(a);
+    if (!i || !connected || !call) return;
+    try {
+      instances.replace(await call(i.id, s.id));
+      toast.success(a.queues ? `Added to ${i.name}'s Queue` : `Playing on ${i.name}`, { description: s.name });
+    } catch (e) {
+      toast.error(message(e));
+    }
+  }
+
+  const stationActionable = $derived(
+    offered.length > 0 ||
+      organise ||
+      ["library.edit.own", "library.edit.any", "library.delete.own", "library.delete.any"].some(can),
+  );
 
   // Rows can't be selected, as right-click opens their menu: it copies
   // the title instead.
@@ -584,6 +623,24 @@
   {/if}
   {#if mayDelete(t)}
     <Item variant="destructive" onSelect={() => removeTrack(t)}>Delete</Item>
+  {/if}
+{/snippet}
+
+{#snippet stationItems(s: Station, Item: typeof DropdownMenu.Item, Separator: typeof DropdownMenu.Separator)}
+  {#each offered as a (a.label)}
+    <Item disabled={!connected} onSelect={() => runStation(a, s)}>{a.label}</Item>
+  {/each}
+  {#if offered.length > 0 && (mayEditStation(s) || organise || mayDelete(s))}
+    <Separator />
+  {/if}
+  {#if mayEditStation(s)}
+    <Item onSelect={() => stationDialog?.edit(s)}>Edit…</Item>
+  {/if}
+  {#if organise}
+    <Item onSelect={() => moveDialog?.start({ folderIds: [], trackIds: [], stationIds: [s.id] }, `"${s.name}"`, s.folderId)}>Move to…</Item>
+  {/if}
+  {#if mayDelete(s)}
+    <Item variant="destructive" onSelect={() => removeStation(s)}>Delete</Item>
   {/if}
 {/snippet}
 
@@ -684,6 +741,11 @@
         <UploadIcon />
         Upload
       </Button>
+      <!-- Stations go into the open folder, which search results hide. -->
+      <Button size="sm" variant="outline" disabled={searching} onclick={() => stationDialog?.add(folderId, openName)}>
+        <RadioIcon />
+        Add Station
+      </Button>
     {/if}
     <label class="relative min-w-48 flex-1">
       <span class="sr-only">Search the Library</span>
@@ -698,7 +760,7 @@
   </div>
 
   {#if shownFolders.length === 0 && shownTracks.length === 0 && !naming}
-    {#if searching || current}
+    {#if (searching || current) && shownStations.length === 0}
       <p class="text-muted-foreground">
         {searching ? "Nothing in the Library matches." : folderId === null ? "No Tracks yet." : "This folder is empty."}
       </p>
@@ -730,6 +792,15 @@
       {drag}
     />
   {/if}
+
+  {#if shownStations.length > 0}
+    <StationList
+      stations={shownStations}
+      {connected}
+      onPlay={primary ? (s) => runStation(playNow, s) : null}
+      menu={stationActionable ? stationItems : null}
+    />
+  {/if}
 </section>
 
 {#if can("library.add")}
@@ -751,6 +822,7 @@
 {/if}
 
 <EditTrackDialog bind:this={editDialog} {change} />
+<StationDialog bind:this={stationDialog} {change} />
 <MoveDialog bind:this={moveDialog} folders={allFolders} {pathName} {move} onCreateFolder={createIn} />
 <DeleteDialog bind:this={deleteDialog} onDeleted={deleted} />
 <AddToPlaylistDialog bind:this={playlistDialog} {permissions} {userId} />

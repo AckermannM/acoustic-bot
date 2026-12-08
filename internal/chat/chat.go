@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -34,6 +35,8 @@ type Store interface {
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	Playlist(ctx context.Context, id int64) (store.Playlist, error)
 	PlaylistTracks(ctx context.Context, id int64) ([]store.Track, error)
+	Stations(ctx context.Context) ([]store.Station, error)
+	activity.Recorder
 }
 
 // Options configures a Router.
@@ -109,6 +112,20 @@ func New(o Options, extra ...Command) *Router {
 		r.commands = append(r.commands, r.playback()...)
 	}
 	return r
+}
+
+// record adds to the activity log that the sender of c did action to
+// subject on c's Instance: their User if their Voice identity is linked,
+// else their nickname. The change has happened by then, so a failure to
+// log it is only logged.
+func (r *Router) record(c Call, action activity.Action, subject string) {
+	e := activity.Entry{At: r.o.Now(), Actor: c.Message.From.Nickname, Action: action, Subject: subject, Instance: c.Instance.Settings.Name}
+	if c.User != nil {
+		e.UserID, e.Actor = c.User.ID, c.User.Username
+	}
+	if err := r.o.Store.RecordActivity(c.Ctx, e); err != nil {
+		r.log.Error("chat: record activity", "action", action, "err", err)
+	}
 }
 
 // internalErrorReply is the answer when something went wrong on the Host.

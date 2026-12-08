@@ -162,8 +162,8 @@ export type PlaylistStatus = {
   length: number;
 };
 
-/** A Track as an Instance plays it. */
-export type PlayingTrack = { id: number; title: string; artist: string };
+/** A Track, or a Station (live, by its Station ID), as an Instance plays it. */
+export type PlayingTrack = { id: number; title: string; artist: string; station: boolean };
 
 /** One item in an Instance's Queue. */
 export type QueueItem = {
@@ -245,6 +245,14 @@ export const enqueue = (id: number, trackId: number) =>
 /** Adds a Track at position 1 of the Queue. */
 export const enqueueFront = (id: number, trackId: number) =>
   call<Instance>("POST", `/instances/${id}/queue/front`, { trackId });
+
+/** Plays a Station on the Instance now, in place of what plays. */
+export const playStationOnInstance = (id: number, stationId: number) =>
+  call<Instance>("POST", `/instances/${id}/play`, { stationId });
+
+/** Adds a Station to the Instance's Queue, at its end or at its front. */
+export const enqueueStation = (id: number, stationId: number, front = false) =>
+  call<Instance>("POST", `/instances/${id}/queue${front ? "/front" : ""}`, { stationId });
 
 export const removeFromQueue = (id: number, item: number) =>
   call<Instance>("DELETE", `/instances/${id}/queue/${item}`);
@@ -412,10 +420,30 @@ export type FolderContents = {
   folder: Folder | null;
   /** The folders it is in, from the top down, for the breadcrumb. */
   ancestors: Folder[];
-  /** Its subfolders and its Tracks, each A–Z in natural order. */
+  /** Its subfolders, its Tracks and its Stations, each A–Z in natural order. */
   folders: Subfolder[];
   tracks: Track[];
+  stations: Station[];
 };
+
+/** A saved link to a live audio stream, such as internet radio. It is never downloaded. */
+export type Station = {
+  id: number;
+  name: string;
+  url: string;
+  folderId: number | null;
+  /** Who added it, null once that User is gone. */
+  addedBy: { id: number; username: string } | null;
+  createdAt: string;
+};
+
+/** Adds a Station for the http(s) link url to a folder (null: the top). */
+export const createStation = (name: string, url: string, folderId: number | null) =>
+  call<Station>("POST", "/stations", { name, url, folderId });
+
+/** Renames a Station, changes its link, or moves it to a folder (null: the top). */
+export const editStation = (id: number, edit: Partial<{ name: string; url: string; folderId: number | null }>) =>
+  call<Station>("PATCH", `/stations/${id}`, edit);
 
 /** What a folder holds, or the top of the Library for null; 404 for a missing folder. */
 export const folderContents = (id: number | null) =>
@@ -449,40 +477,42 @@ export const createFolder = (name: string, parentId: number | null, reuse = fals
 export const editFolder = (id: number, edit: Partial<{ name: string; parentId: number | null }>) =>
   call<Folder>("PATCH", `/folders/${id}`, edit);
 
-/** Folders and Tracks, by ID, for an operation on several at once. */
-export type LibraryItems = { folderIds: number[]; trackIds: number[] };
+/** Folders, Tracks and Stations, by ID, for an operation on several at once. */
+export type LibraryItems = { folderIds: number[]; trackIds: number[]; stationIds?: number[] };
 
-/** Folders and Tracks a bulk move moved, each with the folder it was in (null: the top). */
+/** Folders, Tracks and Stations a bulk move moved, each with the folder it was in (null: the top). */
 export type MovedItems = {
   folders: { id: number; from: number | null }[];
   tracks: { id: number; from: number | null }[];
+  stations: { id: number; from: number | null }[];
 };
 
 /**
- * Moves folders and Tracks into target (null: the top), all or nothing.
- * Items inside a listed folder stay inside it.
+ * Moves folders, Tracks and Stations into target (null: the top), all or
+ * nothing. Items inside a listed folder stay inside it.
  */
-export const moveItems = ({ folderIds, trackIds }: LibraryItems, target: number | null) =>
-  call<MovedItems>("POST", "/library/move", { folderIds, trackIds, target });
+export const moveItems = ({ folderIds, trackIds, stationIds = [] }: LibraryItems, target: number | null) =>
+  call<MovedItems>("POST", "/library/move", { folderIds, trackIds, stationIds, target });
 
-/** What a delete would take away, and the Tracks that stop it. */
+/** What a delete would take away, and the Tracks and Stations that stop it. */
 export type DeletionSummary = {
-  /** How many folders and Tracks would go, everything inside the folders included. */
+  /** How many folders, Tracks and Stations would go, everything inside the folders included. */
   folders: number;
   tracks: number;
+  stations: number;
   /** The first 10 names listed, without those inside a listed folder. */
   names: string[];
-  /** Tracks the User may not delete: while there are any, nothing is deleted. */
-  blockers: { id: number; title: string }[];
+  /** Tracks and Stations the User may not delete: while there are any, nothing is deleted. */
+  blockers: { id: number; title: string; station?: boolean }[];
 };
 
-/** What deleting folders, with everything inside them, and Tracks would take away. */
-export const previewDelete = ({ folderIds, trackIds }: LibraryItems) =>
-  call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, dryRun: true });
+/** What deleting folders, with everything inside them, Tracks and Stations would take away. */
+export const previewDelete = ({ folderIds, trackIds, stationIds = [] }: LibraryItems) =>
+  call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, stationIds, dryRun: true });
 
-/** Deletes folders, with everything inside them, and Tracks, all or nothing. */
-export const deleteItems = ({ folderIds, trackIds }: LibraryItems) =>
-  call<void>("POST", "/library/delete", { folderIds, trackIds });
+/** Deletes folders, with everything inside them, Tracks and Stations, all or nothing. */
+export const deleteItems = ({ folderIds, trackIds, stationIds = [] }: LibraryItems) =>
+  call<void>("POST", "/library/delete", { folderIds, trackIds, stationIds });
 
 /** A Playlist in the Library. */
 export type Playlist = {
@@ -599,6 +629,31 @@ export const listGrants = () => call<Grant[]>("GET", "/grants");
 export const createGrant = (g: Omit<Grant, "id">) => call<Grant>("POST", "/grants", g);
 
 export const deleteGrant = (id: number) => call<void>("DELETE", `/grants/${id}`);
+
+/** One thing someone did, from the activity log. */
+export type ActivityEntry = {
+  id: number;
+  at: string;
+  /** Null for someone who isn't a User, such as a Guest in chat, or no longer is. */
+  userId: number | null;
+  /** Who did it, as they were called then. */
+  actor: string;
+  action: string;
+  subject: string;
+  /** The Instance it was done on, or "". */
+  instance: string;
+};
+
+/** A page of the activity log, newest first, and how many days entries are kept. */
+export type ActivityPage = { entries: ActivityEntry[]; retentionDays: number };
+
+/** The newest entries, or with before those older than that entry. */
+export const getActivity = (before?: number) =>
+  call<ActivityPage>("GET", before === undefined ? "/activity" : `/activity?before=${before}`);
+
+/** Sets how many days the activity log keeps entries (needs Host settings). */
+export const setActivityRetention = (days: number) =>
+  call<{ days: number }>("PUT", "/activity/retention", { days });
 
 /** A residential Egress: yt-dlp traffic leaves through its home connection. */
 export type Egress = {

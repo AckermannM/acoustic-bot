@@ -171,7 +171,7 @@ type Subfolder struct {
 }
 
 // FolderContents is a folder with the folders it is in and what it holds:
-// its subfolders and its Tracks, in no particular order.
+// its subfolders, its Tracks and its Stations, in no particular order.
 type FolderContents struct {
 	// Folder is the folder, with ID 0 at the top of the Library.
 	Folder Folder
@@ -179,10 +179,11 @@ type FolderContents struct {
 	Ancestors []Folder
 	Folders   []Subfolder
 	Tracks    []Track
+	Stations  []Station
 }
 
-// FolderContents returns the subfolders and Tracks in a folder, or at the
-// top of the Library for 0. A folder that doesn't exist is ErrNotFound.
+// FolderContents returns the subfolders, Tracks and Stations in a folder,
+// or at the top of the Library for 0. A folder that doesn't exist is ErrNotFound.
 func (s *Store) FolderContents(ctx context.Context, id int64) (FolderContents, error) {
 	var out FolderContents
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -230,7 +231,10 @@ func (s *Store) FolderContents(ctx context.Context, id int64) (FolderContents, e
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		out.Tracks, err = queryTracks(ctx, tx, ` WHERE t.folder_id IS ?`, nullID(id))
+		if out.Tracks, err = queryTracks(ctx, tx, ` WHERE t.folder_id IS ?`, nullID(id)); err != nil {
+			return err
+		}
+		out.Stations, err = queryStations(ctx, tx, ` WHERE s.folder_id IS ?`, nullID(id))
 		return err
 	})
 	return out, err

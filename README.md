@@ -22,6 +22,7 @@ go tool lefthook install
 ```sh
 scripts/dev.sh                     # Host on :8080 (data in ./data) + web UI with hot reload on :5173
 go test ./...                      # Go tests; no Node needed
+go test -tags sandbox ./internal/sinusbot/  # local only: against the gitignored SinusBot snapshot in .sandbox/
 scripts/lint-go.sh                 # golangci-lint at CI's version
 (cd web && pnpm run lint)          # ESLint the web UI
 (cd web && pnpm run check)         # type-check the web UI

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -138,6 +139,7 @@ func (a *api) createFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "folder created", "folder_id", f.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.FolderCreated, f.Name, "")
 	writeJSON(w, http.StatusCreated, newFolderInfo(f))
 }
 
@@ -171,6 +173,7 @@ func (a *api) editFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "folder edited", "folder_id", id, "by", c.user.ID)
+	a.record(r, c.user, activity.FolderEdited, f.Name, "")
 	writeJSON(w, http.StatusOK, newFolderInfo(f))
 }
 
@@ -207,9 +210,11 @@ type contentsInfo struct {
 	// Ancestors are the folders it is in, from the top down, for the
 	// breadcrumb.
 	Ancestors []folderInfo `json:"ancestors"`
-	// Folders and Tracks are what it holds, each A–Z in natural order.
-	Folders []subfolderInfo `json:"folders"`
-	Tracks  []trackInfo     `json:"tracks"`
+	// Folders, Tracks and Stations are what it holds, each A–Z in
+	// natural order.
+	Folders  []subfolderInfo `json:"folders"`
+	Tracks   []trackInfo     `json:"tracks"`
+	Stations []stationInfo   `json:"stations"`
 }
 
 // folderContents returns what the folder ?folder= names holds, or the top
@@ -230,11 +235,13 @@ func (a *api) folderContents(w http.ResponseWriter, r *http.Request, _ *caller) 
 	}
 	slices.SortStableFunc(got.Folders, func(a, b store.Subfolder) int { return naturalCompare(a.Name, b.Name) })
 	slices.SortStableFunc(got.Tracks, func(a, b store.Track) int { return naturalCompare(a.Title, b.Title) })
+	slices.SortStableFunc(got.Stations, func(a, b store.Station) int { return naturalCompare(a.Name, b.Name) })
 
 	out := contentsInfo{
 		Ancestors: make([]folderInfo, 0, len(got.Ancestors)),
 		Folders:   make([]subfolderInfo, 0, len(got.Folders)),
 		Tracks:    make([]trackInfo, 0, len(got.Tracks)),
+		Stations:  make([]stationInfo, 0, len(got.Stations)),
 	}
 	if id != 0 {
 		f := newFolderInfo(got.Folder)
@@ -248,6 +255,9 @@ func (a *api) folderContents(w http.ResponseWriter, r *http.Request, _ *caller) 
 	}
 	for _, t := range got.Tracks {
 		out.Tracks = append(out.Tracks, newTrackInfo(t))
+	}
+	for _, s := range got.Stations {
+		out.Stations = append(out.Stations, newStationInfo(s))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
