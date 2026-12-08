@@ -111,6 +111,10 @@ Every run, dry runs included, prints a summary and saves a full report as Markdo
 
 acoustic-bot doesn't import SinusBot's Instances or their TeamSpeak identities: every Instance gets a fresh identity, so **the new bot has a new TS UID**. The server groups, channel permissions and other rights your SinusBot had on the TeamSpeak server don't carry over; grant them to the new bot by hand on the TeamSpeak server.
 
+## Residential Egress
+
+yt-dlp traffic leaves through an Egress on a home network, which dials in over the same HTTPS address; the Host needs no extra port. See [Running an Egress](egress.md).
+
 ## Third-party terms
 
 Some features sit against third-party terms (YouTube, Spotify, Deezer). acoustic-bot is self-hosted and non-commercial, and complying with those terms is the operator's responsibility. See [ADR-0002](adr/0002-third-party-terms-stance.md).

@@ -36,6 +36,12 @@ yt-dlp (/usr/local/bin/yt-dlp, a virtualenv in /opt/yt-dlp)
     standalone binary.
     Licence: The Unlicense, see yt-dlp/LICENSE.
 
+yamux (github.com/hashicorp/yamux, compiled into acoustic-bot)
+    Copyright (c) 2014 HashiCorp, Inc.
+    Licence: MPL-2.0. Its source code is available, unmodified, at
+    https://github.com/hashicorp/yamux, at the version in acoustic-bot's
+    go.mod.
+
 Inter font (embedded in the web UI)
     Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter).
     Licence: SIL Open Font License 1.1, see fonts/Inter-OFL.txt.

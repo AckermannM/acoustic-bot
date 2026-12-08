@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+
+# The acoustic-bot-egress image: the residential Egress (PRD 3.2), a static
+# Go binary on distroless, which brings CA certificates and a non-root
+# user and nothing else. Built natively per architecture (linux/amd64,
+# linux/arm64); see .github/workflows/image.yml and docs/egress.md.
+
+ARG ALPINE_VERSION=3.24
+ARG GO_VERSION=1.27.4
+
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS go
+ARG TARGETOS TARGETARCH
+ARG VERSION=dev
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+    -o /out/acoustic-bot-egress ./cmd/acoustic-bot-egress \
+    && mkdir -p /out/data
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=go /out/acoustic-bot-egress /usr/local/bin/acoustic-bot-egress
+COPY LICENSE /usr/share/doc/acoustic-bot-egress/LICENSE
+COPY docker/NOTICE.egress /usr/share/doc/acoustic-bot-egress/NOTICE
+# The credential lives on this volume; distroless's nonroot user owns it.
+COPY --from=go --chown=65532:65532 /out/data /data
+ENV ACOUSTIC_EGRESS_DATA_DIR=/data
+VOLUME /data
+ENTRYPOINT ["acoustic-bot-egress"]
+CMD ["run"]

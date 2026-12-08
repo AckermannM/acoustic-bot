@@ -15,6 +15,8 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
+	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/egress/wire"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -136,6 +138,15 @@ type Store interface {
 	ActivityRetention(ctx context.Context) (days int, err error)
 	SetActivityRetention(ctx context.Context, days int) error
 	PruneActivity(ctx context.Context, now time.Time) error
+
+	CreateEgressPairing(ctx context.Context, userID int64, name string, now time.Time) (string, time.Time, error)
+	PairEgress(ctx context.Context, token string, now time.Time) (store.Egress, string, error)
+	EgressByCredential(ctx context.Context, cred string) (store.Egress, error)
+	Egress(ctx context.Context, id int64) (store.Egress, error)
+	Egresses(ctx context.Context) ([]store.Egress, error)
+	DeleteEgress(ctx context.Context, id int64) error
+	EgressSeen(ctx context.Context, id int64, now time.Time) error
+	AddEgressTraffic(ctx context.Context, id, up, down int64, now time.Time) error
 }
 
 // Options configures the handler.
@@ -152,6 +163,13 @@ type Options struct {
 	// Cover reads the cover art in a Track's audio file; audio.Cover in
 	// production.
 	Cover func(ctx context.Context, path string) ([]byte, error)
+	// Egresses holds the paired Egresses' tunnels and the proxy through
+	// them. Its Traffic should go to Store.AddEgressTraffic.
+	Egresses *egress.Hub
+	// EgressCheck runs the Egress Test button's short yt-dlp check
+	// through proxyURL, and says what it found; egress.Check in
+	// production.
+	EgressCheck func(ctx context.Context, proxyURL string) (string, error)
 	// UI holds the built web UI, with index.html at its root.
 	UI fs.FS
 	// Version is the running release.
@@ -293,6 +311,14 @@ func (a *api) routes() []route {
 		{"GET /api/v1/activity", requires(access.ManageUsers), a.listActivity},
 		{"PUT /api/v1/activity/retention", requires(access.EditHostSettings), a.setActivityRetention},
 
+		{"GET /api/v1/egresses", signedIn, a.listEgresses},
+		{"POST /api/v1/egresses/pairings", requires(access.PairEgress), a.createEgressPairing},
+		{"DELETE /api/v1/egresses/{id}", signedIn, a.revokeEgress},
+		{"POST /api/v1/egresses/{id}/test", signedIn, a.testEgress},
+		// Called by an Egress, which proves itself with its pairing token
+		// or its credential instead of a session.
+		{"POST " + wire.PairPath, public, a.pairEgress},
+		{"GET " + wire.TunnelPath, byEgress, a.egressTunnel},
 		{"GET /api/v1/imports/sinusbot/last", signedIn, a.lastImportReport},
 	}
 }

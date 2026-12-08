@@ -319,7 +319,10 @@ func TestAnOwnerIsRefusedNowhere(t *testing.T) {
 	if res := newClient(t, h).do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("setup: status = %d", res.Code)
 	}
-	for pattern := range server.RouteNeeds(o) {
+	for pattern, need := range server.RouteNeeds(o) {
+		if need == "egress" {
+			continue // for Egresses, which have no session
+		}
 		owner := newClient(t, h)
 		if res := owner.do(http.MethodPost, "/api/v1/session", credentials("alice", "correct horse")); res.Code != http.StatusOK {
 			t.Fatalf("sign in: status = %d", res.Code)

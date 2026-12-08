@@ -3,6 +3,7 @@
 import DiscIcon from "@lucide/svelte/icons/disc-3";
 import FileInputIcon from "@lucide/svelte/icons/file-input";
 import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
+import HouseWifiIcon from "@lucide/svelte/icons/house-wifi";
 import LibraryIcon from "@lucide/svelte/icons/library";
 import ListOrderedIcon from "@lucide/svelte/icons/list-ordered";
 import ListMusicIcon from "@lucide/svelte/icons/list-music";
@@ -21,6 +22,7 @@ export type Page =
   | "roles"
   | "activity"
   | "settings"
+  | "egresses"
   | "import"
   | "account"
   | "voice";
@@ -46,6 +48,7 @@ export const pages: PageInfo[] = [
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
   { page: "activity", title: "Activity log", section: "Administration", icon: ScrollTextIcon, needs: "users.manage" },
   { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, ownerOnly: true },
+  { page: "egresses", title: "Egresses", section: "Administration", icon: HouseWifiIcon, needs: "egress.pair" },
   { page: "import", title: "SinusBot import", section: "Administration", icon: FileInputIcon, ownerOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },
   { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },

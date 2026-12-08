@@ -11,6 +11,7 @@
   import Activity from "$lib/components/activity.svelte";
   import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
+  import Egresses from "$lib/components/egresses.svelte";
   import ImportReport from "$lib/components/import-report.svelte";
   import AppSidebar from "$lib/components/app-sidebar.svelte";
   import PlayerBar from "$lib/components/player-bar.svelte";
@@ -229,6 +230,8 @@
             <ImportReport />
           {:else if view.page === "account"}
             <Account {session} {emailEnabled} onSignOut={doSignOut} onChanged={reloadSession} />
+          {:else if view.page === "egresses"}
+            <Egresses {session} />
           {:else if view.page === "voice"}
             <VoiceIdentities />
           {:else if view.page === "queue"}
