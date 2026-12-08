@@ -4,6 +4,7 @@
 // pick; the last pick is remembered only as the default for URLs without
 // one.
 import { listInstances, watchEvents, type Instance, type InstanceState } from "$lib/api";
+import { libraryChanged } from "$lib/library-events";
 
 /** The colour of the dot that shows an Instance's state. */
 export const stateDot: Record<InstanceState, string> = {
@@ -82,11 +83,28 @@ export class Instances {
       (l) => (this.list = l),
       (e) => (this.error = e instanceof Error ? e.message : String(e)),
     );
+    // Every connection but the first may follow Library changes missed
+    // while it was down.
+    let connected = false;
     const stop = watchEvents(
       (e) => {
-        if (e.type === "instances") this.list = e.instances;
-        else if (e.type === "instance") this.replace(e.instance);
-        else this.remove(e.id);
+        switch (e.type) {
+          case "instances":
+            this.list = e.instances;
+            if (connected) libraryChanged("all");
+            connected = true;
+            break;
+          case "instance":
+            this.replace(e.instance);
+            break;
+          case "instanceRemoved":
+            this.remove(e.id);
+            break;
+          case "library":
+            libraryChanged(e.folders);
+            break;
+          // Events a newer Host sends are left alone.
+        }
       },
       (l) => (this.live = l),
     );

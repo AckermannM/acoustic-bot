@@ -33,6 +33,7 @@
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import { combine, onLibraryChange, touches, type LibraryChange } from "$lib/library-events";
   import type { Sort } from "$lib/router";
   import AddToPlaylistDialog from "./library/add-to-playlist-dialog.svelte";
   import EditTrackDialog from "./library/edit-track-dialog.svelte";
@@ -180,6 +181,36 @@
   const searching = $derived(results !== null);
   const shownFolders = $derived(searching ? [] : (current?.folders ?? []));
   const shownTracks = $derived(results ?? current?.tracks ?? []);
+
+  // --- Live changes --------------------------------------------------
+
+  // Changes anyone makes, in this browser or another, arrive as the
+  // folders they touched. What is shown is fetched again shortly after the
+  // first, so a burst of changes, such as an upload of many files, costs one
+  // fetch.
+  let heard: LibraryChange = [];
+  let catchUp: ReturnType<typeof setTimeout> | undefined;
+
+  function hear(c: LibraryChange) {
+    heard = combine(heard, c);
+    catchUp ??= setTimeout(followChanges, 150);
+  }
+
+  function followChanges() {
+    const c = heard;
+    [heard, catchUp] = [[], undefined];
+    if (touches(c, folderId, current?.ancestors.map((f) => f.id) ?? [])) load(folderId);
+    if (results !== null) search();
+    loadFolders();
+  }
+
+  $effect(() => {
+    const stop = onLibraryChange(hear);
+    return () => {
+      stop();
+      clearTimeout(catchUp);
+    };
+  });
 
   // --- Editing -------------------------------------------------------
 
