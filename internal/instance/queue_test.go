@@ -15,7 +15,7 @@ func tr(id int64, title string) instance.Track {
 }
 
 func item(t instance.Track, by int64) instance.QueueItem {
-	return instance.QueueItem{Track: t, AddedBy: by}
+	return instance.QueueItem{Track: t, Adder: instance.Adder{AddedBy: by}}
 }
 
 func mustEnqueue(t *testing.T, m *instance.Manager, id int64, it instance.QueueItem, front bool) {

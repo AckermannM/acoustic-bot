@@ -63,9 +63,14 @@ func (a *api) libraryTracks(w http.ResponseWriter, r *http.Request) ([]instance.
 func queueItems(c *caller, tracks []instance.Track) []instance.QueueItem {
 	items := make([]instance.QueueItem, 0, len(tracks))
 	for _, t := range tracks {
-		items = append(items, instance.QueueItem{Track: t, AddedBy: c.user.ID, By: c.user.Username})
+		items = append(items, instance.QueueItem{Track: t, Adder: c.adder()})
 	}
 	return items
+}
+
+// adder is the caller as the adder of a Queue item.
+func (c *caller) adder() instance.Adder {
+	return instance.Adder{AddedBy: c.user.ID, By: c.user.Username}
 }
 
 func (a *api) enqueue(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -175,4 +180,16 @@ func (a *api) next(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+}
+
+// previous goes back to the Track before, or starts the current one again
+// after its first 3 s. The Track it leaves returns to the Queue as the
+// caller's, unless it came from the Queue.
+func (a *api) previous(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	err := a.o.Instances.Previous(in.ID, c.adder())
+	a.answerControl(w, r, c, in, "go back", err)
 }

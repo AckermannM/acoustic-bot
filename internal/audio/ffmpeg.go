@@ -103,11 +103,16 @@ func (e *ffmpegEncoder) Close() error {
 	return nil
 }
 
-// Decode starts decoding the audio file at path to the pipeline's PCM. The
-// decoder runs until its output is read to the end or it is closed.
-func Decode(path string) (io.ReadCloser, error) {
+// Decode starts decoding the audio file at path to the pipeline's PCM,
+// from the position from on (FFmpeg's input seeking). The decoder runs
+// until its output is read to the end or it is closed.
+func Decode(path string, from time.Duration) (io.ReadCloser, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-i", "file:" + path, "-vn"}
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
+	if from > 0 {
+		args = append(args, "-ss", strconv.FormatFloat(from.Seconds(), 'f', 3, 64))
+	}
+	args = append(args, "-i", "file:"+path, "-vn")
 	args = append(args, pcmArgs...)
 	args = append(args, "pipe:1")
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)

@@ -219,8 +219,24 @@ export const stopInstance = (id: number) => call<Instance>("POST", `/instances/$
 export const setInstanceVolume = (id: number, volume: number) =>
   call<Instance>("POST", `/instances/${id}/volume`, { volume });
 
+/** Holds what plays at its position until resumed; next, play now and stop end the pause too. */
+export const pauseInstance = (id: number) => call<Instance>("POST", `/instances/${id}/pause`);
+
+/** Plays on what was paused, from where it stopped. */
+export const resumeInstance = (id: number) => call<Instance>("POST", `/instances/${id}/resume`);
+
 /** Skips to the first Queue item, or stops when the Queue is empty. */
 export const nextOnInstance = (id: number) => call<Instance>("POST", `/instances/${id}/next`);
+
+/**
+ * Goes back to the Track before, putting the current one back at Queue
+ * position 1; after a Track's first 3 s, starts it again instead.
+ */
+export const previousOnInstance = (id: number) => call<Instance>("POST", `/instances/${id}/previous`);
+
+/** Plays what plays from positionMs on; at or past its end it acts like next. */
+export const seekInstance = (id: number, positionMs: number) =>
+  call<Instance>("POST", `/instances/${id}/seek`, { positionMs });
 
 /** Adds a Track to the end of the Queue; while nothing plays, it plays at once. */
 export const enqueue = (id: number, trackId: number) =>

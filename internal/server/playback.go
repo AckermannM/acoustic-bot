@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -66,6 +67,55 @@ func (a *api) playPlaylist(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 }
 
+// pause holds what the Instance plays at its position, until resume.
+// Pausing a paused Instance changes nothing.
+func (a *api) pause(w http.ResponseWriter, r *http.Request, c *caller) {
+	a.pauseOrResume(w, r, c, a.o.Instances.Pause)
+}
+
+// resume plays on what the Instance paused, from where it stopped.
+func (a *api) resume(w http.ResponseWriter, r *http.Request, c *caller) {
+	a.pauseOrResume(w, r, c, a.o.Instances.Resume)
+}
+
+func (a *api) pauseOrResume(w http.ResponseWriter, r *http.Request, c *caller, do func(id int64) error) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	a.answerControl(w, r, c, in, "pause or resume", do(in.ID))
+}
+
+// controlConflicts are the errors with which an Instance refuses a
+// playback control in the state it is in, and what the 409 for each says.
+var controlConflicts = []struct {
+	err error
+	msg string
+}{
+	{instance.ErrNotConnected, notConnectedMsg},
+	{instance.ErrNothingPlaying, "Nothing is playing."},
+	{instance.ErrNotPaused, "Nothing is paused."},
+	{instance.ErrNotSeekable, "Can't seek in live audio."},
+	{instance.ErrNothingBefore, "There is nothing to go back to."},
+}
+
+// answerControl answers a playback control on the Instance in that
+// returned err: with the Instance as GET shows it, a 409 when the
+// Instance's state refused it, or a 500, logged as failing to do what.
+func (a *api) answerControl(w http.ResponseWriter, r *http.Request, c *caller, in store.Instance, what string, err error) {
+	if err == nil {
+		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+		return
+	}
+	for _, x := range controlConflicts {
+		if errors.Is(err, x.err) {
+			writeError(w, http.StatusConflict, x.msg)
+			return
+		}
+	}
+	internalError(w, r, what, err)
+}
+
 // repeatRequest is the repeat mode to set.
 type repeatRequest struct {
 	Mode store.RepeatMode `json:"mode"`
@@ -121,4 +171,36 @@ func (a *api) setShuffle(w http.ResponseWriter, r *http.Request, c *caller) {
 	in.Shuffle = *req.Shuffle
 	a.o.Instances.SetShuffle(in.ID, in.Shuffle)
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+}
+
+// seekRequest is where to seek: positionMs from the Track's start, or
+// offsetMs from where it plays now; exactly one.
+type seekRequest struct {
+	PositionMs *int64 `json:"positionMs"`
+	OffsetMs   *int64 `json:"offsetMs"`
+}
+
+// seek plays the Track that plays on the Instance from another position.
+// A position below 0 is 0; one at or past the Track's end acts like next.
+func (a *api) seek(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	const hint = "Send a JSON object with positionMs, from the Track's start, or offsetMs, from where it plays now."
+	var req seekRequest
+	if !readJSON(w, r, &req, hint) {
+		return
+	}
+	var err error
+	switch {
+	case req.PositionMs != nil && req.OffsetMs == nil:
+		err = a.o.Instances.SeekTo(in.ID, time.Duration(*req.PositionMs)*time.Millisecond)
+	case req.OffsetMs != nil && req.PositionMs == nil:
+		err = a.o.Instances.SeekBy(in.ID, time.Duration(*req.OffsetMs)*time.Millisecond)
+	default:
+		writeError(w, http.StatusBadRequest, hint)
+		return
+	}
+	a.answerControl(w, r, c, in, "seek", err)
 }

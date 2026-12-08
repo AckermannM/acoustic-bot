@@ -3,6 +3,7 @@ package chat_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/chat"
@@ -19,6 +20,42 @@ type player struct {
 	playlist *instance.Playlist
 	repeat   store.RepeatMode
 	shuffle  bool
+	// history holds the Tracks next skipped; previousBy who went back
+	// last.
+	history    []instance.Track
+	previousBy instance.Adder
+	paused     bool
+	position   time.Duration
+}
+
+func (p *player) Previous(_ int64, by instance.Adder) error {
+	if p.playing == nil && len(p.history) == 0 {
+		return instance.ErrNothingBefore
+	}
+	p.previousBy, p.paused = by, false
+	if n := len(p.history); n > 0 {
+		if p.playing != nil {
+			p.queue = append([]instance.QueueItem{{Track: *p.playing, Adder: by}}, p.queue...)
+		}
+		p.playing, p.history = &p.history[n-1], p.history[:n-1]
+	}
+	return nil
+}
+
+func (p *player) Pause(int64) error {
+	if p.playing == nil {
+		return instance.ErrNothingPlaying
+	}
+	p.paused = true
+	return nil
+}
+
+func (p *player) Resume(int64) error {
+	if !p.paused {
+		return instance.ErrNotPaused
+	}
+	p.paused = false
+	return nil
 }
 
 func (p *player) PlayPlaylist(_ int64, pl instance.Playlist) error {
@@ -33,12 +70,15 @@ func (p *player) SetRepeat(_ int64, mode store.RepeatMode) { p.repeat = mode }
 
 func (p *player) SetShuffle(_ int64, on bool) { p.shuffle = on }
 
-func (p *player) Play(_ int64, t instance.Track) error { p.playing = &t; return nil }
+func (p *player) Play(_ int64, t instance.Track) error { p.playing, p.paused = &t, false; return nil }
 
-func (p *player) Stop(int64) error { p.playing = nil; return nil }
+func (p *player) Stop(int64) error { p.playing, p.paused = nil, false; return nil }
 
 func (p *player) Next(int64) error {
-	p.playing = nil
+	if p.playing != nil {
+		p.history = append(p.history, *p.playing)
+	}
+	p.playing, p.paused = nil, false
 	if len(p.queue) > 0 {
 		p.playing, p.queue = &p.queue[0].Track, p.queue[1:]
 	}
@@ -60,8 +100,24 @@ func (p *player) Enqueue(_ int64, it instance.QueueItem, front bool) (int, error
 
 func (p *player) SetVolume(_ int64, v int) { p.volume = v }
 
+func (p *player) SeekTo(id int64, pos time.Duration) error {
+	switch {
+	case p.playing == nil:
+		return instance.ErrNothingPlaying
+	case p.playing.Live:
+		return instance.ErrNotSeekable
+	}
+	p.position = max(pos, 0)
+	return nil
+}
+
+func (p *player) SeekBy(id int64, d time.Duration) error {
+	return p.SeekTo(id, p.position+d)
+}
+
 func (p *player) Status(int64) instance.Status {
-	st := instance.Status{State: instance.Connected, Playing: p.playing, Queue: p.queue, Repeat: p.repeat, Shuffle: p.shuffle}
+	st := instance.Status{State: instance.Connected, Playing: p.playing, Queue: p.queue, Paused: p.paused, Repeat: p.repeat, Shuffle: p.shuffle,
+		Position: p.position.Milliseconds(), PositionAt: time.Now()}
 	if p.playlist != nil {
 		st.Playlist = &instance.PlaylistStatus{ID: p.playlist.ID, Name: p.playlist.Name, Position: 1, Length: len(p.playlist.Tracks)}
 	}
@@ -330,5 +386,176 @@ func TestPlaylistRepeatAndShuffleNeedPlaybackControl(t *testing.T) {
 	}
 	if p.playlist != nil || p.repeat != "" || p.shuffle {
 		t.Errorf("player changed: %+v", p)
+	}
+}
+
+func TestPrevAndPreviousGoBackAsWhoeverSentThem(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd)
+	if got := b.say(stranger, "!prev"); !strings.Contains(got, "nothing to go back to") {
+		t.Errorf("!prev on an idle Instance = %q, want nothing to go back to", got)
+	}
+	b.say(stranger, "!q blue")
+	b.say(stranger, "!q ceremony")
+	b.say(stranger, "!next")
+
+	if got := b.say(stranger, "!prev"); got != "Now playing: New Order – Blue Monday." {
+		t.Errorf("!prev = %q, want what plays now", got)
+	}
+	if want := (instance.Adder{By: "Stranger"}); p.previousBy != want {
+		t.Errorf("previous by %+v, want Stranger, no User", p.previousBy)
+	}
+	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, aliceTS.UID, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.say(aliceTS, "!previous"); got != "Now playing: New Order – Blue Monday." {
+		t.Errorf("!previous = %q, want what plays now", got)
+	}
+	if want := (instance.Adder{AddedBy: b.owner.ID, By: "alice"}); p.previousBy != want {
+		t.Errorf("previous by %+v, want alice", p.previousBy)
+	}
+}
+
+func TestPrevNeedsPlaybackControl(t *testing.T) {
+	b, p := newDJ(t, access.QueueAdd)
+	b.say(stranger, "!q blue")
+	for _, cmd := range []string{"!prev", "!previous"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
+			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
+		}
+	}
+	if p.previousBy != (instance.Adder{}) {
+		t.Error("previous went through")
+	}
+	if help := b.say(stranger, "!help"); strings.Contains(help, "!prev") {
+		t.Errorf("help = %q, want no !prev", help)
+	}
+}
+
+func TestPauseTogglesAndResumeAndPlayAloneResume(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+
+	for _, cmd := range []string{"!pause", "!resume", "!play"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "Nothing is") || p.paused {
+			t.Errorf("%s with nothing playing = %q, want it to say so", cmd, got)
+		}
+	}
+
+	b.say(stranger, "!play blue monday")
+	if got := b.say(stranger, "!pause"); !strings.Contains(got, "Paused") || !strings.Contains(got, "Blue Monday") || !p.paused {
+		t.Errorf("!pause while playing = %q, paused %v; want it paused", got, p.paused)
+	}
+	if got := b.say(stranger, "!pause"); !strings.Contains(got, "Resumed") || p.paused {
+		t.Errorf("!pause while paused = %q, paused %v; want it resumed", got, p.paused)
+	}
+	if got := b.say(stranger, "!resume"); !strings.Contains(got, "Nothing is paused") {
+		t.Errorf("!resume while playing = %q, want it to say nothing is paused", got)
+	}
+	b.say(stranger, "!pause")
+	if got := b.say(stranger, "!resume"); !strings.Contains(got, "Resumed") || p.paused {
+		t.Errorf("!resume while paused = %q, paused %v", got, p.paused)
+	}
+	b.say(stranger, "!pause")
+	if got := b.say(stranger, "!p"); !strings.Contains(got, "Resumed") || p.paused || p.playing.Title != "Blue Monday" {
+		t.Errorf("!p alone while paused = %q, paused %v, playing %+v; want Blue Monday resumed", got, p.paused, p.playing)
+	}
+	if got := b.say(stranger, "!play"); !strings.Contains(got, "Nothing is paused") || !strings.Contains(got, "#ID") {
+		t.Errorf("!play alone while playing = %q, want it to say so and how to name a Track", got)
+	}
+	if got := b.say(stranger, "!playing"); !strings.Contains(got, "Blue Monday") {
+		t.Errorf("!playing = %q", got)
+	}
+	b.say(stranger, "!pause")
+	if got := b.say(stranger, "!playing"); !strings.Contains(got, "Paused: New Order – Blue Monday") {
+		t.Errorf("!playing while paused = %q, want it to say the Track is paused", got)
+	}
+}
+
+func TestPauseAndResumeNeedPlaybackControl(t *testing.T) {
+	b, p := newDJ(t, access.QueueAdd)
+	b.say(stranger, "!q blue")
+	for _, cmd := range []string{"!pause", "!resume", "!play"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
+			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
+		}
+	}
+	if p.paused {
+		t.Error("a Listener without playback control paused")
+	}
+	if help := b.say(stranger, "!help"); strings.Contains(help, "!pause") || strings.Contains(help, "!resume") {
+		t.Errorf("help = %q, want neither !pause nor !resume", help)
+	}
+
+	b2, _ := newDJ(t, access.PlaybackControl)
+	if help := b2.say(stranger, "!help"); !strings.Contains(help, "!pause") || !strings.Contains(help, "!resume") {
+		t.Errorf("help with playback control = %q, want !pause and !resume", help)
+	}
+}
+
+func TestSeekTakesAPositionOrAnOffsetAndRepliesWithTheNewPosition(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	if got := b.say(stranger, "!seek 1:23"); !strings.Contains(got, "Nothing") {
+		t.Errorf("!seek with nothing playing = %q, want it refused", got)
+	}
+	b.say(stranger, "!play blue monday")
+
+	for _, c := range []struct {
+		cmd  string
+		want time.Duration
+		says string
+	}{
+		{"!seek 1:23", 83 * time.Second, "1:23"},
+		{"!seek +30", 113 * time.Second, "1:53"},
+		{"!seek -10", 103 * time.Second, "1:43"},
+		{"!seek 90", 90 * time.Second, "1:30"},
+		{"!seek 1:02:03", time.Hour + 2*time.Minute + 3*time.Second, "1:02:03"},
+		{"!seek 0:07", 7 * time.Second, "0:07"},
+		{"!seek -1:00", 0, "0:00"},
+	} {
+		got := b.say(stranger, c.cmd)
+		if p.position != c.want || !strings.Contains(got, c.says) || !strings.Contains(got, "Blue Monday") {
+			t.Errorf("%s = %q, position %v; want %v, saying %s", c.cmd, got, p.position, c.want, c.says)
+		}
+	}
+	for _, bad := range []string{"!seek", "!seek soon", "!seek 1:75", "!seek 1::2", "!seek +", "!seek 1:2:3:4"} {
+		if got := b.say(stranger, bad); !strings.Contains(got, "!seek 1:23") || p.position != 0 {
+			t.Errorf("%s = %q, position %v; want the format explained, no seek", bad, got, p.position)
+		}
+	}
+
+	p.playing = &instance.Track{Title: "Radio", Live: true}
+	if got := b.say(stranger, "!seek 10"); got != "Can't seek in live audio." {
+		t.Errorf("!seek in live audio = %q, want it refused as live", got)
+	}
+}
+
+func TestSeekWhilePausedRepliesThatItStaysPausedAtTheNewPosition(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	b.say(stranger, "!play blue monday")
+	b.say(stranger, "!pause")
+
+	got := b.say(stranger, "!seek 1:23")
+	if p.position != 83*time.Second || !p.paused {
+		t.Fatalf("after !seek while paused: position %v, paused %v; want 83s, paused", p.position, p.paused)
+	}
+	if !strings.Contains(got, "Paused") || !strings.Contains(got, "Blue Monday") || !strings.Contains(got, "1:23") || !strings.Contains(got, "!resume") {
+		t.Errorf("!seek while paused = %q, want it paused at 1:23 and how to resume", got)
+	}
+	if strings.Contains(got, "Playing") {
+		t.Errorf("!seek while paused = %q, want it not to claim the Track plays", got)
+	}
+}
+
+func TestSeekNeedsPlaybackControl(t *testing.T) {
+	b, p := newDJ(t, access.QueueAdd)
+	b.say(stranger, "!q blue")
+	if got := b.say(stranger, "!seek 10"); !strings.Contains(got, "may not") || p.position != 0 {
+		t.Errorf("!seek without playback control = %q, position %v; want a refusal", got, p.position)
+	}
+	if help := b.say(stranger, "!help"); strings.Contains(help, "!seek") {
+		t.Errorf("help = %q, want no !seek without playback control", help)
+	}
+	b2, _ := newDJ(t, access.PlaybackControl)
+	if help := b2.say(stranger, "!help"); !strings.Contains(help, "!seek") {
+		t.Errorf("help with playback control = %q, want !seek", help)
 	}
 }
