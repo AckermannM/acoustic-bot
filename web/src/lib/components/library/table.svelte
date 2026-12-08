@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Library's file-manager table: the open folder's subfolders, then
-  // its Tracks (or a search's Tracks), sortable by column with folders
+  // its Tracks (or a search's folders and Tracks), sortable by column with folders
   // always on top. ↑/↓, Home/End move between rows; Enter and double-click
   // open a folder or do a Track's primary action. Long lists render only
   // the rows near the screen.
@@ -12,7 +12,7 @@
   import PlayIcon from "@lucide/svelte/icons/play";
   import { tick, untrack, type Snippet } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import { trackCoverUrl, type Subfolder, type Track } from "$lib/api";
+  import { trackCoverUrl, type Track } from "$lib/api";
   import type { Sort, SortColumn } from "$lib/router";
   import { formatTime } from "$lib/utils";
   import { follow } from "$lib/navigation.svelte";
@@ -20,7 +20,8 @@
   import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { sortRows, type Row } from "./sort";
+  import Highlighted from "./highlighted.svelte";
+  import { sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
 
   type Menu<T> = Snippet<[T, typeof DropdownMenu.Item, typeof DropdownMenu.Separator]>;
 
@@ -40,13 +41,16 @@
     folderMenu,
     onCopyTitle,
   }: {
-    folders: Subfolder[];
-    tracks: Track[];
+    folders: FolderItem[];
+    tracks: TrackItem[];
     sort: Sort;
     onSort: (sort: Sort) => void;
-    /** Whether tracks are a search's results, best first, with their folder shown. */
+    /**
+     * Whether folders and tracks are a search's results, best first, with
+     * the letters matched in bold and the folder each is in shown.
+     */
     searching: boolean;
-    /** The name of a Track's folder, for search results. */
+    /** The name of a folder a search result is in. */
     folderName: (id: number | null) => string;
     folderHref: (id: number | null) => string;
     onOpenFolder: (id: number | null) => void;
@@ -58,7 +62,7 @@
     /** A Track's menu items, or null when there are none. */
     trackMenu: Menu<Track> | null;
     /** A folder's menu items, or null when there are none. */
-    folderMenu: Menu<Subfolder> | null;
+    folderMenu: Menu<FolderItem> | null;
     onCopyTitle: (t: Track) => void;
   } = $props();
 
@@ -208,7 +212,19 @@
   </DropdownMenu.Root>
 {/snippet}
 
-{#snippet folderCells(f: Subfolder)}
+{#snippet folderLink(id: number | null)}
+  <td class="py-1 pr-4">
+    <a
+      href={folderHref(id)}
+      class="text-left text-muted-foreground underline-offset-4 hover:underline"
+      onclick={(e) => follow(e, () => onOpenFolder(id))}
+    >
+      {folderName(id)}
+    </a>
+  </td>
+{/snippet}
+
+{#snippet folderCells(f: FolderItem)}
   {#if primary}
     <td class="py-1"></td>
   {/if}
@@ -217,11 +233,11 @@
       <FolderIcon class="size-4" />
     </div>
   </td>
-  <td class="py-1 pr-4 font-medium">{f.name}</td>
+  <td class="py-1 pr-4 font-medium"><Highlighted text={f.name} matches={f.matches?.name} /></td>
   <td class="py-1 pr-4"></td>
   <td class="py-1 pr-4"></td>
   {#if searching}
-    <td class="py-1 pr-4"></td>
+    {@render folderLink(f.parentId)}
   {/if}
   <td class="py-1 pr-4 text-muted-foreground">{f.createdBy?.username ?? ""}</td>
   <td class="py-1 pr-4 text-right tabular-nums">{f.durationMs ? formatTime(f.durationMs) : ""}</td>
@@ -236,7 +252,7 @@
   {/if}
 {/snippet}
 
-{#snippet trackCells(t: Track)}
+{#snippet trackCells(t: TrackItem)}
   {#if primary}
     <td class="py-1">
       <Tooltip.Root>
@@ -274,19 +290,11 @@
       </div>
     {/if}
   </td>
-  <td class="py-1 pr-4">{t.title}</td>
-  <td class="py-1 pr-4">{t.artist}</td>
-  <td class="py-1 pr-4">{t.album}</td>
+  <td class="py-1 pr-4"><Highlighted text={t.title} matches={t.matches?.title} /></td>
+  <td class="py-1 pr-4"><Highlighted text={t.artist} matches={t.matches?.artist} /></td>
+  <td class="py-1 pr-4"><Highlighted text={t.album} matches={t.matches?.album} /></td>
   {#if searching}
-    <td class="py-1 pr-4">
-      <a
-        href={folderHref(t.folderId)}
-        class="text-left text-muted-foreground underline-offset-4 hover:underline"
-        onclick={(e) => follow(e, () => onOpenFolder(t.folderId))}
-      >
-        {folderName(t.folderId)}
-      </a>
-    </td>
+    {@render folderLink(t.folderId)}
   {/if}
   <td class="py-1 pr-4 text-muted-foreground">{t.addedBy?.username ?? ""}</td>
   <td class="py-1 pr-4 text-right tabular-nums">{t.durationMs ? formatTime(t.durationMs) : ""}</td>
