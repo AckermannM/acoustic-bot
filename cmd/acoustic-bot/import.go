@@ -18,11 +18,14 @@ import (
 )
 
 const importUsage = `usage: acoustic-bot import sinusbot --data <copy of data/> --config <config.ini>
-                                  [--check | --dry-run] [--owner <username>]
+                                  [--external <path>] [--check | --dry-run]
+                                  [--owner <username>]
 
   --data     a copy of SinusBot's data directory (sqlite3 .backup is safe
              while SinusBot runs); it is never written to
   --config   SinusBot's config.ini
+  --external a copy of SinusBot's external music folder (ExternalFileBase);
+             its files are copied in as Tracks. Without it they are skipped
   --check    read-only: print the backend, user_version, tables and row
              counts, and flag drift from the observed v8 schema
   --dry-run  report what an import would do without changing anything
@@ -63,6 +66,7 @@ func runImport(ctx context.Context, env importEnv, args []string, stdout io.Writ
 	data := fs.String("data", "", "")
 	configPath := fs.String("config", "", "")
 	owner := fs.String("owner", "", "")
+	external := fs.String("external", "", "")
 	if err := fs.Parse(args[1:]); err != nil {
 		return usageError{fmt.Errorf("import sinusbot: %w", err)}
 	}
@@ -95,6 +99,7 @@ func runImport(ctx context.Context, env importEnv, args []string, stdout io.Writ
 	report, err := sinusbot.Import(ctx, sinusbot.ImportOptions{
 		DataDir:    *data,
 		ConfigPath: *configPath,
+		External:   *external,
 		Store:      db,
 		Blobs:      blobs,
 		Owner:      who,

@@ -713,6 +713,37 @@ export const removeSmtp = () => call<void>("DELETE", "/settings/smtp");
 
 export const sendTestMail = (to: string) => call<void>("POST", "/settings/smtp/test", { to });
 
+export type YtDlpChannel = "stable" | "nightly";
+
+/** How a yt-dlp update ended. */
+export type YtDlpOutcome = "updated" | "up_to_date" | "rolled_back" | "not_tested" | "failed";
+
+/** What one yt-dlp update did; to is the version it installed, if any. */
+export type YtDlpUpdate = {
+  at: string;
+  channel: YtDlpChannel;
+  outcome: YtDlpOutcome;
+  from: string;
+  to?: string;
+  message: string;
+};
+
+/** yt-dlp's daily self-update, as Owners see and set it. */
+export type YtDlp = {
+  /** The yt-dlp in use; "" if it doesn't run. */
+  version: string;
+  channel: YtDlpChannel;
+  /** The Egress the update's check runs through; null if none is picked. */
+  egressId: number | null;
+  /** The last update; null before the first. */
+  lastUpdate: YtDlpUpdate | null;
+};
+
+export const getYtDlp = () => call<YtDlp>("GET", "/settings/ytdlp");
+
+export const saveYtDlp = (s: { channel: YtDlpChannel; egressId: number | null }) =>
+  call<YtDlp>("PUT", "/settings/ytdlp", s);
+
 /** A named set of Permissions. Shipped Roles can be edited but not deleted. */
 export type Role = { id: number; name: string; shipped: boolean; permissions: string[] };
 
@@ -840,7 +871,10 @@ export type ImportReport = {
   dryRun: boolean;
   /** The Owner who ran it. */
   owner: string;
-  /** Per kind ("folder", "track", "url", "playlist"), per action. */
+  /**
+   * Per kind ("folder", "track", "station", "stream", "sound", "playlist",
+   * "playlist entry", "url"), per action.
+   */
   counts: Record<string, Record<string, number>>;
   items: {
     kind: string;
@@ -851,6 +885,8 @@ export type ImportReport = {
     note?: string;
   }[];
   skipped: { kind: string; sinusbotId: string; name: string; reason: string }[];
+  /** SinusBot's YouTube URL entries, played here as Streams: to save to the Library later. */
+  streams?: { sinusbotId: string; title: string; url: string }[];
   rehashFailures: { blob: string; actual: string }[];
   notes: string[];
 };

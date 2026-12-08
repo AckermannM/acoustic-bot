@@ -143,6 +143,20 @@ func serve() error {
 	}
 	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Log: log})
 
+	// yt-dlp updates itself into the data volume; the yt-dlp there comes
+	// first on the PATH, ahead of the image's.
+	ytdlpUpdater := ytdlp.NewUpdater(ytdlp.Options{
+		Dir:    filepath.Join(cfg.DataDir, "yt-dlp"),
+		Env:    ytdlp.Python{},
+		Store:  db,
+		Router: router,
+		Log:    log,
+	})
+	if err := os.Setenv("PATH", ytdlpUpdater.BinDir()+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
+		return err
+	}
+	go ytdlpUpdater.Run(ctx)
+
 	// Links play as Streams through the requester's Egress, into the
 	// Stream cache.
 	links = streams.New(streams.Options{
@@ -193,6 +207,7 @@ func serve() error {
 			Mail:        mail.SMTP{},
 			// The SinusBot importer saves its reports there.
 			ImportReports: filepath.Join(cfg.DataDir, sinusbot.ReportsDir),
+			YtDlp:         ytdlpUpdater,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

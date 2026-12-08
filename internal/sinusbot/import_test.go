@@ -321,10 +321,12 @@ func TestARerunWithoutChangesChangesNothing(t *testing.T) {
 		t.Errorf("Library after the re-run =\n%q\nwant\n%q", got, before)
 	}
 	want := map[string]map[string]int{
-		"folder":   {"unchanged": 4},
-		"track":    {"unchanged": 10},
-		"url":      {"skipped": 2},
-		"playlist": {"skipped": 3},
+		"folder":         {"unchanged": 4},
+		"track":          {"unchanged": 10},
+		"station":        {"unchanged": 1},
+		"stream":         {"listed": 1},
+		"playlist":       {"unchanged": 3},
+		"playlist entry": {"skipped": 1}, // the radio Station in Playlist A
 	}
 	if !reflect.DeepEqual(r.Counts, want) {
 		t.Errorf("Counts = %v, want %v", r.Counts, want)
@@ -392,10 +394,13 @@ func TestARerunAddsNewItemsAndUpdatesOnlyThoseNotEditedHere(t *testing.T) {
 		t.Errorf("Library =\n%q\nwant\n%q", got, want)
 	}
 	wantCounts := map[string]map[string]int{
-		"folder":   {"unchanged": 2, "updated": 1, "kept": 1},
-		"track":    {"added": 1, "updated": 1, "unchanged": 7, "kept": 1, "deleted": 1},
-		"url":      {"skipped": 2},
-		"playlist": {"skipped": 3},
+		"folder":  {"unchanged": 2, "updated": 1, "kept": 1},
+		"track":   {"added": 1, "updated": 1, "unchanged": 7, "kept": 1, "deleted": 1},
+		"station": {"unchanged": 1},
+		"stream":  {"listed": 1},
+		// Deleting the AAC Track here took it out of Playlist A: an edit.
+		"playlist":       {"unchanged": 2, "kept": 1},
+		"playlist entry": {"skipped": 1},
 	}
 	if !reflect.DeepEqual(r.Counts, wantCounts) {
 		t.Errorf("Counts = %v, want %v", r.Counts, wantCounts)
@@ -513,14 +518,17 @@ func TestBlobsThatFailTheirReHashAreReportedAndSkipped(t *testing.T) {
 	}
 }
 
-func TestEntriesForLaterAreSkippedWithAReason(t *testing.T) {
+func TestEntriesItCantImportAreSkippedWithAReason(t *testing.T) {
 	f := sinusbottest.Sample()
+	f.Folders = append(f.Folders, sinusbottest.Folder{External: true, Path: "Artist", Title: "Artist"})
 	f.Tracks = append(f.Tracks,
-		sinusbottest.Track{UUID: "5fx00000-0000-4000-8000-000000000001", Title: "Airhorn", Audio: sinusbottest.Clip(12),
-			Extra: map[string]any{"sfx": true, "volume": 80}},
 		sinusbottest.Track{External: true, Path: "Artist/song.wav", Title: "External song", Audio: sinusbottest.Clip(13)},
 		sinusbottest.Track{UUID: "0a0d0000-0000-4000-8000-000000000001", Title: "Not audio", Audio: []byte("not audio at all")},
 	)
+	f.Playlists = append(f.Playlists, sinusbottest.Playlist{
+		UUID: "b0000000-0000-4000-8000-000000000001", Name: "Mixed",
+		Entries: []string{"0a0d0000-0000-4000-8000-000000000001", sinusbottest.TrackFLAC},
+	})
 	tg := newTarget(t)
 
 	r := tg.run(t, write(t, f), false)
@@ -530,21 +538,18 @@ func TestEntriesForLaterAreSkippedWithAReason(t *testing.T) {
 		got[s.Name] = s.Kind + ": " + s.Reason
 	}
 	for name, want := range map[string]string{
-		"Test Radio Stream":      "url: URL entries",
-		"YouTube URL entry":      "url: URL entries",
-		"Test Playlist A":        "playlist: Playlists",
-		"Empty Playlist":         "playlist: Playlists",
-		"Airhorn":                "track: an SFX Track",
-		"External song":          "track: in the external music folder",
-		"Not audio":              "track: its blob isn't audio",
-		"Plälist mit Ümlauten ♫": "playlist: Playlists",
+		"Artist":                   "folder: in the external music folder; import it with --external",
+		"External song":            "track: in the external music folder; import it with --external",
+		"Not audio":                "track: its blob isn't audio",
+		"Mixed, entry 1":           "playlist entry: it is a Track that isn't imported: its blob isn't audio",
+		"Test Playlist A, entry 4": "playlist entry: it is a URL entry, imported as a Station",
 	} {
 		if !strings.HasPrefix(got[name], want) {
 			t.Errorf("%q skipped as %q, want %q…", name, got[name], want)
 		}
 	}
-	if len(r.Skipped) != 8 {
-		t.Errorf("%d skipped, want 8: %+v", len(r.Skipped), r.Skipped)
+	if len(r.Skipped) != 5 {
+		t.Errorf("%d skipped, want 5: %+v", len(r.Skipped), r.Skipped)
 	}
 }
 

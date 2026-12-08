@@ -176,7 +176,7 @@ func (s *Store) DeleteItems(ctx context.Context, items Items, allow func(Deletio
 		}
 		for b := range blobs {
 			var used bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tracks WHERE blob = ?)`, b).Scan(&used); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tracks WHERE blob = ?1) OR EXISTS (SELECT 1 FROM sounds WHERE blob = ?1)`, b).Scan(&used); err != nil {
 				return err
 			}
 			if !used {

@@ -1,227 +1,391 @@
-// Package ytdlp runs the yt-dlp program: it reads what a link holds,
-// downloads its audio, or streams live audio from it. Every run goes
-// through the proxy it is given, an Egress's (PRD 3.2), or direct for "".
+// Package ytdlp keeps yt-dlp current without rebuilding the image (PRD
+// 3.5): once a day an Updater installs the latest release of the Owner's
+// channel into a new venv on the data volume, checks it with a short
+// extraction through the Egress an Owner picked, and only then makes it
+// the yt-dlp every job runs. One that fails the check is thrown away, so
+// the previous version stays in use.
+//
+// Until the first update the image's pinned yt-dlp is the one in use.
 package ytdlp
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os/exec"
-	"strings"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
-// Program is the yt-dlp program at Path ("yt-dlp" on the PATH if "").
-type Program struct {
-	Path string
+// Why Configure refuses settings.
+var (
+	ErrUnknownChannel = errors.New(`the channel must be "stable" or "nightly"`)
+	ErrUnknownEgress  = errors.New("there is no such Egress")
+)
+
+// Purpose names the check in the picked Egress's usage log.
+const Purpose = "yt-dlp update"
+
+// Channel is the release channel updates come from.
+type Channel string
+
+// The Channels: yt-dlp's stable releases, and its nightly builds, which an
+// Owner opts into.
+const (
+	Stable  Channel = "stable"
+	Nightly Channel = "nightly"
+)
+
+// Settings are what an Owner sets in Host settings.
+type Settings struct {
+	Channel Channel `json:"channel"`
+	// Egress is the Egress the check runs through, 0 if none is picked.
+	Egress int64 `json:"egress"`
 }
 
-func (p Program) path() string {
-	if p.Path == "" {
-		return "yt-dlp"
+// Outcome is how an update ended. Its value is a stable name used in the
+// API and the database.
+type Outcome string
+
+// The Outcomes.
+const (
+	// Updated: a newer yt-dlp passed the check and is now in use.
+	Updated Outcome = "updated"
+	// UpToDate: the channel had nothing newer than the yt-dlp in use.
+	UpToDate Outcome = "up_to_date"
+	// RolledBack: the new yt-dlp failed the check, so the previous one
+	// stays in use.
+	RolledBack Outcome = "rolled_back"
+	// NotTested: the check couldn't run, as the picked Egress is offline,
+	// so the update was skipped.
+	NotTested Outcome = "not_tested"
+	// Failed: the update itself failed, such as pip not reaching PyPI.
+	Failed Outcome = "failed"
+)
+
+// Result is what one update did.
+type Result struct {
+	At      time.Time `json:"at"`
+	Channel Channel   `json:"channel"`
+	Outcome Outcome   `json:"outcome"`
+	// From is the version in use before; To the version installed, which
+	// is in use now only if the Outcome is Updated.
+	From string `json:"from"`
+	To   string `json:"to,omitempty"`
+	// Message says what happened, fit to show an Owner.
+	Message string `json:"message"`
+}
+
+// Status is what Owners see.
+type Status struct {
+	// Version is the yt-dlp in use.
+	Version  string
+	Settings Settings
+	// Last is the last update's result, nil before the first.
+	Last *Result
+}
+
+// Env is what touches Python, pip and yt-dlp; Python in production.
+type Env interface {
+	// Install creates a venv at venv and installs the latest yt-dlp of
+	// ch into it, as venv/bin/yt-dlp.
+	Install(ctx context.Context, venv string, ch Channel) error
+	// Version returns the version of the yt-dlp program bin.
+	Version(ctx context.Context, bin string) (string, error)
+	// Extract runs a short extraction with bin through proxy ("" for
+	// direct) and says what it found.
+	Extract(ctx context.Context, bin, proxy string) (string, error)
+}
+
+// Store is what an Updater needs from the database; *store.Store is one.
+type Store interface {
+	Setting(ctx context.Context, key string, v any) (bool, error)
+	SetSetting(ctx context.Context, key string, v any) error
+	AnyEgress(ctx context.Context) (bool, error)
+	Egress(ctx context.Context, id int64) (store.Egress, error)
+}
+
+// Router routes the check; *egress.Router is one.
+type Router interface {
+	Route(ctx context.Context, job egress.Job) (*egress.Route, error)
+}
+
+// Options configures an Updater.
+type Options struct {
+	// Dir is the writable directory the venvs go in, on the data volume.
+	Dir    string
+	Env    Env
+	Store  Store
+	Router Router
+	// Image is the program name of the image's yt-dlp, found on the
+	// PATH; "yt-dlp" if empty.
+	Image string
+	// Now returns the time; time.Now if nil.
+	Now func() time.Time
+	// Log reports updates; slog.Default() if nil.
+	Log *slog.Logger
+	// FirstCheck is how long Run waits after starting before it looks
+	// whether an update is due, so the picked Egress can reconnect after
+	// a restart; DefaultFirstCheck if 0.
+	FirstCheck time.Duration
+	// Every is how often Run looks again; DefaultEvery if 0.
+	Every time.Duration
+}
+
+// Defaults for Options, and how often yt-dlp is updated.
+const (
+	DefaultFirstCheck = 5 * time.Minute
+	DefaultEvery      = time.Hour
+	// Interval is the time between updates. An update that wasn't tested
+	// or failed is tried again at the next check.
+	Interval = 24 * time.Hour
+	// updateTimeout bounds one update: making the venv, pip and the check.
+	updateTimeout = 10 * time.Minute
+)
+
+// Setting keys.
+const (
+	settingsKey = "ytdlp.settings"
+	lastKey     = "ytdlp.last"
+)
+
+// Updater updates yt-dlp.
+type Updater struct {
+	o Options
+	// mu serialises updates.
+	mu sync.Mutex
+}
+
+// NewUpdater returns an Updater as o says.
+func NewUpdater(o Options) *Updater {
+	// It goes on the PATH, so it must not depend on the working directory.
+	if abs, err := filepath.Abs(o.Dir); err == nil {
+		o.Dir = abs
 	}
-	return p.Path
+	if o.Image == "" {
+		o.Image = "yt-dlp"
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.FirstCheck == 0 {
+		o.FirstCheck = DefaultFirstCheck
+	}
+	if o.Every == 0 {
+		o.Every = DefaultEvery
+	}
+	return &Updater{o: o}
 }
 
-// common are the arguments every run starts with: no user configuration,
-// the proxy ("" forces direct, whatever the environment says), and no
-// cache of yt-dlp's own on disk.
-func common(proxy string) []string {
-	return []string{"--ignore-config", "--no-warnings", "--no-cache-dir", "--socket-timeout", "30", "--proxy", proxy}
-}
-
-// Info is what yt-dlp reports about a link: one video, or a playlist and
-// its entries, read flat (without opening each).
-type Info struct {
-	Type        string  `json:"_type"`
-	ID          string  `json:"id"`
-	Title       string  `json:"title"`
-	Uploader    string  `json:"uploader"`
-	Channel     string  `json:"channel"`
-	ArtistName  string  `json:"artist"`
-	Creator     string  `json:"creator"`
-	Seconds     float64 `json:"duration"`
-	IsLive      bool    `json:"is_live"`
-	LiveStatus  string  `json:"live_status"`
-	URL         string  `json:"url"`
-	WebpageURL  string  `json:"webpage_url"`
-	OriginalURL string  `json:"original_url"`
-	Extractor   string  `json:"extractor_key"`
-	// Entries are a playlist's items; nil for a single video.
-	Entries []Info `json:"entries"`
-}
-
-// IsPlaylist reports whether the link is a playlist.
-func (i Info) IsPlaylist() bool { return i.Type == "playlist" || i.Entries != nil }
-
-// Live reports whether the link is live audio that plays without end.
-func (i Info) Live() bool { return i.IsLive || i.LiveStatus == "is_live" }
-
-// Upcoming reports whether the link is a live stream yet to start.
-func (i Info) Upcoming() bool { return i.LiveStatus == "is_upcoming" }
-
-// Duration is how long the item is; 0 if unknown or live.
-func (i Info) Duration() time.Duration {
-	return time.Duration(i.Seconds * float64(time.Second)).Round(time.Millisecond)
-}
-
-// Artist is who the item is by, as well as yt-dlp knows.
-func (i Info) Artist() string {
-	for _, s := range []string{i.ArtistName, i.Creator, i.Uploader, i.Channel} {
-		if s != "" {
-			return s
+// Run updates yt-dlp whenever an update is due, until ctx ends.
+func (u *Updater) Run(ctx context.Context) {
+	t := time.NewTimer(u.o.FirstCheck)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
-	}
-	return ""
-}
-
-// Link is the item's own page: its canonical link, which a playlist entry
-// read flat has in url.
-func (i Info) Link() string {
-	for _, s := range []string{i.WebpageURL, i.URL, i.OriginalURL} {
-		if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
-			return s
+		due, err := u.due(ctx)
+		if err != nil && ctx.Err() == nil {
+			u.o.Log.ErrorContext(ctx, "read the last yt-dlp update", "err", err)
 		}
+		if due {
+			u.Update(ctx)
+		}
+		t.Reset(u.o.Every)
 	}
-	return ""
 }
 
-// Info reads what link holds through proxy, without downloading media.
-func (p Program) Info(ctx context.Context, link, proxy string) (Info, error) {
-	args := append(common(proxy), "-J", "--flat-playlist", "--", link)
-	out, err := p.run(ctx, args, proxy)
+// due reports whether an update is due: none ran yet, the last is an
+// Interval ago, or it wasn't tested or failed.
+func (u *Updater) due(ctx context.Context) (bool, error) {
+	var last Result
+	ok, err := u.o.Store.Setting(ctx, lastKey, &last)
+	if err != nil || !ok {
+		return err == nil, err
+	}
+	return last.Outcome == NotTested || last.Outcome == Failed || u.o.Now().Sub(last.At) >= Interval, nil
+}
+
+// BinDir is the directory with the yt-dlp in use once an update put one
+// there. Put it first on the PATH, so jobs that run "yt-dlp" run it; until
+// it exists they run the image's.
+func (u *Updater) BinDir() string {
+	return filepath.Join(u.current(), "bin")
+}
+
+// Bin returns the yt-dlp program in use.
+func (u *Updater) Bin() string {
+	bin := filepath.Join(u.BinDir(), "yt-dlp")
+	if _, err := os.Stat(bin); err == nil {
+		return bin
+	}
+	return u.o.Image
+}
+
+func (u *Updater) current() string { return filepath.Join(u.o.Dir, "current") }
+func (u *Updater) venvs() string   { return filepath.Join(u.o.Dir, "venvs") }
+
+// Status returns the yt-dlp in use, the settings and the last update.
+func (u *Updater) Status(ctx context.Context) (Status, error) {
+	s, err := u.settings(ctx)
 	if err != nil {
-		return Info{}, err
+		return Status{}, err
 	}
-	var info Info
-	if err := json.Unmarshal(out, &info); err != nil {
-		return Info{}, fmt.Errorf("yt-dlp: read its report: %w", err)
-	}
-	return info, nil
-}
-
-// Download downloads link's best audio, as it is offered, into the file
-// at dst through proxy. The file's modification time is when it was
-// written, not the upload's.
-func (p Program) Download(ctx context.Context, link, proxy, dst string) error {
-	args := append(common(proxy), "--no-playlist", "--no-mtime", "--no-part", "--force-overwrites",
-		"-f", "bestaudio/best", "-o", dst, "--", link)
-	_, err := p.run(ctx, args, proxy)
-	return err
-}
-
-// Pipe streams link's audio, as it is offered, through proxy, until the
-// stream ends or the returned reader is closed. It is for live audio,
-// which is never kept.
-func (p Program) Pipe(ctx context.Context, link, proxy string) (io.ReadCloser, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	args := append(common(proxy), "--no-playlist", "--no-part", "-f", "bestaudio/best", "-o", "-", "--", link)
-	cmd := exec.CommandContext(ctx, p.path(), args...)
-	stderr := &tail{}
-	cmd.Stderr = stderr
-	out, err := cmd.StdoutPipe()
+	st := Status{Settings: s}
+	var last Result
+	ok, err := u.o.Store.Setting(ctx, lastKey, &last)
 	if err != nil {
-		cancel()
-		return nil, err
+		return Status{}, err
 	}
-	if err := cmd.Start(); err != nil {
-		cancel()
-		return nil, fmt.Errorf("start yt-dlp: %w", err)
+	if ok {
+		st.Last = &last
 	}
-	return &pipe{cmd: cmd, cancel: cancel, out: out, stderr: stderr, proxy: proxy}, nil
+	// A yt-dlp that doesn't run has no version to show; the settings and
+	// the last update are still worth seeing.
+	if st.Version, err = u.o.Env.Version(ctx, u.Bin()); err != nil {
+		u.o.Log.WarnContext(ctx, "yt-dlp version", "bin", u.Bin(), "err", err)
+	}
+	return st, nil
 }
 
-type pipe struct {
-	cmd    *exec.Cmd
-	cancel context.CancelFunc
-	out    io.Reader
-	stderr *tail
-	proxy  string
-	once   sync.Once
-	err    error
+func (u *Updater) settings(ctx context.Context) (Settings, error) {
+	s := Settings{Channel: Stable}
+	if _, err := u.o.Store.Setting(ctx, settingsKey, &s); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
 }
 
-func (p *pipe) Read(b []byte) (int, error) {
-	n, err := p.out.Read(b)
-	if errors.Is(err, io.EOF) {
-		if werr := p.wait(); werr != nil {
-			return n, failure(werr, p.stderr.String(), p.proxy)
+// Configure saves an Owner's settings; the next update uses them.
+func (u *Updater) Configure(ctx context.Context, s Settings) error {
+	if s.Channel != Stable && s.Channel != Nightly {
+		return ErrUnknownChannel
+	}
+	if s.Egress != 0 {
+		if _, err := u.o.Store.Egress(ctx, s.Egress); errors.Is(err, store.ErrNotFound) {
+			return ErrUnknownEgress
+		} else if err != nil {
+			return err
 		}
 	}
-	return n, err
+	return u.o.Store.SetSetting(ctx, settingsKey, s)
 }
 
-func (p *pipe) Close() error {
-	p.cancel()
-	_ = p.wait()
+// Update installs the latest yt-dlp of the Owner's channel, checks it and
+// makes it the one in use if it passes, and records the result.
+func (u *Updater) Update(ctx context.Context) Result {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	updateCtx, cancel := context.WithTimeout(ctx, updateTimeout)
+	r := u.update(updateCtx)
+	cancel()
+	u.o.Log.InfoContext(ctx, "yt-dlp update", "outcome", r.Outcome, "from", r.From, "to", r.To, "message", r.Message)
+	if err := u.o.Store.SetSetting(ctx, lastKey, r); err != nil {
+		u.o.Log.ErrorContext(ctx, "record the yt-dlp update", "err", err)
+	}
+	return r
+}
+
+func (u *Updater) update(ctx context.Context) Result {
+	r := Result{At: u.o.Now(), Channel: Stable}
+	end := func(o Outcome, msg string) Result {
+		r.Outcome, r.Message = o, msg
+		return r
+	}
+	s, err := u.settings(ctx)
+	if err != nil {
+		return end(Failed, "Couldn't read the settings: "+err.Error())
+	}
+	r.Channel = s.Channel
+	if r.From, err = u.o.Env.Version(ctx, u.Bin()); err != nil {
+		return end(Failed, "Couldn't run the yt-dlp in use: "+err.Error())
+	}
+	// The way out is settled first: without one the update is skipped.
+	proxy := ""
+	if s.Egress != 0 {
+		route, err := u.o.Router.Route(ctx, egress.Job{Egress: s.Egress, Purpose: Purpose, URL: egress.CheckURL})
+		switch {
+		case errors.Is(err, egress.ErrOffline):
+			return end(NotTested, "The Egress picked for the check is offline or paused, so the update was skipped.")
+		case errors.Is(err, egress.ErrNoEgress):
+			return end(NotTested, "The Egress picked for the check no longer exists; pick another in Host settings.")
+		case err != nil:
+			return end(Failed, "Couldn't reach the Egress picked for the check: "+err.Error())
+		}
+		defer route.Done(context.WithoutCancel(ctx))
+		proxy = route.Proxy()
+	} else if paired, err := u.o.Store.AnyEgress(ctx); err != nil {
+		return end(Failed, "Couldn't look for Egresses: "+err.Error())
+	} else if paired {
+		return end(NotTested, "No Egress is picked for the check in Host settings, so the update was skipped.")
+	}
+
+	if err := os.MkdirAll(u.venvs(), 0o755); err != nil {
+		return end(Failed, err.Error())
+	}
+	venv, err := os.MkdirTemp(u.venvs(), "venv-")
+	if err != nil {
+		return end(Failed, err.Error())
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(venv)
+		}
+	}()
+	if err := u.o.Env.Install(ctx, venv, s.Channel); err != nil {
+		return end(Failed, "Couldn't install yt-dlp: "+err.Error())
+	}
+	bin := filepath.Join(venv, "bin", "yt-dlp")
+	if r.To, err = u.o.Env.Version(ctx, bin); err != nil {
+		return end(Failed, "Couldn't run the new yt-dlp: "+err.Error())
+	}
+	if r.To == r.From {
+		r.To = ""
+		return end(UpToDate, fmt.Sprintf("yt-dlp %s is the latest on %s.", r.From, s.Channel))
+	}
+	found, err := u.o.Env.Extract(ctx, bin, proxy)
+	if err != nil {
+		return end(RolledBack, fmt.Sprintf("yt-dlp %s failed the check (%v), so %s stays in use.", r.To, err, r.From))
+	}
+	if err := u.use(venv); err != nil {
+		return end(Failed, "Couldn't switch to the new yt-dlp: "+err.Error())
+	}
+	keep = true
+	return end(Updated, fmt.Sprintf("yt-dlp %s passed the check (it extracted %q) and is now in use.", r.To, found))
+}
+
+// use makes the yt-dlp in venv the one in use, and removes all but it and
+// the one it replaces, which jobs that started before may still run.
+func (u *Updater) use(venv string) error {
+	prev, _ := os.Readlink(u.current())
+	tmp := u.current() + ".new"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(filepath.Join("venvs", filepath.Base(venv)), tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, u.current()); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(u.venvs())
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if e.Name() != filepath.Base(venv) && e.Name() != filepath.Base(prev) {
+			_ = os.RemoveAll(filepath.Join(u.venvs(), e.Name()))
+		}
+	}
 	return nil
-}
-
-func (p *pipe) wait() error {
-	p.once.Do(func() { p.err = p.cmd.Wait() })
-	return p.err
-}
-
-// run runs yt-dlp with args and returns its standard output.
-func (p Program) run(ctx context.Context, args []string, proxy string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, p.path(), args...)
-	var stdout bytes.Buffer
-	stderr := &tail{}
-	cmd.Stdout, cmd.Stderr = &stdout, stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, failure(err, stderr.String(), proxy)
-	}
-	return stdout.Bytes(), nil
-}
-
-// failure is a failed run's error: yt-dlp's last error line, if it wrote
-// one. The proxy, whose URL holds an Egress lease's token, is never named:
-// the error may be shown in chat.
-func failure(err error, stderr, proxy string) error {
-	var last string
-	for line := range strings.Lines(stderr) {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "WARNING:") {
-			last = line
-		}
-	}
-	if last == "" {
-		return fmt.Errorf("yt-dlp: %w", err)
-	}
-	if proxy != "" {
-		last = strings.ReplaceAll(last, proxy, "the egress")
-	}
-	return errors.New(strings.TrimPrefix(last, "ERROR: "))
-}
-
-// tailMax is how much of yt-dlp's standard error a tail keeps.
-const tailMax = 8 << 10
-
-// tail keeps the end of what is written to it.
-type tail struct {
-	mu  sync.Mutex
-	buf []byte
-}
-
-func (t *tail) Write(b []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.buf = append(t.buf, b...)
-	if n := len(t.buf) - tailMax; n > 0 {
-		t.buf = t.buf[n:]
-	}
-	return len(b), nil
-}
-
-func (t *tail) String() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return string(t.buf)
 }

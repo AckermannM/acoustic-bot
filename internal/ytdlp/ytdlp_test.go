@@ -1,161 +1,534 @@
 package ytdlp_test
 
 import (
-	"io"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/egress/agent"
+	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
-// fakeYTDLP writes a yt-dlp stand-in into a temporary directory: it saves
-// its arguments, one per line, to args and runs body.
-func fakeYTDLP(t *testing.T, body string) (ytdlp.Program, string) {
+// pypi stands in for Python, pip and yt-dlp. The image's yt-dlp is
+// "yt-dlp" on the PATH; an install writes a "yt-dlp" whose contents are
+// its version into the venv; the check fails for the versions in broken.
+type pypi struct {
+	mu      sync.Mutex
+	image   string
+	latest  map[ytdlp.Channel]string
+	broken  map[string]string
+	down    bool
+	checked []check
+}
+
+type check struct{ version, proxy string }
+
+func newPyPI(image string) *pypi {
+	return &pypi{
+		image:  image,
+		latest: map[ytdlp.Channel]string{ytdlp.Stable: image, ytdlp.Nightly: image},
+		broken: map[string]string{},
+	}
+}
+
+func (p *pypi) release(ch ytdlp.Channel, version string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.latest[ch] = version
+}
+
+func (p *pypi) Install(_ context.Context, venv string, ch ytdlp.Channel) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.down {
+		return errors.New("pip: could not reach PyPI")
+	}
+	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(venv, "bin", "yt-dlp"), []byte(p.latest[ch]), 0o755)
+}
+
+func (p *pypi) Version(_ context.Context, bin string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if bin == "yt-dlp" {
+		return p.image, nil
+	}
+	b, err := os.ReadFile(bin)
+	return string(b), err
+}
+
+func (p *pypi) Extract(ctx context.Context, bin, proxy string) (string, error) {
+	v, err := p.Version(ctx, bin)
+	if err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.checked = append(p.checked, check{v, proxy})
+	if msg, ok := p.broken[v]; ok {
+		return "", errors.New(msg)
+	}
+	return "Me at the zoo", nil
+}
+
+func (p *pypi) checks() []check {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]check(nil), p.checked...)
+}
+
+// host is a Host's database, Egress Hub and Router, and its yt-dlp
+// Updater on a data directory of its own.
+type host struct {
+	t       *testing.T
+	db      *store.Store
+	hub     *egress.Hub
+	pypi    *pypi
+	updater *ytdlp.Updater
+	dir     string
+	clock   *clock
+	owner   int64
+}
+
+func newHost(t *testing.T) *host {
 	t.Helper()
-	dir := t.TempDir()
-	args := filepath.Join(dir, "args")
-	script := "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\" >> " + args + "; done\n" + body + "\n"
-	path := filepath.Join(dir, "yt-dlp")
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return ytdlp.Program{Path: path}, args
-}
-
-func readArgs(t *testing.T, path string) []string {
-	t.Helper()
-	b, err := os.ReadFile(path)
+	db, err := store.Open(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Split(strings.TrimSpace(string(b)), "\n")
+	t.Cleanup(func() { db.Close() })
+	hub := egress.NewHub(egress.Options{})
+	if err := hub.ListenProxy(t.Context(), "127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hub.Close)
+	u, err := db.CreateFirstOwner(t.Context(), "alice", "h", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &host{
+		t: t, db: db, hub: hub, pypi: newPyPI("2026.12.6"),
+		dir: filepath.Join(t.TempDir(), "yt-dlp"), clock: &clock{t: time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC)},
+		owner: u.ID,
+	}
+	h.updater = h.newUpdater()
+	return h
 }
 
-// hasPair reports whether args holds flag directly followed by value.
-func hasPair(args []string, flag, value string) bool {
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == flag && args[i+1] == value {
-			return true
+func (h *host) newUpdater() *ytdlp.Updater {
+	return ytdlp.NewUpdater(ytdlp.Options{
+		Dir:    h.dir,
+		Env:    h.pypi,
+		Store:  h.db,
+		Router: egress.NewRouter(egress.RouterOptions{Store: h.db, Hub: h.hub}),
+		Now:    h.clock.now,
+		Log:    slog.New(slog.DiscardHandler),
+		// Run looks whether an update is due every millisecond.
+		FirstCheck: time.Millisecond,
+		Every:      time.Millisecond,
+	})
+}
+
+// clock is the time the Updater sees, moved on by tests.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) advance(d time.Duration) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+	return c.t
+}
+
+// run runs the Updater's schedule until the test ends.
+func (h *host) run() {
+	ctx, cancel := context.WithCancel(h.t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.updater.Run(ctx)
+	}()
+	h.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
+// lastAt waits until the last update ran at at, or fails the test.
+func (h *host) lastAt(at time.Time) ytdlp.Result {
+	h.t.Helper()
+	return h.waitLast(func(r ytdlp.Result) bool { return r.At.Equal(at) }, fmt.Sprintf("an update at %v", at))
+}
+
+// waitLast waits until the last update is as ok wants, or fails the test.
+func (h *host) waitLast(ok func(ytdlp.Result) bool, want string) ytdlp.Result {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if st := h.status(); st.Last != nil && ok(*st.Last) {
+			return *st.Last
 		}
-	}
-	return false
-}
-
-const video = `{"_type":"video","id":"abc","title":"Song","uploader":"Uploader","artist":"Artist","duration":215.4,` +
-	`"live_status":"not_live","webpage_url":"https://www.youtube.com/watch?v=abc","extractor_key":"Youtube"}`
-
-func TestInfoReadsAVideoThroughTheProxyWithoutDownloading(t *testing.T) {
-	p, argsFile := fakeYTDLP(t, "echo '"+video+"'")
-	info, err := p.Info(t.Context(), "https://youtu.be/abc", "socks5://u:p@127.0.0.1:1080")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Title != "Song" || info.Artist() != "Artist" || info.Duration() != 215400*time.Millisecond ||
-		info.Live() || info.IsPlaylist() || info.Link() != "https://www.youtube.com/watch?v=abc" {
-		t.Errorf("info = %+v", info)
-	}
-	args := readArgs(t, argsFile)
-	if !hasPair(args, "--proxy", "socks5://u:p@127.0.0.1:1080") {
-		t.Errorf("args = %q, want the proxy", args)
-	}
-	for _, want := range []string{"--ignore-config", "-J", "--flat-playlist"} {
-		if !strings.Contains(strings.Join(args, " "), want) {
-			t.Errorf("args = %q, want %s", args, want)
+		if time.Now().After(deadline) {
+			h.t.Fatalf("timed out waiting for %s", want)
 		}
-	}
-	if args[len(args)-2] != "--" || args[len(args)-1] != "https://youtu.be/abc" {
-		t.Errorf("args = %q, want the link last, after --", args)
+		time.Sleep(time.Millisecond)
 	}
 }
 
-func TestInfoWithoutAProxyGoesDirect(t *testing.T) {
-	p, argsFile := fakeYTDLP(t, "echo '"+video+"'")
-	if _, err := p.Info(t.Context(), "https://youtu.be/abc", ""); err != nil {
-		t.Fatal(err)
-	}
-	if args := readArgs(t, argsFile); !hasPair(args, "--proxy", "") {
-		t.Errorf("args = %q, want --proxy \"\" so no configured proxy applies", args)
+// noUpdateSince fails the test if an update runs after at within a
+// while.
+func (h *host) noUpdateSince(at time.Time) {
+	h.t.Helper()
+	time.Sleep(50 * time.Millisecond)
+	if st := h.status(); st.Last == nil || !st.Last.At.Equal(at) {
+		h.t.Errorf("last update = %+v, want still the one at %v", st.Last, at)
 	}
 }
 
-func TestInfoReadsAPlaylistsEntries(t *testing.T) {
-	p, _ := fakeYTDLP(t, `echo '{"_type":"playlist","title":"Mix","entries":[`+
-		`{"url":"https://www.youtube.com/watch?v=a","title":"A","duration":60},`+
-		`{"url":"https://www.youtube.com/watch?v=b","title":"B","live_status":"is_live"}]}'`)
-	info, err := p.Info(t.Context(), "https://www.youtube.com/playlist?list=x", "")
+func TestTheUpdaterUpdatesOnceADay(t *testing.T) {
+	h := newHost(t)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.run()
+	first := h.clock.now()
+	if r := h.lastAt(first); r.Outcome != ytdlp.Updated {
+		t.Errorf("first update = %+v, want updated", r)
+	}
+
+	h.clock.advance(23 * time.Hour)
+	h.noUpdateSince(first)
+
+	h.pypi.release(ytdlp.Stable, "2026.12.8")
+	next := h.clock.advance(time.Hour)
+	if r := h.lastAt(next); r.Outcome != ytdlp.Updated || r.To != "2026.12.8" {
+		t.Errorf("a day later = %+v, want updated to 2026.12.8", r)
+	}
+}
+
+func TestTheUpdaterCountsTheDayFromTheLastUpdateBeforeARestart(t *testing.T) {
+	h := newHost(t)
+	h.update()
+	at := h.clock.now()
+	h.clock.advance(12 * time.Hour)
+	h.updater = h.newUpdater()
+	h.run()
+	h.noUpdateSince(at)
+}
+
+func TestAnUpdateNotTestedIsTriedAgainAtTheNextCheck(t *testing.T) {
+	h := newHost(t)
+	id := h.paired("Bob's")
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id})
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.run()
+	if r := h.lastAt(h.clock.now()); r.Outcome != ytdlp.NotTested {
+		t.Fatalf("with the Egress offline: %+v, want not tested", r)
+	}
+
+	// Without waiting a day.
+	h.online(id)
+	h.waitLast(func(r ytdlp.Result) bool { return r.Outcome == ytdlp.Updated }, "an update once the Egress is online")
+}
+
+// update runs an update and returns its result, as Status reports it
+// afterwards.
+func (h *host) update() ytdlp.Result {
+	h.t.Helper()
+	h.updater.Update(h.t.Context())
+	st := h.status()
+	if st.Last == nil {
+		h.t.Fatal("no last update after an update")
+	}
+	return *st.Last
+}
+
+func (h *host) status() ytdlp.Status {
+	h.t.Helper()
+	st, err := h.updater.Status(h.t.Context())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return st
+}
+
+// inUse is the version of the yt-dlp jobs run.
+func (h *host) inUse() string {
+	h.t.Helper()
+	v, err := h.pypi.Version(h.t.Context(), h.updater.Bin())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return v
+}
+
+func TestAnUpdateInstallsTheNewerStableReleaseAfterTestingIt(t *testing.T) {
+	h := newHost(t)
+	if got := h.status().Version; got != "2026.12.6" {
+		t.Errorf("version before = %q, want the image's 2026.12.6", got)
+	}
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.pypi.release(ytdlp.Nightly, "2026.12.8.1200")
+
+	r := h.update()
+	if r.Outcome != ytdlp.Updated || r.From != "2026.12.6" || r.To != "2026.12.7" || r.Channel != ytdlp.Stable || !r.At.Equal(h.clock.now()) {
+		t.Errorf("result = %+v, want updated from 2026.12.6 to 2026.12.7 on stable, now", r)
+	}
+	if got := h.inUse(); got != "2026.12.7" {
+		t.Errorf("in use = %q, want 2026.12.7", got)
+	}
+	if got := h.status().Version; got != "2026.12.7" {
+		t.Errorf("version after = %q, want 2026.12.7", got)
+	}
+	if got := h.pypi.checks(); len(got) != 1 || got[0] != (check{"2026.12.7", ""}) {
+		t.Errorf("checks = %+v, want 2026.12.7 checked direct on a Host with no Egress", got)
+	}
+}
+
+func TestAnUpdateThatFailsTheCheckIsRolledBack(t *testing.T) {
+	h := newHost(t)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.update()
+	h.pypi.release(ytdlp.Stable, "2026.12.9")
+	h.pypi.broken["2026.12.9"] = "ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you're not a bot"
+
+	r := h.update()
+	if r.Outcome != ytdlp.RolledBack || r.From != "2026.12.7" || r.To != "2026.12.9" {
+		t.Errorf("result = %+v, want rolled back from 2026.12.9 to 2026.12.7", r)
+	}
+	if !strings.Contains(r.Message, "Sign in to confirm") {
+		t.Errorf("message = %q, want it to say why the check failed", r.Message)
+	}
+	if got := h.inUse(); got != "2026.12.7" {
+		t.Errorf("in use = %q, want the previous 2026.12.7", got)
+	}
+	if got := h.status().Version; got != "2026.12.7" {
+		t.Errorf("version = %q, want the previous 2026.12.7", got)
+	}
+}
+
+func TestAFirstUpdateThatFailsTheCheckKeepsTheImagesYtDlp(t *testing.T) {
+	h := newHost(t)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.pypi.broken["2026.12.7"] = "ERROR: broken"
+
+	if r := h.update(); r.Outcome != ytdlp.RolledBack {
+		t.Errorf("outcome = %q, want rolled back", r.Outcome)
+	}
+	if got := h.updater.Bin(); got != "yt-dlp" {
+		t.Errorf("bin = %q, want the image's yt-dlp", got)
+	}
+}
+
+func TestOnlyTheVersionInUseAndTheOneBeforeAreKept(t *testing.T) {
+	h := newHost(t)
+	for _, v := range []string{"2026.12.7", "2026.12.8", "2026.12.9", "2026.12.10"} {
+		h.pypi.release(ytdlp.Stable, v)
+		h.update()
+	}
+	h.pypi.release(ytdlp.Stable, "2026.12.11")
+	h.pypi.broken["2026.12.11"] = "ERROR: broken"
+	h.update()
+
+	entries, err := os.ReadDir(filepath.Join(h.dir, "venvs"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !info.IsPlaylist() || len(info.Entries) != 2 {
-		t.Fatalf("info = %+v, want a playlist of 2", info)
-	}
-	a, b := info.Entries[0], info.Entries[1]
-	if a.Link() != "https://www.youtube.com/watch?v=a" || a.Title != "A" || a.Duration() != time.Minute || a.Live() {
-		t.Errorf("entry a = %+v", a)
-	}
-	if !b.Live() {
-		t.Errorf("entry b = %+v, want live", b)
-	}
-}
-
-func TestAFailingRunReportsYTDLPsLastErrorLine(t *testing.T) {
-	p, _ := fakeYTDLP(t, "echo 'WARNING: x' >&2; echo 'ERROR: [youtube] abc: Video unavailable' >&2; exit 1")
-	_, err := p.Info(t.Context(), "https://youtu.be/abc", "")
-	if err == nil || !strings.Contains(err.Error(), "Video unavailable") {
-		t.Errorf("err = %v, want yt-dlp's error", err)
-	}
-}
-
-func TestAnErrorNeverNamesTheProxy(t *testing.T) {
-	proxy := "socks5://acoustic:secret-token@127.0.0.1:1080"
-	p, _ := fakeYTDLP(t, "echo 'ERROR: Unable to connect to proxy "+proxy+"' >&2; exit 1")
-	_, err := p.Info(t.Context(), "https://youtu.be/abc", proxy)
-	if err == nil || strings.Contains(err.Error(), "secret-token") || !strings.Contains(err.Error(), "Unable to connect") {
-		t.Errorf("err = %v, want yt-dlp's error without the proxy", err)
-	}
-}
-
-func TestDownloadWritesTheBestAudioToTheFileThroughTheProxy(t *testing.T) {
-	// The stand-in writes "audio" to the file after -o.
-	p, argsFile := fakeYTDLP(t, `while [ "$1" != "-o" ]; do shift; done; printf audio > "$2"`)
-	dst := filepath.Join(t.TempDir(), "out")
-	if err := p.Download(t.Context(), "https://www.youtube.com/watch?v=abc", "socks5://egress", dst); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(dst); string(b) != "audio" {
-		t.Errorf("file = %q", b)
-	}
-	args := readArgs(t, argsFile)
-	if !hasPair(args, "--proxy", "socks5://egress") || !hasPair(args, "-f", "bestaudio/best") || !hasPair(args, "-o", dst) {
-		t.Errorf("args = %q", args)
-	}
-	for _, want := range []string{"--no-playlist", "--no-mtime"} {
-		if !strings.Contains(strings.Join(args, " "), want) {
-			t.Errorf("args = %q, want %s", args, want)
+	var kept []string
+	for _, e := range entries {
+		v, err := h.pypi.Version(t.Context(), filepath.Join(h.dir, "venvs", e.Name(), "bin", "yt-dlp"))
+		if err != nil {
+			t.Fatal(err)
 		}
+		kept = append(kept, v)
+	}
+	slices.Sort(kept)
+	if want := []string{"2026.12.10", "2026.12.9"}; !slices.Equal(kept, want) {
+		t.Errorf("venvs kept = %v, want %v", kept, want)
 	}
 }
 
-func TestPipeStreamsTheAudioThroughTheProxy(t *testing.T) {
-	p, argsFile := fakeYTDLP(t, "printf live")
-	rc, err := p.Pipe(t.Context(), "https://www.youtube.com/watch?v=live", "socks5://egress")
+func TestAnUpdateWithNothingNewerChangesNothing(t *testing.T) {
+	h := newHost(t)
+	r := h.update()
+	if r.Outcome != ytdlp.UpToDate || r.From != "2026.12.6" {
+		t.Errorf("result = %+v, want up to date at 2026.12.6", r)
+	}
+	if got := h.pypi.checks(); len(got) != 0 {
+		t.Errorf("checks = %+v, want none", got)
+	}
+	if got := h.updater.Bin(); got != "yt-dlp" {
+		t.Errorf("bin = %q, want the image's yt-dlp", got)
+	}
+}
+
+// paired pairs an Egress for the Owner, not yet connected.
+func (h *host) paired(name string) int64 {
+	h.t.Helper()
+	token, _, err := h.db.CreateEgressPairing(h.t.Context(), h.owner, name, time.Now())
 	if err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
-	b, err := io.ReadAll(rc)
+	e, _, err := h.db.PairEgress(h.t.Context(), token, time.Now())
 	if err != nil {
+		h.t.Fatal(err)
+	}
+	return e.ID
+}
+
+// online connects Egress id to the Hub over an in-memory tunnel.
+func (h *host) online(id int64) {
+	h.t.Helper()
+	hostEnd, homeEnd := net.Pipe()
+	ctx, cancel := context.WithCancel(h.t.Context())
+	up := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = h.hub.Serve(ctx, id, hostEnd, func() { close(up) })
+	}()
+	go func() { _ = agent.Serve(ctx, homeEnd, &agent.Dialer{Allow: agent.DefaultAllowlist()}) }()
+	<-up
+	h.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
+func (h *host) configure(s ytdlp.Settings) {
+	h.t.Helper()
+	if err := h.updater.Configure(h.t.Context(), s); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestTheCheckRunsThroughThePickedEgress(t *testing.T) {
+	h := newHost(t)
+	h.paired("Alice's")
+	bobs := h.paired("Bob's")
+	h.online(bobs)
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: bobs})
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+
+	if r := h.update(); r.Outcome != ytdlp.Updated {
+		t.Errorf("result = %+v, want updated", r)
+	}
+	if got := h.pypi.checks(); len(got) != 1 || got[0].proxy == "" {
+		t.Errorf("checks = %+v, want one through a proxy", got)
+	}
+	uses, err := h.db.EgressUses(t.Context(), bobs)
+	if err != nil || len(uses) != 1 || uses[0].Who != "yt-dlp update" {
+		t.Errorf("usage log of the picked Egress = %+v, %v; want the yt-dlp update's check", uses, err)
+	}
+}
+
+func TestAnUpdateIsSkippedAsNotTestedWhenThePickedEgressIsOffline(t *testing.T) {
+	h := newHost(t)
+	id := h.paired("Bob's")
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id})
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+
+	r := h.update()
+	if r.Outcome != ytdlp.NotTested || r.From != "2026.12.6" || r.To != "" {
+		t.Errorf("result = %+v, want not tested, still at 2026.12.6", r)
+	}
+	if got := h.inUse(); got != "2026.12.6" {
+		t.Errorf("in use = %q, want 2026.12.6", got)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(h.dir, "venvs")); len(entries) != 0 {
+		t.Errorf("venvs = %d, want none: the update is skipped", len(entries))
+	}
+}
+
+func TestAnUpdateIsSkippedAsNotTestedWhenThePickedEgressIsPaused(t *testing.T) {
+	h := newHost(t)
+	id := h.paired("Bob's")
+	h.online(id)
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id})
+	if err := h.db.SetEgressPaused(t.Context(), id, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := rc.Close(); err != nil {
-		t.Fatal(err)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+
+	if r := h.update(); r.Outcome != ytdlp.NotTested {
+		t.Errorf("result = %+v, want not tested", r)
 	}
-	if string(b) != "live" {
-		t.Errorf("piped %q", b)
+}
+
+func TestAnUpdateIsNotTestedWhenEgressesArePairedButNoneIsPicked(t *testing.T) {
+	h := newHost(t)
+	h.online(h.paired("Bob's"))
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+
+	r := h.update()
+	if r.Outcome != ytdlp.NotTested || !strings.Contains(r.Message, "Host settings") {
+		t.Errorf("result = %+v, want not tested, pointing to Host settings", r)
 	}
-	if args := readArgs(t, argsFile); !hasPair(args, "--proxy", "socks5://egress") || !hasPair(args, "-o", "-") {
-		t.Errorf("args = %q", args)
+	if got := h.pypi.checks(); len(got) != 0 {
+		t.Errorf("checks = %+v, want none: never direct on a Host with Egresses", got)
+	}
+}
+
+func TestNightlyIsOptIn(t *testing.T) {
+	h := newHost(t)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.pypi.release(ytdlp.Nightly, "2026.12.8.1200")
+	if got := h.status().Settings.Channel; got != ytdlp.Stable {
+		t.Errorf("default channel = %q, want stable", got)
+	}
+
+	h.configure(ytdlp.Settings{Channel: ytdlp.Nightly})
+	if r := h.update(); r.Outcome != ytdlp.Updated || r.To != "2026.12.8.1200" || r.Channel != ytdlp.Nightly {
+		t.Errorf("result = %+v, want updated to the nightly 2026.12.8.1200", r)
+	}
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable})
+	if r := h.update(); r.Outcome != ytdlp.Updated || r.To != "2026.12.7" {
+		t.Errorf("back on stable: result = %+v, want updated to the stable 2026.12.7", r)
+	}
+}
+
+func TestSettingsNeedAKnownChannelAndEgress(t *testing.T) {
+	h := newHost(t)
+	if err := h.updater.Configure(t.Context(), ytdlp.Settings{Channel: "beta"}); !errors.Is(err, ytdlp.ErrUnknownChannel) {
+		t.Errorf("channel beta: err = %v, want ErrUnknownChannel", err)
+	}
+	if err := h.updater.Configure(t.Context(), ytdlp.Settings{Channel: ytdlp.Stable, Egress: 42}); !errors.Is(err, ytdlp.ErrUnknownEgress) {
+		t.Errorf("Egress 42: err = %v, want ErrUnknownEgress", err)
+	}
+	if got := h.status().Settings; got != (ytdlp.Settings{Channel: ytdlp.Stable}) {
+		t.Errorf("settings = %+v, want the defaults kept", got)
+	}
+}
+
+func TestAnUpdateThatCantInstallFailsAndKeepsTheVersionInUse(t *testing.T) {
+	h := newHost(t)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.pypi.down = true
+
+	r := h.update()
+	if r.Outcome != ytdlp.Failed || !strings.Contains(r.Message, "could not reach PyPI") {
+		t.Errorf("result = %+v, want failed saying pip couldn't reach PyPI", r)
+	}
+	if got := h.inUse(); got != "2026.12.6" {
+		t.Errorf("in use = %q, want 2026.12.6", got)
 	}
 }
