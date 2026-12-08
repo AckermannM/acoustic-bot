@@ -2,6 +2,7 @@ package instance_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -239,6 +240,46 @@ func TestSeveralItemsAreQueuedInTheirOrderAtTheEndOrAtTheFront(t *testing.T) {
 		}
 		if len(ids) != 5 {
 			t.Errorf("queue item IDs %v, want each its own", ids)
+		}
+	})
+}
+
+func TestClearQueueRemovesEveryUpcomingItemAndPlaysOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, s := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		for _, x := range []instance.Track{tr(1, "a"), tr(2, "b"), tr(3, "c")} {
+			mustEnqueue(t, m, 7, item(x, 0), false)
+		}
+		synctest.Wait()
+		w := m.Watch()
+		defer w.Close()
+
+		n, err := m.ClearQueue(7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != 2 {
+			t.Errorf("cleared %d, want 2", n)
+		}
+		synctest.Wait()
+		if got, q := playing(m, 7), queued(m, 7); got != 1 || len(q) != 0 || s.get("/blobs/a").Closed() {
+			t.Errorf("after clearing: playing %d, queue %v; want 1 playing on and nothing queued", got, q)
+		}
+		select {
+		case <-w.C():
+			if got := w.Changed(); !slices.Equal(got, []int64{7}) {
+				t.Errorf("after clearing = %v, want [7]", got)
+			}
+		default:
+			t.Error("clearing told no Watcher")
+		}
+		if n, err := m.ClearQueue(7); n != 0 || err != nil {
+			t.Errorf("clearing an empty Queue = %d, %v; want 0, nil", n, err)
+		}
+		if _, err := m.ClearQueue(8); !errors.Is(err, instance.ErrNotConnected) {
+			t.Errorf("clearing an Instance that isn't running = %v, want ErrNotConnected", err)
 		}
 	})
 }

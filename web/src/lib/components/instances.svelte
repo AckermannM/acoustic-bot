@@ -1,10 +1,8 @@
 <script lang="ts">
-  // The Instance picked in the sidebar: edit, delete, connect, disconnect,
-  // move, and its Queue; and the form for a new Instance. The player bar
-  // has its playback controls, and the Library plays and queues Tracks.
-  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
-  import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
-  import XIcon from "@lucide/svelte/icons/x";
+  // The Instance picked in the sidebar: edit, delete, connect, disconnect
+  // and move; and the form for a new Instance. The player bar has its
+  // playback controls, the Queue page its Queue, and the Library plays and
+  // queues Tracks.
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
@@ -14,13 +12,10 @@
     deleteInstance,
     disconnectInstance,
     listChannels,
-    moveInQueue,
     moveInstance,
-    removeFromQueue,
     type Channel,
     type Instance,
     type InstanceState,
-    type PlayingTrack,
   } from "$lib/api";
 
   import { stateDot, type Instances } from "$lib/instances.svelte";
@@ -53,8 +48,6 @@
 
   // act on an Instance with a call that answers with it.
   const update = (f: () => Promise<Instance>) => act(async () => replace(await f()));
-
-  const trackName = (t: PlayingTrack) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
 
   async function startMove(i: Instance) {
     await act(async () => {
@@ -181,57 +174,6 @@
             <dt class="text-muted-foreground">TeamSpeak UID</dt>
             <dd class="font-mono text-xs break-all">{i.identity}</dd>
           </dl>
-        {/if}
-
-        {#if i.status.state !== "disconnected"}
-          <div class="grid gap-3 text-sm">
-            <div class="grid gap-1">
-              <h2 class="font-medium">Queue</h2>
-              {#if i.status.queue.length === 0}
-                <p class="text-muted-foreground">The Queue is empty. Add Tracks from the Library.</p>
-              {:else}
-                <ol class="grid gap-1">
-                  {#each i.status.queue as it, n (it.id)}
-                    <li class="flex items-center gap-2">
-                      <span class="w-6 text-right text-muted-foreground tabular-nums">{n + 1}.</span>
-                      <span class="mr-auto">
-                        {trackName(it.track)}
-                        <span class="text-muted-foreground">· {it.by}</span>
-                      </span>
-                      {#if canOn(i, "playback.control")}
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label="Move up"
-                          disabled={n === 0}
-                          onclick={() => update(() => moveInQueue(i.id, it.id, n))}
-                        >
-                          <ChevronUpIcon />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label="Move down"
-                          disabled={n === i.status.queue.length - 1}
-                          onclick={() => update(() => moveInQueue(i.id, it.id, n + 2))}
-                        >
-                          <ChevronDownIcon />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label="Remove from the Queue"
-                          onclick={() => update(() => removeFromQueue(i.id, it.id))}
-                        >
-                          <XIcon />
-                        </Button>
-                      {/if}
-                    </li>
-                  {/each}
-                </ol>
-              {/if}
-            </div>
-          </div>
         {/if}
 
         {#if moving?.id === i.id}

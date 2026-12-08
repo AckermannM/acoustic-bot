@@ -22,6 +22,7 @@ type Player interface {
 	Pause(id int64) error
 	Resume(id int64) error
 	Enqueue(id int64, it instance.QueueItem, front bool) (int, error)
+	ClearQueue(id int64) (int, error)
 	SetVolume(id int64, percent int)
 	Status(id int64) instance.Status
 	PlayPlaylist(id int64, p instance.Playlist) error
@@ -54,6 +55,8 @@ func (r *Router) playback() []Command {
 			Needs: []access.Permission{access.PlaybackControl}, Run: func(c Call) string { return r.enqueue(c, false) }},
 		{Name: "queuenext", Args: "<track>", Summary: "add a Track to the front of the Queue",
 			Needs: []access.Permission{access.PlaybackControl}, Run: func(c Call) string { return r.enqueue(c, true) }},
+		{Name: "clearq", Aliases: []string{"cq"}, Summary: "clear the Queue; what plays now plays on",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.clearQueue},
 		{Name: "next", Summary: "skip to the next item in the Queue",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.next},
 		{Name: "prev", Aliases: []string{"previous"}, Summary: "go back to the Track before, or start this one again after its first 3 s",
@@ -203,6 +206,18 @@ func (r *Router) listQueue(c Call) string {
 		fmt.Fprintf(&b, "\n… and %d more.", len(q)-queueListMax)
 	}
 	return b.String()
+}
+
+// clearQueue removes every Queue item and says how many.
+func (r *Router) clearQueue(c Call) string {
+	n, err := r.o.Player.ClearQueue(c.Instance.ID)
+	if err != nil {
+		return r.playerError("clear the Queue", err)
+	}
+	if n == 1 {
+		return "Cleared 1 item from the Queue."
+	}
+	return fmt.Sprintf("Cleared %d items from the Queue.", n)
 }
 
 func (r *Router) next(c Call) string {

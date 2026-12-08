@@ -189,6 +189,7 @@ func (a *api) routes() []route {
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
 		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.enqueue},
 		{"POST /api/v1/instances/{id}/queue/front", onInstance(access.PlaybackControl), a.enqueueFront},
+		{"DELETE /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.clearQueue},
 		{"DELETE /api/v1/instances/{id}/queue/{item}", onInstance(access.PlaybackControl), a.removeFromQueue},
 		{"POST /api/v1/instances/{id}/queue/{item}/move", onInstance(access.PlaybackControl), a.moveInQueue},
 		{"GET /api/v1/events", signedIn, a.events},

@@ -99,6 +99,12 @@ func (p *player) Enqueue(_ int64, it instance.QueueItem, front bool) (int, error
 	return len(p.queue), nil
 }
 
+func (p *player) ClearQueue(int64) (int, error) {
+	n := len(p.queue)
+	p.queue = nil
+	return n, nil
+}
+
 func (p *player) SetVolume(_ int64, v int) { p.volume = v }
 
 func (p *player) SeekTo(id int64, pos time.Duration) error {
@@ -668,5 +674,41 @@ func TestSeekNeedsPlaybackControl(t *testing.T) {
 	b2, _ := newDJ(t, access.PlaybackControl)
 	if help := b2.say(stranger, "!help"); !strings.Contains(help, "!seek") {
 		t.Errorf("help with playback control = %q, want !seek", help)
+	}
+}
+
+func TestClearqAndCqClearTheQueueAndSayHowMuch(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	p.playing = &instance.Track{Title: "Blue Monday"}
+	p.queue = []instance.QueueItem{{Track: instance.Track{Title: "Ceremony"}}, {Track: instance.Track{Title: "Temptation"}}}
+
+	if got := b.say(stranger, "!clearq"); got != "Cleared 2 items from the Queue." {
+		t.Errorf("!clearq = %q", got)
+	}
+	if len(p.queue) != 0 || p.playing == nil {
+		t.Errorf("after !clearq: playing %+v, queue %+v; want Blue Monday playing on and nothing queued", p.playing, p.queue)
+	}
+	p.queue = []instance.QueueItem{{Track: instance.Track{Title: "Ceremony"}}}
+	if got := b.say(stranger, "!cq"); got != "Cleared 1 item from the Queue." {
+		t.Errorf("!cq = %q", got)
+	}
+	if help := b.say(stranger, "!help"); !strings.Contains(help, "!clearq – clear the Queue; what plays now plays on (also !cq)") {
+		t.Errorf("help = %q, want !clearq with its alias", help)
+	}
+}
+
+func TestClearqNeedsPlaybackControl(t *testing.T) {
+	b, p := newDJ(t, access.PlaySound)
+	p.queue = []instance.QueueItem{{Track: instance.Track{Title: "Ceremony"}}}
+	for _, cmd := range []string{"!clearq", "!cq"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
+			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
+		}
+	}
+	if len(p.queue) != 1 {
+		t.Error("the Queue was cleared")
+	}
+	if help := b.say(stranger, "!help"); strings.Contains(help, "!clearq") {
+		t.Errorf("help = %q, want no !clearq", help)
 	}
 }

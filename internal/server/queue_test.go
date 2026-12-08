@@ -374,3 +374,39 @@ func TestAFolderPlaysNowGoesNextOrJoinsTheQueueInTreeOrder(t *testing.T) {
 		t.Errorf("queue a missing folder: status = %d, want 404", res.Code)
 	}
 }
+
+func TestClearingTheQueueNeedsPlaybackControlAndKeepsTheTrackPlaying(t *testing.T) {
+	h := newHost(t)
+	id, base, tr := h.connectedWithTracks("A", "B", "C")
+	bob, bobUser := h.addUser("bob")
+	h.grant(toUser(h.role("Listener"), bobUser))
+	for _, n := range []string{"A", "B", "C"} {
+		h.owner.do(http.MethodPost, base+"/queue", trackJSON(tr[n]))
+	}
+
+	if res := bob.do(http.MethodDelete, base+"/queue", ""); res.Code != http.StatusForbidden {
+		t.Errorf("Listener clears the Queue: status = %d, want 403", res.Code)
+	}
+	if got := titles(h.queue(id)); got != "B,C" {
+		t.Fatalf("after a refused clear: %s, want B,C", got)
+	}
+
+	res := h.owner.do(http.MethodDelete, base+"/queue", "")
+	if res.Code != http.StatusOK {
+		t.Fatalf("clear: status = %d, body %s", res.Code, res.Body)
+	}
+	type cleared struct {
+		Removed  int         `json:"removed"`
+		Instance queueStatus `json:"instance"`
+	}
+	got := decodeAs[cleared](t, res)
+	if got.Removed != 2 || len(got.Instance.Status.Queue) != 0 {
+		t.Errorf("clear answered %+v, want 2 removed and an empty Queue", got)
+	}
+	if p := h.playback(id).Status.Playing; p == nil || p.Title != "A" {
+		t.Errorf("after clearing: playing %+v, want A playing on", p)
+	}
+	if got := decodeAs[cleared](t, h.owner.do(http.MethodDelete, base+"/queue", "")); got.Removed != 0 {
+		t.Errorf("clearing an empty Queue removed %d, want 0", got.Removed)
+	}
+}
