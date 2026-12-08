@@ -20,6 +20,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/chat"
 	"github.com/AckermannM/acoustic-bot/internal/config"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ts3"
@@ -105,6 +106,7 @@ func serve() error {
 	commands = chat.New(chat.Options{
 		Store:     db,
 		SourceURL: cfg.SourceURL,
+		PublicURL: cfg.PublicURL,
 		Log:       log,
 		Player:    instances,
 		TrackPath: blobs.Path,
@@ -124,12 +126,18 @@ func serve() error {
 			UI:        web.UI(),
 			Version:   version,
 			SourceURL: cfg.SourceURL,
+			PublicURL: cfg.PublicURL,
+			SMTP:      cfg.SMTP,
+			Mail:      mail.SMTP{},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("acoustic-bot started", "version", version, "listen", cfg.Listen, "data_dir", cfg.DataDir)
+	if cfg.PublicURL == "" {
+		log.Warn("ACOUSTIC_BOT_PUBLIC_URL is not set: email and the reset links sent in chat are off")
+	}
 
 	var serveErr error
 	select {

@@ -28,6 +28,19 @@ Configuration comes from environment variables. You can also set any of them as 
 | `ACOUSTIC_BOT_LISTEN` | `:8080` | Address the HTTP server listens on. |
 | `ACOUSTIC_BOT_DATA_DIR` | `/data` | The data volume. All state lives here. |
 | `ACOUSTIC_BOT_SOURCE_URL` | `https://github.com/AckermannM/acoustic-bot` | The source-code link shown in the web UI. AGPL-3.0 §13: **if you run modified code, point this at your modified source.** |
+| `ACOUSTIC_BOT_PUBLIC_URL` | none | The web UI's address, such as `https://music.example.org`. Links sent by email and by `!reset` in chat start with it; without it, email and those links are off. |
+| `ACOUSTIC_BOT_SMTP_HOST` | none | Pre-fills the SMTP settings (below). |
+| `ACOUSTIC_BOT_SMTP_PORT` | `587`, or `465` for `tls` | |
+| `ACOUSTIC_BOT_SMTP_SECURITY` | `starttls` | `starttls` or `tls` (implicit TLS). There is no plaintext option. |
+| `ACOUSTIC_BOT_SMTP_USERNAME` | none | |
+| `ACOUSTIC_BOT_SMTP_PASSWORD` | none | Best set as `ACOUSTIC_BOT_SMTP_PASSWORD_FILE`. |
+| `ACOUSTIC_BOT_SMTP_FROM` | none | The sender, such as `acoustic-bot <bot@example.org>`. |
+
+## Email
+
+acoustic-bot sends email for invites, to confirm a User's address, and for password resets. An Owner sets up SMTP under **Host settings** in the web UI and can send a test mail from there. The `ACOUSTIC_BOT_SMTP_*` variables pre-fill those settings: they apply until an Owner saves their own, and again after an Owner removes them. The SMTP password an Owner saves is kept in the database, so encrypt the disk and backups (below).
+
+Without SMTP, or without `ACOUSTIC_BOT_PUBLIC_URL`, the web UI hides its email features. Invites by link, reset links issued by a User manager and `!reset` in chat (which needs `ACOUSTIC_BOT_PUBLIC_URL`) work without email.
 
 ## State and backups
 
