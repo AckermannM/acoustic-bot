@@ -32,6 +32,13 @@ const phrases: Record<string, string> = {
   "grant.deleted": "removed the Grant of {s}",
   "user.made_owner": "made {s} an Owner",
   "user.unmade_owner": "made {s} no longer an Owner",
+  "egress.paired": "paired the Egress {s}",
+  "egress.paused": "paused the Egress {s}",
+  "egress.resumed": "resumed the Egress {s}",
+  "egress.removed": "removed the Egress {s}",
+  "egress.shared": "shared the Egress {s}",
+  "egress.share_edited": "changed the quota of the Egress {s}",
+  "egress.unshared": "stopped sharing the Egress {s}",
 };
 
 /**

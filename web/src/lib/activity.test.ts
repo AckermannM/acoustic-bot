@@ -15,6 +15,18 @@ describe("whatHappened", () => {
     expect(whatHappened(entry("user.made_owner", "bob"))).toBe("made bob an Owner");
   });
 
+  it("says what was done to an Egress", () => {
+    expect(whatHappened(entry("egress.paired", "Home"))).toBe("paired the Egress Home");
+    expect(whatHappened(entry("egress.paused", "Home"))).toBe("paused the Egress Home");
+    expect(whatHappened(entry("egress.resumed", "Home"))).toBe("resumed the Egress Home");
+    expect(whatHappened(entry("egress.removed", "Home"))).toBe("removed the Egress Home");
+    expect(whatHappened(entry("egress.shared", "Home with bob"))).toBe("shared the Egress Home with bob");
+    expect(whatHappened(entry("egress.share_edited", "Home with bob"))).toBe(
+      "changed the quota of the Egress Home with bob",
+    );
+    expect(whatHappened(entry("egress.unshared", "Home with bob"))).toBe("stopped sharing the Egress Home with bob");
+  });
+
   it("says what came from SinusBot", () => {
     expect(whatHappened(entry("track.imported", "Band – Song"))).toBe("imported the Track Band – Song from SinusBot");
     expect(whatHappened(entry("track.reimported", "Band – Song"))).toBe(

@@ -1,17 +1,20 @@
 <script lang="ts">
   // Residential Egresses: pair one with Add egress, see whether each is
   // connected and how much it carried, test it with a short yt-dlp check,
-  // and revoke it. A User sees their own; an Owner sees every one, but
-  // tests only their own.
+  // pause it, share it, read its usage log and revoke it. A User sees their
+  // own; an Owner sees, pauses and revokes every one, but tests and shares
+  // only their own.
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
+  import EgressDetails from "$lib/components/egress-details.svelte";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import {
     createEgressPairing,
     listEgresses,
     revokeEgress,
+    setEgressPaused,
     testEgress,
     type Egress,
     type EgressCheck,
@@ -28,6 +31,8 @@
   // How many Egresses there were when the pairing token was shown.
   let pairedBefore = 0;
   let checks = $state<Record<number, EgressCheck | "running">>({});
+  // The Egresses whose shares and usage log are open.
+  let open = $state<Record<number, boolean>>({});
 
   const show = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
@@ -74,6 +79,16 @@
       checks[e.id] = await testEgress(e.id);
     } catch (err) {
       delete checks[e.id];
+      show(err);
+    }
+    await refresh();
+  }
+
+  async function setPaused(e: Egress, paused: boolean) {
+    error = null;
+    try {
+      await setEgressPaused(e.id, paused);
+    } catch (err) {
       show(err);
     }
     await refresh();
@@ -166,12 +181,21 @@
                       {check === "running" ? "Testing…" : "Test"}
                     </Button>
                   {/if}
+                  <Button size="sm" variant="outline" onclick={() => setPaused(e, !e.paused)}>
+                    {e.paused ? "Resume" : "Pause"}
+                  </Button>
+                  <Button size="sm" variant="ghost" aria-expanded={!!open[e.id]} onclick={() => (open[e.id] = !open[e.id])}>
+                    {open[e.id] ? "Hide details" : "Sharing and usage"}
+                  </Button>
                   <Button size="sm" variant="ghost" class="text-destructive" onclick={() => revoke(e)}>
                     Revoke
                   </Button>
                 </div>
               </div>
               <p class="text-muted-foreground">
+                {#if e.paused}
+                  Paused: it carries no new download ·
+                {/if}
                 {#if e.connected}
                   Connected
                 {:else if e.lastSeenAt}
@@ -186,6 +210,9 @@
                   {check.ok ? "Works:" : "Failed:"}
                   {check.message}
                 </p>
+              {/if}
+              {#if open[e.id]}
+                <EgressDetails egress={e} mine={e.owner.id === session.user.id} {bytes} {time} />
               {/if}
             </li>
           {/each}

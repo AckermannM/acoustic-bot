@@ -1,6 +1,7 @@
 // Package activity names what goes into the activity log (PRD 4.9): who
 // changed the Library, skipped or removed Queue items, changed Roles and
-// Grants, or signed in. Users with manage Users read it in the web UI.
+// Grants, paired, paused, removed or shared an Egress, or signed in. Users
+// with manage Users read it in the web UI.
 //
 // To log something, build an Entry and hand it to a Recorder, which the
 // store is.
@@ -58,6 +59,15 @@ const (
 	GrantDeleted Action = "grant.deleted"
 	OwnerMade    Action = "user.made_owner"
 	OwnerUnmade  Action = "user.unmade_owner"
+
+	EgressPaired  Action = "egress.paired"
+	EgressPaused  Action = "egress.paused"
+	EgressResumed Action = "egress.resumed"
+	EgressRemoved Action = "egress.removed"
+	// The share Actions' subject is "<Egress> with <username>".
+	EgressShared      Action = "egress.shared"
+	EgressShareEdited Action = "egress.share_edited"
+	EgressUnshared    Action = "egress.unshared"
 )
 
 // Entry is one thing someone did.

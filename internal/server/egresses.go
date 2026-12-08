@@ -6,12 +6,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/egress/wire"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -32,6 +34,7 @@ type egressInfo struct {
 	LastSeenAt *time.Time  `json:"lastSeenAt"`
 	BytesUp    int64       `json:"bytesUp"`
 	BytesDown  int64       `json:"bytesDown"`
+	Paused     bool        `json:"paused"`
 	CreatedAt  time.Time   `json:"createdAt"`
 }
 
@@ -49,6 +52,7 @@ func (a *api) egressInfo(e store.Egress) egressInfo {
 		Connected: a.o.Egresses.Connected(e.ID),
 		BytesUp:   e.BytesUp,
 		BytesDown: e.BytesDown,
+		Paused:    e.Paused,
 		CreatedAt: e.CreatedAt,
 	}
 	if !e.LastSeen.IsZero() {
@@ -120,6 +124,11 @@ func (a *api) pairEgress(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "Egress paired", "egress", e.ID, "owner", e.Owner)
+	if owner, err := a.o.Store.User(r.Context(), e.Owner); err == nil {
+		a.record(r, owner, activity.EgressPaired, e.Name, "")
+	} else {
+		slog.ErrorContext(r.Context(), "look up the Egress's owner", "egress", e.ID, "err", err)
+	}
 	writeJSON(w, http.StatusCreated, wire.Paired{ID: e.ID, Name: e.Name, Credential: cred})
 }
 
@@ -195,7 +204,228 @@ func (a *api) revokeEgress(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	a.o.Egresses.Disconnect(e.ID)
 	slog.InfoContext(r.Context(), "Egress revoked", "egress", e.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.EgressRemoved, e.Name, "")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// editEgress pauses or resumes an Egress: its owner's, or any for an
+// Owner. A paused Egress carries no new job; jobs under way carry on.
+func (a *api) editEgress(w http.ResponseWriter, r *http.Request, c *caller) {
+	e, ok := a.pathEgress(w, r, c)
+	if !ok {
+		return
+	}
+	var body struct {
+		Paused *bool `json:"paused"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&body); err != nil || body.Paused == nil {
+		writeError(w, http.StatusBadRequest, `Send a JSON object with "paused".`)
+		return
+	}
+	if *body.Paused != e.Paused {
+		err := a.o.Store.SetEgressPaused(r.Context(), e.ID, *body.Paused)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "No such Egress.")
+			return
+		}
+		if err != nil {
+			internalError(w, r, "pause Egress", err)
+			return
+		}
+		e.Paused = *body.Paused
+		action := activity.EgressResumed
+		if e.Paused {
+			action = activity.EgressPaused
+		}
+		a.record(r, c.user, action, e.Name, "")
+	}
+	writeJSON(w, http.StatusOK, a.egressInfo(e))
+}
+
+// egressShareInfo is an Egress's share with a User as the API shows it.
+// A null quota is unlimited.
+type egressShareInfo struct {
+	User         egressOwner `json:"user"`
+	MaxDownloads *int        `json:"maxDownloads"`
+	MaxMB        *int        `json:"maxMB"`
+	CreatedAt    time.Time   `json:"createdAt"`
+}
+
+func shareInfo(sh store.EgressShare) egressShareInfo {
+	info := egressShareInfo{User: egressOwner{ID: sh.User, Username: sh.Username}, CreatedAt: sh.CreatedAt}
+	if sh.MaxDownloads > 0 {
+		info.MaxDownloads = &sh.MaxDownloads
+	}
+	if sh.MaxMB > 0 {
+		info.MaxMB = &sh.MaxMB
+	}
+	return info
+}
+
+// listEgressShares lists who an Egress is shared with, for whoever may
+// see it.
+func (a *api) listEgressShares(w http.ResponseWriter, r *http.Request, c *caller) {
+	e, ok := a.pathEgress(w, r, c)
+	if !ok {
+		return
+	}
+	shares, err := a.o.Store.EgressShares(r.Context(), e.ID)
+	if err != nil {
+		internalError(w, r, "list Egress shares", err)
+		return
+	}
+	out := make([]egressShareInfo, 0, len(shares))
+	for _, sh := range shares {
+		out = append(out, shareInfo(sh))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// maxQuota bounds a share's quota, in downloads or MB a day.
+const maxQuota = 1_000_000
+
+// ownedEgress returns the Egress the path names if c paired it. An Owner
+// sees every Egress but shares only their own, so is refused with 403.
+func (a *api) ownedEgress(w http.ResponseWriter, r *http.Request, c *caller) (store.Egress, bool) {
+	e, ok := a.pathEgress(w, r, c)
+	if ok && e.Owner != c.user.ID {
+		writeError(w, http.StatusForbidden, "Only the User who paired an Egress can share it.")
+		return store.Egress{}, false
+	}
+	return e, ok
+}
+
+// shareEgress shares the caller's Egress with one User, or changes the
+// quota of an existing share. Shares go to individual Users only, never
+// to Roles or Guests.
+func (a *api) shareEgress(w http.ResponseWriter, r *http.Request, c *caller) {
+	e, ok := a.ownedEgress(w, r, c)
+	if !ok {
+		return
+	}
+	var body struct {
+		Username     string `json:"username"`
+		MaxDownloads *int   `json:"maxDownloads"`
+		MaxMB        *int   `json:"maxMB"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || strings.TrimSpace(body.Username) == "" {
+		writeError(w, http.StatusBadRequest, "Send a JSON object with the username of the User to share with, and optionally maxDownloads and maxMB a day.")
+		return
+	}
+	sh := store.EgressShare{Egress: e.ID}
+	for _, q := range []struct {
+		in  *int
+		out *int
+	}{{body.MaxDownloads, &sh.MaxDownloads}, {body.MaxMB, &sh.MaxMB}} {
+		if q.in == nil {
+			continue
+		}
+		if *q.in < 0 || *q.in > maxQuota {
+			writeError(w, http.StatusBadRequest, "A quota is 0 (unlimited) to 1000000 a day.")
+			return
+		}
+		*q.out = *q.in
+	}
+	u, err := a.o.Store.UserByUsername(r.Context(), strings.TrimSpace(body.Username))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such User.")
+		return
+	}
+	if err != nil {
+		internalError(w, r, "look up User", err)
+		return
+	}
+	sh.User = u.ID
+	existing, err := a.o.Store.EgressShares(r.Context(), e.ID)
+	if err != nil {
+		internalError(w, r, "list Egress shares", err)
+		return
+	}
+	i := slices.IndexFunc(existing, func(x store.EgressShare) bool { return x.User == u.ID })
+	err = a.o.Store.ShareEgress(r.Context(), sh)
+	switch {
+	case errors.Is(err, store.ErrShareWithOwner):
+		writeError(w, http.StatusBadRequest, "An Egress is always its owner's to use.")
+		return
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "No such Egress or User.")
+		return
+	case err != nil:
+		internalError(w, r, "share Egress", err)
+		return
+	}
+	sh.Username = u.Username
+	status, action := http.StatusCreated, activity.EgressShared
+	sh.CreatedAt = time.Now()
+	if i >= 0 {
+		status, action = http.StatusOK, activity.EgressShareEdited
+		sh.CreatedAt = existing[i].CreatedAt
+	}
+	a.record(r, c.user, action, e.Name+" with "+u.Username, "")
+	writeJSON(w, status, shareInfo(sh))
+}
+
+// unshareEgress revokes a share of the caller's Egress. Jobs under way
+// carry on; no new one uses it.
+func (a *api) unshareEgress(w http.ResponseWriter, r *http.Request, c *caller) {
+	e, ok := a.ownedEgress(w, r, c)
+	if !ok {
+		return
+	}
+	userID, ok := pathInt(w, r, "user", "No such share.")
+	if !ok {
+		return
+	}
+	u, err := a.o.Store.User(r.Context(), userID)
+	if err == nil {
+		err = a.o.Store.UnshareEgress(r.Context(), e.ID, userID)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such share.")
+		return
+	}
+	if err != nil {
+		internalError(w, r, "revoke Egress share", err)
+		return
+	}
+	a.record(r, c.user, activity.EgressUnshared, e.Name+" with "+u.Username, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// egressUseInfo is one job in an Egress's usage log. UserID is null for a
+// Host job, or once the User is deleted.
+type egressUseInfo struct {
+	UserID *int64    `json:"userId"`
+	Who    string    `json:"who"`
+	URL    string    `json:"url"`
+	At     time.Time `json:"at"`
+	Bytes  int64     `json:"bytes"`
+}
+
+// listEgressUses returns an Egress's usage log of the last 30 days, newest
+// first, for whoever may see the Egress.
+func (a *api) listEgressUses(w http.ResponseWriter, r *http.Request, c *caller) {
+	e, ok := a.pathEgress(w, r, c)
+	if !ok {
+		return
+	}
+	uses, err := a.o.Store.EgressUses(r.Context(), e.ID)
+	if err != nil {
+		internalError(w, r, "list Egress uses", err)
+		return
+	}
+	out := make([]egressUseInfo, 0, len(uses))
+	for _, u := range uses {
+		info := egressUseInfo{Who: u.Who, URL: u.URL, At: u.At, Bytes: u.Bytes}
+		if u.User != 0 {
+			id := u.User
+			info.UserID = &id
+		}
+		out = append(out, info)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // testEgress runs a short yt-dlp check through the Egress. Only its owner
