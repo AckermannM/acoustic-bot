@@ -246,12 +246,7 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 }
 
 func allowed(c Command, perms access.Set) bool {
-	for _, p := range c.NeedsAll {
-		if !perms.Has(p) {
-			return false
-		}
-	}
-	return len(c.Needs) == 0 || slices.ContainsFunc(c.Needs, perms.Has)
+	return perms.HasAll(c.NeedsAll...) && (len(c.Needs) == 0 || perms.HasAny(c.Needs...))
 }
 
 // help lists the commands the caller may use.

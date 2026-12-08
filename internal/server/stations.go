@@ -122,12 +122,6 @@ func (a *api) stationFromPath(w http.ResponseWriter, r *http.Request) (store.Sta
 	return s, true
 }
 
-// mayChangeStation reports whether the caller may change s with the "own"
-// or the "any" Permission.
-func mayChangeStation(c *caller, s store.Station, own, anyStation access.Permission) bool {
-	return c.perms.Has(anyStation) || (c.perms.Has(own) && s.AddedBy != 0 && s.AddedBy == c.user.ID)
-}
-
 type stationEdit struct {
 	Name     *string    `json:"name"`
 	URL      *string    `json:"url"`
@@ -148,7 +142,7 @@ func (a *api) editStation(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	edit := e.Name != nil || e.URL != nil
-	if edit && !mayChangeStation(c, s, access.LibraryEditOwn, access.LibraryEditAny) {
+	if edit && !c.mayChange(access.LibraryEditOwn, access.LibraryEditAny, s.AddedBy) {
 		writeError(w, http.StatusForbidden, "You may edit only Stations you added.")
 		return
 	}
@@ -204,7 +198,7 @@ func (a *api) deleteStation(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
-	if !mayChangeStation(c, s, access.LibraryDeleteOwn, access.LibraryDeleteAny) {
+	if !c.mayChange(access.LibraryDeleteOwn, access.LibraryDeleteAny, s.AddedBy) {
 		writeError(w, http.StatusForbidden, "You may delete only Stations you added.")
 		return
 	}

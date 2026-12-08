@@ -250,12 +250,6 @@ func (a *api) trackFromPath(w http.ResponseWriter, r *http.Request) (store.Track
 	return t, true
 }
 
-// mayChange reports whether the caller may change t with the "own" or the
-// "any" Permission.
-func mayChange(c *caller, t store.Track, own, anyTrack access.Permission) bool {
-	return c.perms.Has(anyTrack) || (c.perms.Has(own) && t.AddedBy != 0 && t.AddedBy == c.user.ID)
-}
-
 type trackEdit struct {
 	Title    *string    `json:"title"`
 	Artist   *string    `json:"artist"`
@@ -276,7 +270,7 @@ func (a *api) editTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	retag := e.Title != nil || e.Artist != nil || e.Album != nil
-	if retag && !mayChange(c, t, access.LibraryEditOwn, access.LibraryEditAny) {
+	if retag && !c.mayChange(access.LibraryEditOwn, access.LibraryEditAny, t.AddedBy) {
 		writeError(w, http.StatusForbidden, "You may edit only Tracks you added.")
 		return
 	}
@@ -343,7 +337,7 @@ func (a *api) deleteTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
-	if !mayChange(c, t, access.LibraryDeleteOwn, access.LibraryDeleteAny) {
+	if !c.mayChange(access.LibraryDeleteOwn, access.LibraryDeleteAny, t.AddedBy) {
 		writeError(w, http.StatusForbidden, "You may delete only Tracks you added.")
 		return
 	}
