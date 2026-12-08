@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strconv"
 	"strings"
 )
 
@@ -18,10 +17,8 @@ var ErrNotAllowed = errors.New("egress: destination not on the allowlist")
 var ErrBlockedAddress = errors.New("egress: destination is in a blocked address range")
 
 // Allowlist is the domains the Egress carries traffic to. A domain covers
-// itself and every name under it.
+// itself and every name under it. It can be extended, not turned off.
 type Allowlist struct {
-	// Any turns the allowlist off: every public destination is allowed.
-	Any     bool
 	Domains []string
 }
 
@@ -38,18 +35,10 @@ func DefaultAllowlist() Allowlist {
 }
 
 // AllowlistFromEnv returns the default allowlist extended by
-// ACOUSTIC_EGRESS_ALLOW, a comma-separated list of domains, or turned off
-// by ACOUSTIC_EGRESS_ALLOW_ANY=true. lookup has the signature of
-// os.LookupEnv.
+// ACOUSTIC_EGRESS_ALLOW, a comma-separated list of domains. lookup has the
+// signature of os.LookupEnv.
 func AllowlistFromEnv(lookup func(string) (string, bool)) (Allowlist, error) {
 	a := DefaultAllowlist()
-	if v, ok := lookup("ACOUSTIC_EGRESS_ALLOW_ANY"); ok && v != "" {
-		on, err := strconv.ParseBool(v)
-		if err != nil {
-			return Allowlist{}, fmt.Errorf("ACOUSTIC_EGRESS_ALLOW_ANY: %w", err)
-		}
-		a.Any = on
-	}
 	if v, ok := lookup("ACOUSTIC_EGRESS_ALLOW"); ok {
 		for d := range strings.SplitSeq(v, ",") {
 			d = canonicalHost(d)
@@ -68,9 +57,6 @@ func AllowlistFromEnv(lookup func(string) (string, bool)) (Allowlist, error) {
 
 // allows reports whether host, a canonical name, is on the list.
 func (a Allowlist) allows(host string) bool {
-	if a.Any {
-		return true
-	}
 	for _, d := range a.Domains {
 		if host == d || strings.HasSuffix(host, "."+d) {
 			return true
@@ -95,21 +81,16 @@ type Dialer struct {
 // Dial connects to host:port. host is a domain name or an IP address.
 func (d *Dialer) Dial(ctx context.Context, host string, port uint16) (net.Conn, error) {
 	host = canonicalHost(host)
-	var addrs []netip.Addr
-	if ip, err := netip.ParseAddr(host); err == nil {
+	if _, err := netip.ParseAddr(host); err == nil {
 		// An address has no name to check against the allowlist.
-		if !d.Allow.Any {
-			return nil, ErrNotAllowed
-		}
-		addrs = []netip.Addr{ip}
-	} else {
-		if !d.Allow.allows(host) {
-			return nil, ErrNotAllowed
-		}
-		addrs, err = d.resolve(ctx, host)
-		if err != nil {
-			return nil, err
-		}
+		return nil, ErrNotAllowed
+	}
+	if !d.Allow.allows(host) {
+		return nil, ErrNotAllowed
+	}
+	addrs, err := d.resolve(ctx, host)
+	if err != nil {
+		return nil, err
 	}
 	// One blocked address refuses the name: an allowed domain that
 	// resolves into the home network is an attack, not a mistake.

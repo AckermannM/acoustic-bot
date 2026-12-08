@@ -34,7 +34,6 @@ environment:
   ACOUSTIC_PAIRING_TOKEN     the token Add egress shows; needed once
   ACOUSTIC_EGRESS_DATA_DIR   where the credential is kept (default /data)
   ACOUSTIC_EGRESS_ALLOW      more allowed domains, comma-separated
-  ACOUSTIC_EGRESS_ALLOW_ANY  true to allow every public destination
 `
 
 func main() {
@@ -77,7 +76,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Info("acoustic-bot-egress started", "version", version, "host", cfg.URL,
-		"allow_any", cfg.Dialer.Allow.Any, "allow", cfg.Dialer.Allow.Domains)
+		"allow", cfg.Dialer.Allow.Domains)
 	err = agent.Run(ctx, cfg)
 	if errors.Is(err, agent.ErrRevoked) {
 		log.Error("revoked by the Host: delete the credential in the data directory and pair again with a new token")

@@ -17,8 +17,7 @@ import (
 //     Egress is paired;
 //   - ACOUSTIC_EGRESS_DATA_DIR: where the credential is kept, /data by
 //     default;
-//   - ACOUSTIC_EGRESS_ALLOW and ACOUSTIC_EGRESS_ALLOW_ANY: see
-//     AllowlistFromEnv.
+//   - ACOUSTIC_EGRESS_ALLOW: see AllowlistFromEnv.
 func ConfigFromEnv(lookup func(string) (string, bool)) (Config, error) {
 	get := func(name string) string {
 		v, _ := lookup(name)
