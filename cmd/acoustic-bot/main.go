@@ -203,17 +203,20 @@ func resumeInstances(ctx context.Context, db *store.Store, m *instance.Manager) 
 }
 
 // activityPruneEvery is how often entries older than the activity log's
-// retention are deleted.
+// retention, and Egress usage older than 30 days, are deleted.
 const activityPruneEvery = time.Hour
 
-// pruneActivity deletes old activity log entries now and every
-// activityPruneEvery until ctx ends.
+// pruneActivity deletes old activity log entries and Egress usage now and
+// every activityPruneEvery until ctx ends.
 func pruneActivity(ctx context.Context, db *store.Store, log *slog.Logger) {
 	tick := time.NewTicker(activityPruneEvery)
 	defer tick.Stop()
 	for {
 		if err := db.PruneActivity(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			log.Error("prune the activity log", "err", err)
+		}
+		if err := db.PruneEgressUses(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			log.Error("prune the Egress usage log", "err", err)
 		}
 		select {
 		case <-ctx.Done():

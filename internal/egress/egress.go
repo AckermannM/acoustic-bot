@@ -6,7 +6,8 @@
 // A yt-dlp job takes a Lease on the Egress it should use and passes the
 // Lease's URL to yt-dlp as its proxy; every connection made with that URL
 // goes out through that Egress, and the bytes are counted for it. Which
-// Egress a job may use is decided by the caller, not here.
+// Egress a job may use is the Router's to decide: a yt-dlp job asks it for
+// a Route rather than leasing an Egress itself.
 package egress
 
 import (
@@ -48,7 +49,9 @@ type Hub struct {
 	conns    map[net.Conn]struct{} // the proxy's open client connections
 	proxy    net.Listener
 	closed   bool
-	wg       sync.WaitGroup
+	// changed is closed, and replaced, when an Egress connects.
+	changed chan struct{}
+	wg      sync.WaitGroup
 }
 
 // NewHub returns a Hub with no Egresses and no proxy yet.
@@ -56,7 +59,7 @@ func NewHub(o Options) *Hub {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Hub{o: o, sessions: map[int64]*yamux.Session{}, leases: map[string]*Lease{}, conns: map[net.Conn]struct{}{}}
+	return &Hub{o: o, sessions: map[int64]*yamux.Session{}, leases: map[string]*Lease{}, conns: map[net.Conn]struct{}{}, changed: make(chan struct{})}
 }
 
 // ListenProxy starts the SOCKS5 proxy on addr, which must be a loopback
@@ -125,6 +128,8 @@ func (h *Hub) Serve(ctx context.Context, id int64, conn net.Conn, up func()) err
 		old.Close()
 	}
 	h.sessions[id] = sess
+	close(h.changed)
+	h.changed = make(chan struct{})
 	h.mu.Unlock()
 	if up != nil {
 		up()
@@ -145,6 +150,13 @@ func (h *Hub) Serve(ctx context.Context, id int64, conn net.Conn, up func()) err
 // Connected reports whether Egress id has a tunnel.
 func (h *Hub) Connected(id int64) bool {
 	return h.session(id) != nil
+}
+
+// Changed returns a channel that is closed when an Egress next connects.
+func (h *Hub) Changed() <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.changed
 }
 
 // Disconnect ends Egress id's tunnel, if it has one.

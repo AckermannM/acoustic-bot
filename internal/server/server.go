@@ -147,6 +147,11 @@ type Store interface {
 	DeleteEgress(ctx context.Context, id int64) error
 	EgressSeen(ctx context.Context, id int64, now time.Time) error
 	AddEgressTraffic(ctx context.Context, id, up, down int64, now time.Time) error
+	SetEgressPaused(ctx context.Context, id int64, paused bool) error
+	ShareEgress(ctx context.Context, sh store.EgressShare) error
+	UnshareEgress(ctx context.Context, egressID, userID int64) error
+	EgressShares(ctx context.Context, egressID int64) ([]store.EgressShare, error)
+	EgressUses(ctx context.Context, egressID int64) ([]store.EgressUse, error)
 }
 
 // Options configures the handler.
@@ -310,7 +315,12 @@ func (a *api) routes() []route {
 
 		{"GET /api/v1/egresses", signedIn, a.listEgresses},
 		{"POST /api/v1/egresses/pairings", requires(access.PairEgress), a.createEgressPairing},
+		{"PATCH /api/v1/egresses/{id}", signedIn, a.editEgress},
 		{"DELETE /api/v1/egresses/{id}", signedIn, a.revokeEgress},
+		{"GET /api/v1/egresses/{id}/shares", signedIn, a.listEgressShares},
+		{"POST /api/v1/egresses/{id}/shares", signedIn, a.shareEgress},
+		{"DELETE /api/v1/egresses/{id}/shares/{user}", signedIn, a.unshareEgress},
+		{"GET /api/v1/egresses/{id}/uses", signedIn, a.listEgressUses},
 		{"POST /api/v1/egresses/{id}/test", signedIn, a.testEgress},
 		// Called by an Egress, which proves itself with its pairing token
 		// or its credential instead of a session.

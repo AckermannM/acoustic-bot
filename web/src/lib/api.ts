@@ -759,7 +759,26 @@ export type Egress = {
   lastSeenAt: string | null;
   bytesUp: number;
   bytesDown: number;
+  /** A paused Egress carries no new job. */
+  paused: boolean;
   createdAt: string;
+};
+
+/** An Egress shared with one User; a null quota (per day) is unlimited. */
+export type EgressShare = {
+  user: { id: number; username: string };
+  maxDownloads: number | null;
+  maxMB: number | null;
+  createdAt: string;
+};
+
+/** One yt-dlp job through an Egress; userId is null for a Host job. */
+export type EgressUse = {
+  userId: number | null;
+  who: string;
+  url: string;
+  at: string;
+  bytes: number;
 };
 
 /** A one-time token that pairs a new Egress. */
@@ -777,3 +796,19 @@ export const createEgressPairing = (name: string) =>
 export const revokeEgress = (id: number) => call<void>("DELETE", `/egresses/${id}`);
 
 export const testEgress = (id: number) => call<EgressCheck>("POST", `/egresses/${id}/test`);
+
+/** Pauses or resumes an Egress (its owner, or any Owner). */
+export const setEgressPaused = (id: number, paused: boolean) =>
+  call<Egress>("PATCH", `/egresses/${id}`, { paused });
+
+export const listEgressShares = (id: number) => call<EgressShare[]>("GET", `/egresses/${id}/shares`);
+
+/** Shares the caller's Egress with a User, or changes that share's quota; 0 is unlimited. */
+export const shareEgress = (id: number, username: string, maxDownloads: number, maxMB: number) =>
+  call<EgressShare>("POST", `/egresses/${id}/shares`, { username, maxDownloads, maxMB });
+
+export const unshareEgress = (id: number, userId: number) =>
+  call<void>("DELETE", `/egresses/${id}/shares/${userId}`);
+
+/** The Egress's usage log of the last 30 days, newest first. */
+export const listEgressUses = (id: number) => call<EgressUse[]>("GET", `/egresses/${id}/uses`);
