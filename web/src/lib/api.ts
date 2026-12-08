@@ -255,19 +255,53 @@ export type Track = {
   artist: string;
   album: string;
   durationMs: number;
+  /** The folder it is in, null at the top of the Library. */
+  folderId: number | null;
+  /** Whether trackCoverUrl has its cover art. */
+  hasCover: boolean;
+  /** Who added it, null once that User is gone. */
+  addedBy: { id: number; username: string } | null;
   createdAt: string;
   /** How often it has started playing, on any Instance. */
   playCount: number;
 };
 
-export const listTracks = () => call<Track[]>("GET", "/tracks");
+/** Every Track, or with a query those with every word of it in their title, artist or album. */
+export const listTracks = (query = "") =>
+  call<Track[]>("GET", query ? `/tracks?q=${encodeURIComponent(query)}` : "/tracks");
 
-/** Uploads audio files to the Library, one Track each. */
-export function uploadTracks(files: Iterable<File>) {
+/** Uploads audio files to the Library, one Track each, into a folder or at the top. */
+export function uploadTracks(files: Iterable<File>, folderId: number | null = null) {
   const form = new FormData();
   for (const f of files) form.append("file", f);
-  return call<Track[]>("POST", "/tracks", form);
+  return call<Track[]>("POST", folderId === null ? "/tracks" : `/tracks?folder=${folderId}`, form);
 }
+
+/** Changes a Track's metadata or moves it to a folder (null: the top). Its audio stays as uploaded. */
+export const editTrack = (
+  id: number,
+  edit: Partial<{ title: string; artist: string; album: string; folderId: number | null }>,
+) => call<Track>("PATCH", `/tracks/${id}`, edit);
+
+export const deleteTrack = (id: number) => call<void>("DELETE", `/tracks/${id}`);
+
+/** Where a Track's cover art is, when it has any. */
+export const trackCoverUrl = (id: number) => `/api/v1/tracks/${id}/cover`;
+
+/** A folder in the Library; parentId is null at the top. */
+export type Folder = { id: number; name: string; parentId: number | null };
+
+export const listFolders = () => call<Folder[]>("GET", "/folders");
+
+export const createFolder = (name: string, parentId: number | null) =>
+  call<Folder>("POST", "/folders", { name, parentId });
+
+/** Renames a folder or moves it into another (null: the top). */
+export const editFolder = (id: number, edit: Partial<{ name: string; parentId: number | null }>) =>
+  call<Folder>("PATCH", `/folders/${id}`, edit);
+
+/** Deletes an empty folder. */
+export const deleteFolder = (id: number) => call<void>("DELETE", `/folders/${id}`);
 
 /** A Permission of the catalogue. */
 export type PermissionInfo = {

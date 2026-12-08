@@ -1,6 +1,7 @@
 package audio_test
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -123,5 +124,52 @@ func TestProbeRefusesAFileWithoutAudio(t *testing.T) {
 	}
 	if _, err := audio.Probe(t.Context(), path); !errors.Is(err, audio.ErrNotAudio) {
 		t.Errorf("Probe = %v, want ErrNotAudio", err)
+	}
+}
+
+// withCover writes the clip at path again with a small PNG as its cover
+// art, and returns the new file.
+func withCover(t *testing.T, path string) string {
+	t.Helper()
+	dir := t.TempDir()
+	cover := filepath.Join(dir, "cover.png")
+	out := filepath.Join(dir, "covered"+filepath.Ext(path))
+	for _, args := range [][]string{
+		{"-f", "lavfi", "-i", "color=c=red:s=16x16", "-frames:v", "1", cover},
+		{"-i", path, "-i", cover, "-map", "0", "-map", "1", "-c", "copy", "-disposition:v", "attached_pic", out},
+	} {
+		cmd := exec.CommandContext(t.Context(), "ffmpeg", append([]string{"-hide_banner", "-loglevel", "error"}, args...)...)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("make clip with cover: %v\n%s", err, b)
+		}
+	}
+	return out
+}
+
+func TestCoverArtIsReadFromTheFile(t *testing.T) {
+	needFFmpeg(t)
+	plain := clip(t, 1, "tone.flac")
+	covered := withCover(t, plain)
+
+	info, err := audio.Probe(t.Context(), covered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.HasCover {
+		t.Error("Probe of a file with cover art: HasCover = false")
+	}
+	img, err := audio.Cover(t.Context(), covered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(img, []byte("\x89PNG")) {
+		t.Errorf("cover = % x…, want the PNG", img[:min(len(img), 8)])
+	}
+
+	if info, err := audio.Probe(t.Context(), plain); err != nil || info.HasCover {
+		t.Errorf("Probe of a file without cover art: HasCover = %v, %v; want false", info.HasCover, err)
+	}
+	if _, err := audio.Cover(t.Context(), plain); !errors.Is(err, audio.ErrNoCover) {
+		t.Errorf("Cover of a file without cover art = %v, want ErrNoCover", err)
 	}
 }

@@ -1,0 +1,18 @@
+# Git hooks, run by lefthook (a Go tool pinned in go.mod). Install them once
+# per clone with `go tool lefthook install`. They run what CI runs, so a
+# failure shows up before a push instead of after it.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: go lint
+      glob: "*.{go,mod,sum}"
+      run: scripts/lint-go.sh
+    - name: web lint and type-check
+      root: web/
+      glob: "*.{ts,js,svelte,json}"
+      run: pnpm run lint && pnpm run check
+
+pre-push:
+  jobs:
+    - name: go tests
+      run: go vet ./... && go test ./...

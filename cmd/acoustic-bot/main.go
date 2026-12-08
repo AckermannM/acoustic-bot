@@ -118,6 +118,7 @@ func serve() error {
 			Instances: instances,
 			Blobs:     blobs,
 			Probe:     audio.Probe,
+			Cover:     audio.Cover,
 			UI:        web.UI(),
 			Version:   version,
 			SourceURL: cfg.SourceURL,

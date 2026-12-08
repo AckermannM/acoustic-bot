@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
@@ -58,9 +59,22 @@ type Store interface {
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
 	DeleteInstance(ctx context.Context, id int64) error
 
-	CreateTrack(ctx context.Context, blob string, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
+	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
+	SearchTracks(ctx context.Context, query string, limit int) ([]store.Track, error)
+	SetTrackTags(ctx context.Context, id int64, tags store.TrackTags) error
+	MoveTrack(ctx context.Context, id, folder int64) error
+	// DeleteTrack removes a Track and returns its blob, and whether
+	// another Track still uses it.
+	DeleteTrack(ctx context.Context, id int64) (blob string, used bool, err error)
+
+	Folders(ctx context.Context) ([]store.Folder, error)
+	Folder(ctx context.Context, id int64) (store.Folder, error)
+	CreateFolder(ctx context.Context, name string, parent int64, now time.Time) (store.Folder, error)
+	RenameFolder(ctx context.Context, id int64, name string) error
+	MoveFolder(ctx context.Context, id, parent int64) error
+	DeleteFolder(ctx context.Context, id int64) error
 }
 
 // Options configures the handler.
@@ -74,6 +88,9 @@ type Options struct {
 	// Probe reads an uploaded file's tags and length; audio.Probe in
 	// production.
 	Probe func(ctx context.Context, path string) (audio.Info, error)
+	// Cover reads the cover art in a Track's audio file; audio.Cover in
+	// production.
+	Cover func(ctx context.Context, path string) ([]byte, error)
 	// UI holds the built web UI, with index.html at its root.
 	UI fs.FS
 	// Version is the running release.
@@ -103,6 +120,9 @@ func newHandler(o Options, extra ...route) http.Handler {
 // api holds the /api/v1 endpoints.
 type api struct {
 	o Options
+	// blobMu keeps a delete from removing a blob that an upload is
+	// about to give a new Track.
+	blobMu sync.Mutex
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
@@ -141,6 +161,13 @@ func (a *api) routes() []route {
 
 		{"GET /api/v1/tracks", requires(access.LibraryView), a.listTracks},
 		{"POST /api/v1/tracks", requires(access.LibraryAdd), a.uploadTracks},
+		{"PATCH /api/v1/tracks/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editTrack},
+		{"DELETE /api/v1/tracks/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteTrack},
+		{"GET /api/v1/tracks/{id}/cover", requires(access.LibraryView), a.trackCover},
+		{"GET /api/v1/folders", requires(access.LibraryView), a.listFolders},
+		{"POST /api/v1/folders", requires(access.LibraryFolders), a.createFolder},
+		{"PATCH /api/v1/folders/{id}", requires(access.LibraryFolders), a.editFolder},
+		{"DELETE /api/v1/folders/{id}", requires(access.LibraryFolders), a.deleteFolder},
 
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},

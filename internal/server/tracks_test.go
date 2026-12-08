@@ -23,12 +23,25 @@ type trackBody struct {
 	Artist     string `json:"artist"`
 	Album      string `json:"album"`
 	DurationMs int64  `json:"durationMs"`
+	FolderID   *int64 `json:"folderId"`
+	HasCover   bool   `json:"hasCover"`
+	AddedBy    *struct {
+		ID       int64  `json:"id"`
+		Username string `json:"username"`
+	} `json:"addedBy"`
 }
 
 type upload struct{ name, content string }
 
 // upload sends files in one multipart request.
 func (c *client) upload(files ...upload) (int, []trackBody, string) {
+	c.t.Helper()
+	return c.uploadTo(0, files...)
+}
+
+// uploadTo sends files in one multipart request into a folder, or to the
+// top of the Library for 0.
+func (c *client) uploadTo(folder int64, files ...upload) (int, []trackBody, string) {
 	c.t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -42,7 +55,11 @@ func (c *client) upload(files ...upload) (int, []trackBody, string) {
 		}
 	}
 	mw.Close()
-	res := c.do(http.MethodPost, "/api/v1/tracks", body.String(), "Content-Type", mw.FormDataContentType())
+	target := "/api/v1/tracks"
+	if folder != 0 {
+		target += fmt.Sprintf("?folder=%d", folder)
+	}
+	res := c.do(http.MethodPost, target, body.String(), "Content-Type", mw.FormDataContentType())
 	var out []trackBody
 	if res.Code == http.StatusCreated {
 		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {

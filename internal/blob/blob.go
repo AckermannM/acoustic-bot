@@ -103,3 +103,16 @@ func (st *Staged) Commit() error {
 func (st *Staged) Discard() {
 	os.Remove(st.Path)
 }
+
+// Remove deletes the blob with that hash; one that isn't there is no
+// error.
+func (s *Store) Remove(hash string) error {
+	path, err := s.Path(hash)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}

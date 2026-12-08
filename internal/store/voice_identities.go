@@ -197,12 +197,17 @@ func (s *Store) voiceIdentities(ctx context.Context, where string, args ...any) 
 	return out, rows.Err()
 }
 
-// fkErr turns a foreign-key violation, a User that doesn't exist, into
-// ErrNotFound.
+// fkErr turns a foreign-key violation, a row referred to that doesn't
+// exist (such as a User or folder), into ErrNotFound.
 func fkErr(err error) error {
-	var se *sqlite.Error
-	if errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+	if isForeignKey(err) {
 		return ErrNotFound
 	}
 	return err
+}
+
+// isForeignKey reports whether err is a foreign-key violation.
+func isForeignKey(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
 }

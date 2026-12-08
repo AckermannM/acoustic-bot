@@ -11,11 +11,19 @@ acoustic-bot is self-hosted and non-commercial. Some of its features sit against
 
 ## Development
 
-You need Go (see `go.mod`), Node (see `web/.nvmrc`) and pnpm. The pnpm version is pinned in `web/package.json`; `corepack enable` installs exactly that one (without it, `scripts/dev.sh` runs it through corepack).
+You need Go (see `go.mod`), Node (see `web/.nvmrc`), pnpm and [golangci-lint](https://golangci-lint.run/welcome/install/) at the version CI pins (`.github/workflows/ci.yml`). The pnpm version is pinned in `web/package.json`; `corepack enable` installs exactly that one (without it, `scripts/dev.sh` runs it through corepack).
+
+Install the Git hooks once per clone. Before each commit they lint and type-check what changed (Go and web UI), and before each push they run the Go tests:
+
+```sh
+go tool lefthook install
+```
 
 ```sh
 scripts/dev.sh                     # Host on :8080 (data in ./data) + web UI with hot reload on :5173
 go test ./...                      # Go tests; no Node needed
+scripts/lint-go.sh                 # golangci-lint at CI's version
+(cd web && pnpm run lint)          # ESLint the web UI
 (cd web && pnpm run check)         # type-check the web UI
 (cd web && pnpm run build)         # build the web UI into web/dist/ui, embedded by `go build`
 scripts/licence-audit.sh           # the CI licence audit

@@ -57,6 +57,7 @@ func options(t *testing.T, db server.Store) server.Options {
 		Instances: instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
 		Blobs:     blobs,
 		Probe:     fakeProbe,
+		Cover:     fakeCover,
 		UI:        ui,
 		Version:   "1.2.3",
 		SourceURL: "https://git.example.org/fork",
@@ -64,7 +65,8 @@ func options(t *testing.T, db server.Store) server.Options {
 }
 
 // fakeProbe stands in for ffprobe. A file is audio unless it starts with
-// "not audio"; "tags:title|artist|album" gives it tags.
+// "not audio"; "tags:title|artist|album" gives it tags, and "cover:"
+// cover art.
 func fakeProbe(_ context.Context, path string) (audio.Info, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -74,12 +76,28 @@ func fakeProbe(_ context.Context, path string) (audio.Info, error) {
 	if strings.HasPrefix(s, "not audio") {
 		return audio.Info{}, audio.ErrNotAudio
 	}
-	info := audio.Info{Duration: 3 * time.Second}
+	info := audio.Info{Duration: 3 * time.Second, HasCover: strings.HasPrefix(s, "cover:")}
 	if tags, ok := strings.CutPrefix(s, "tags:"); ok {
 		f := strings.Split(tags, "|")
 		info.Title, info.Artist, info.Album = f[0], f[1], f[2]
 	}
 	return info, nil
+}
+
+// fakeCover stands in for FFmpeg reading cover art: "cover:png" has a
+// PNG, "cover:html" a web page.
+func fakeCover(_ context.Context, path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	switch string(b) {
+	case "cover:png":
+		return []byte("\x89PNG\r\n\x1a\n fake image"), nil
+	case "cover:html":
+		return []byte("<html><script>alert(1)</script></html>"), nil
+	}
+	return nil, audio.ErrNoCover
 }
 
 func newServer(t *testing.T) http.Handler {
