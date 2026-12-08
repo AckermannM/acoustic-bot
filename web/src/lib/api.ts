@@ -275,7 +275,13 @@ export const moveInQueue = (id: number, item: number, position: number) =>
 export type LiveEvent =
   | { type: "instances"; instances: Instance[] }
   | { type: "instance"; instance: Instance }
-  | { type: "instanceRemoved"; id: number };
+  | { type: "instanceRemoved"; id: number }
+  /**
+   * The contents of these folders changed, null for the top of the
+   * Library. It carries no Library data: whoever shows one of them fetches
+   * it again. Only Users who may view the Library get it.
+   */
+  | { type: "library"; folders: (number | null)[] };
 
 /**
  * Listens to the Host's live events over the /api/v1/events WebSocket,

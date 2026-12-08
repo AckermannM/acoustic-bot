@@ -10,6 +10,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -22,7 +23,10 @@ const eventWriteTimeout = 10 * time.Second
 //   - "instances": every Instance, sent first;
 //   - "instance": one Instance that changed, or is new: its connection,
 //     what it plays, its Queue, volume or settings;
-//   - "instanceRemoved": the Instance with that ID was deleted.
+//   - "instanceRemoved": the Instance with that ID was deleted;
+//   - "library": the contents of these folders changed, null for the top
+//     of the Library; sent only to Users who may view the Library. It
+//     carries no Library data: clients showing one of them fetch it again.
 //
 // Instances are shown as GET /api/v1/instances/{id} shows them, with what
 // the User may do on each.
@@ -31,10 +35,11 @@ type event struct {
 	Instances []instanceInfo `json:"instances,omitempty"`
 	Instance  *instanceInfo  `json:"instance,omitempty"`
 	ID        int64          `json:"id,omitempty"`
+	Folders   []*int64       `json:"folders,omitempty"`
 }
 
 // events streams live events over a WebSocket, so that clients see
-// now-playing and Queue changes without polling. The session and the
+// now-playing, Queue and Library changes without polling. The session and the
 // User's Permissions are checked again for every event; when the session
 // ends, so does the stream.
 func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -48,6 +53,8 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 	ctx := conn.CloseRead(r.Context())
 	watch := a.o.Instances.Watch()
 	defer watch.Close()
+	library := a.o.Store.WatchLibrary()
+	defer library.Close()
 
 	all, err := a.o.Store.Instances(ctx)
 	if err != nil {
@@ -67,6 +74,7 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 		case <-ctx.Done():
 			return
 		case <-watch.C():
+		case <-library.C():
 		}
 		c, err := a.caller(r)
 		if errors.Is(err, store.ErrNotFound) {
@@ -77,6 +85,13 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 			slog.ErrorContext(ctx, "events: look up session", "err", err)
 			_ = conn.Close(websocket.StatusInternalError, "")
 			return
+		}
+		// Library changes go first, whichever woke the loop, so an Instance
+		// change heard after one never overtakes it.
+		if folders := library.Changed(); len(folders) > 0 && c.perms.Has(access.LibraryView) {
+			if send(ctx, conn, libraryEvent(folders)) != nil {
+				return
+			}
 		}
 		for _, id := range watch.Changed() {
 			e, err := a.instanceEvent(ctx, id, c)
@@ -101,6 +116,16 @@ func (a *api) instanceEvent(ctx context.Context, id int64, c *caller) (event, er
 	}
 	info := a.instanceInfo(in, c)
 	return event{Type: "instance", Instance: &info}, nil
+}
+
+// libraryEvent names the folders, 0 for the top of the Library, whose
+// contents changed.
+func libraryEvent(folders []int64) event {
+	e := event{Type: "library", Folders: make([]*int64, 0, len(folders))}
+	for _, f := range folders {
+		e.Folders = append(e.Folders, idOrNull(f))
+	}
+	return e
 }
 
 func send(ctx context.Context, conn *websocket.Conn, e event) error {

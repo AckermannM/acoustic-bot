@@ -60,6 +60,7 @@ func (s *Store) CreateTrack(ctx context.Context, blob string, folder int64, meta
 	if err := s.reindexTrack(ctx, id); err != nil {
 		return Track{}, err
 	}
+	s.libraryChanged(folder)
 	return s.Track(ctx, id)
 }
 
@@ -73,25 +74,51 @@ type TrackTags struct {
 // SetTrackTags changes a Track's title, artist and album. Its blob stays
 // as it is.
 func (s *Store) SetTrackTags(ctx context.Context, id int64, tags TrackTags) error {
-	err := one(s.db.ExecContext(ctx, `UPDATE tracks SET title = ?, artist = ?, album = ? WHERE id = ?`,
-		tags.Title, tags.Artist, tags.Album, id))
+	var folder int64
+	err := s.db.QueryRowContext(ctx, `UPDATE tracks SET title = ?, artist = ?, album = ? WHERE id = ?
+		RETURNING ifnull(folder_id, 0)`,
+		tags.Title, tags.Artist, tags.Album, id).Scan(&folder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
-	return s.reindexTrack(ctx, id)
+	if err := s.reindexTrack(ctx, id); err != nil {
+		return err
+	}
+	s.libraryChanged(folder)
+	return nil
 }
 
 // MoveTrack moves a Track into folder, or to the top of the Library for 0.
 // A Track or folder that doesn't exist is ErrNotFound.
 func (s *Store) MoveTrack(ctx context.Context, id, folder int64) error {
-	return fkErr(one(s.db.ExecContext(ctx, `UPDATE tracks SET folder_id = ? WHERE id = ?`, nullID(folder), id)))
+	var from int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT ifnull(folder_id, 0) FROM tracks WHERE id = ?`, id).Scan(&from)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return fkErr(one(tx.ExecContext(ctx, `UPDATE tracks SET folder_id = ? WHERE id = ?`, nullID(folder), id)))
+	})
+	if err != nil {
+		return err
+	}
+	s.libraryChanged(from, folder)
+	return nil
 }
 
 // DeleteTrack removes a Track and returns its blob, and whether another
 // Track still uses that blob.
 func (s *Store) DeleteTrack(ctx context.Context, id int64) (blob string, used bool, err error) {
+	var folder int64
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `DELETE FROM tracks WHERE id = ? RETURNING blob`, id).Scan(&blob)
+		err := tx.QueryRowContext(ctx, `DELETE FROM tracks WHERE id = ? RETURNING blob, ifnull(folder_id, 0)`, id).
+			Scan(&blob, &folder)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -106,6 +133,7 @@ func (s *Store) DeleteTrack(ctx context.Context, id int64) (blob string, used bo
 	if err := s.reindexTrack(ctx, id); err != nil {
 		return "", false, err
 	}
+	s.libraryChanged(folder)
 	return blob, used, nil
 }
 

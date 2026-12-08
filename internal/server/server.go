@@ -82,6 +82,8 @@ type Store interface {
 	// FolderContents returns a folder, the folders it is in and what it
 	// holds, or the top of the Library's for 0.
 	FolderContents(ctx context.Context, id int64) (store.FolderContents, error)
+	// WatchLibrary hears which folders' contents change.
+	WatchLibrary() *store.LibraryWatcher
 
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	PlaylistsWithTrack(ctx context.Context, trackID int64) ([]store.Playlist, error)
