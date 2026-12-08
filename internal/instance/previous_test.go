@@ -391,3 +391,34 @@ func TestATrackPreviousReplaysKeepsItsOriginalAdderWhenItReturnsToTheQueue(t *te
 		}
 	})
 }
+
+func TestPreviousAfterStopPlaysTheLatestTrackOfThePlayHistory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "a"), 10), false)
+		mustEnqueue(t, m, 7, item(tr(2, "b"), 20), false)
+		if err := m.Next(7); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Stop(7); err != nil {
+			t.Fatal(err)
+		}
+
+		// Nothing plays, so the latest Track of the history is the one
+		// stop ended, and nothing returns to the Queue.
+		if err := m.Previous(7, 99, "dj"); err != nil {
+			t.Fatal(err)
+		}
+		if got, q := playing(m, 7), queued(m, 7); got != 2 || len(q) != 0 {
+			t.Errorf("previous after stop: playing %d, queue %v; want 2, the Track stop ended, and the Queue empty", got, q)
+		}
+		if err := m.Previous(7, 99, "dj"); err != nil {
+			t.Fatal(err)
+		}
+		if q := m.Status(7).Queue; playing(m, 7) != 1 || !equal(queued(m, 7), []int64{2}) || q[0].AddedBy != 20 {
+			t.Errorf("then previous: playing %d, queue %+v; want 1, and 2 queued, still added by 20", playing(m, 7), q)
+		}
+	})
+}

@@ -407,6 +407,10 @@ const historyMax = 20
 // was, or else as one added by the User addedBy (0 for none), named by.
 // Later in a Track, or with no history, it starts the current Track again.
 // With neither a Track nor history it returns ErrNothingBefore.
+//
+// After stop, nothing plays, so the latest Track of the history is the
+// one stop ended, or the last to end on its own: Previous plays that one
+// again, from its start, rather than the one before it, on purpose.
 func (m *Manager) Previous(id, addedBy int64, by string) error {
 	r := m.running(id)
 	if r == nil {
@@ -433,6 +437,9 @@ func (m *Manager) Previous(id, addedBy int64, by string) error {
 		// The current Track is the latest in the history.
 		hist = hist[:len(hist)-1]
 	}
+	// With nothing playing (after stop, or once the Queue ran out), the
+	// latest Track of the history is the one that played last: it plays
+	// again below, and nothing returns to the Queue.
 	if cur != nil && (len(hist) == 0 || cur.from+r.player.Position() > previousRestart) {
 		return r.playLocked(*cur, true)
 	}
