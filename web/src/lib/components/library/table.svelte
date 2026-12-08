@@ -39,7 +39,7 @@
   import FolderNameInput from "./folder-name-input.svelte";
   import Highlighted from "./highlighted.svelte";
   import { dropClass, type RowDrag } from "./row-drag.svelte";
-  import { rowItem, type Item } from "./selection";
+  import { itemKey, rowItem, type Item } from "./selection";
   import { bestFirst, sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
 
   type Menu<T> = Snippet<[T, typeof DropdownMenu.Item, typeof DropdownMenu.Separator]>;
@@ -121,8 +121,9 @@
   const sorted = $derived(sortRows(folders, tracks, sort, searching));
   // A new folder is named on a row of its own above the rest.
   const rows: Shown[] = $derived(naming && !naming.folder ? [{ kind: "new" }, ...sorted] : sorted);
-  const rowKey = (row: Shown) =>
-    row.kind === "new" ? "new" : row.kind === "folder" ? `f${row.folder.id}` : `t${row.track.id}`;
+  const rowKey = (row: Shown) => (row.kind === "new" ? "new" : itemKey(rowItem(row)));
+  /** The folder a row shows; undefined for a Track's or the new folder's. */
+  const rowFolder = (row: Shown) => (row.kind === "folder" ? row.folder : undefined);
 
   // --- Sorting -------------------------------------------------------
 
@@ -328,7 +329,7 @@
 
   // --- Naming folders in place ---------------------------------------
 
-  const folderIndex = (id: number) => rows.findIndex((r) => r.kind === "folder" && r.folder.id === id);
+  const folderIndex = (id: number) => rows.findIndex((r) => rowFolder(r)?.id === id);
 
   // The row being named is brought on screen, where its box takes focus.
   $effect(() => {
@@ -422,15 +423,20 @@
   // --- Dragging to move ---------------------------------------------
 
   // Any row but one being named drags; folder rows take drops.
-  const draggable = (row: Row) => drag !== null && !(row.kind === "folder" && naming?.folder?.id === row.folder.id);
+  const draggable = (row: Row) => {
+    const f = rowFolder(row);
+    return drag !== null && !(f && naming?.folder?.id === f.id);
+  };
 
   function onRowDragStart(e: DragEvent, row: Row) {
     if (!drag || !draggable(row)) return;
     drag.start(e, rowItem(row), row.kind === "folder" ? row.folder.name : row.track.title, selection);
   }
 
-  const dropTarget = (row: Row) =>
-    drag && row.kind === "folder" ? drag.target(row.folder.id, rowKey(row)) : {};
+  const dropTarget = (row: Row) => {
+    const f = rowFolder(row);
+    return drag && f ? drag.target(f.id, rowKey(row)) : {};
+  };
 
   // Cover art that failed to load shows the placeholder instead.
   const brokenCovers = new SvelteSet<number>();
@@ -674,9 +680,9 @@
           <ContextMenu.Root>
             <ContextMenu.Trigger
               {...dropTarget(row)}
-              class={[rowClass, selected && "bg-muted/70", row.kind === "folder" && row.folder.id === dropFolder && "bg-primary/10 ring-2 ring-primary ring-inset"]}
+              class={[rowClass, selected && "bg-muted/70", rowFolder(row)?.id === dropFolder && "bg-primary/10 ring-2 ring-primary ring-inset"]}
               data-index={i}
-              data-folder-id={row.kind === "folder" ? row.folder.id : undefined}
+              data-folder-id={rowFolder(row)?.id}
               tabindex={i === tabbable ? 0 : -1}
               onfocus={() => (active = i)}
               onclick={(e: MouseEvent) => onRowClick(e, i)}

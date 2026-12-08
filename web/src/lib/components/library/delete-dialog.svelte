@@ -2,7 +2,7 @@
   // Confirming every delete in the Library, of one Track or folder or of a
   // selection: the Host's dry run says how much goes, names some of it, and
   // names the Tracks the User may not delete, which keep Delete disabled.
-  import { deleteItems, listPlaylists, previewDelete, type DeletionSummary, type Playlist } from "$lib/api";
+  import { deleteItems, listPlaylists, previewDelete, type DeletionSummary, type LibraryItems, type Playlist } from "$lib/api";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
 
@@ -10,12 +10,10 @@
     onDeleted,
   }: {
     /** Called once the delete is done, with the IDs deleted as listed. */
-    onDeleted: (deleted: { folderIds: number[]; trackIds: number[] }) => void;
+    onDeleted: (deleted: LibraryItems) => void;
   } = $props();
 
-  type Pending = {
-    folderIds: number[];
-    trackIds: number[];
+  type Pending = LibraryItems & {
     summary: DeletionSummary | null;
     /** The Playlists a single Track leaves. */
     playlists: Playlist[];
@@ -30,14 +28,14 @@
   let opened = 0;
 
   /** Opens the dialog for folders and Tracks, asking the Host what would go. */
-  export async function start(folderIds: number[], trackIds: number[]) {
+  export async function start({ folderIds, trackIds }: LibraryItems) {
     // pending holds a proxy of what it is given, never the same object, so
     // the dialog is told apart by its number.
     const run = ++opened;
     pending = { folderIds, trackIds, summary: null, playlists: [], error: null, busy: false };
     try {
       const [summary, playlists] = await Promise.all([
-        previewDelete(folderIds, trackIds),
+        previewDelete({ folderIds, trackIds }),
         folderIds.length === 0 && trackIds.length === 1 ? listPlaylists(trackIds[0]) : Promise.resolve([]),
       ]);
       if (run === opened && pending) [pending.summary, pending.playlists] = [summary, playlists];
@@ -59,7 +57,7 @@
     if (!p || !p.summary || p.summary.blockers.length > 0) return;
     p.busy = true;
     try {
-      await deleteItems(p.folderIds, p.trackIds);
+      await deleteItems(p);
       pending = null;
       onDeleted({ folderIds: p.folderIds, trackIds: p.trackIds });
     } catch (e) {

@@ -30,6 +30,7 @@
     type Folder,
     type FolderContents,
     type Instance,
+    type LibraryItems,
     type MovedItems,
     type SearchResult,
     type Track,
@@ -337,7 +338,7 @@
   async function move(m: Move) {
     let moved: MovedItems;
     try {
-      moved = await moveItems(m.folderIds, m.trackIds, m.target);
+      moved = await moveItems(m, m.target);
     } catch (e) {
       toast.error(message(e));
       return false;
@@ -353,7 +354,7 @@
 
   async function undoMove(moved: MovedItems) {
     try {
-      for (const back of undoMoves(moved)) await moveItems(back.folderIds, back.trackIds, back.target);
+      for (const back of undoMoves(moved)) await moveItems(back, back.target);
       toast.success("Move undone");
     } catch (e) {
       toast.error(message(e));
@@ -376,8 +377,7 @@
   }
 
   /** Asks to delete folders and Tracks, in the dialog every delete goes through. */
-  const askDelete = (items: { folderIds: number[]; trackIds: number[] }) =>
-    deleteDialog?.start(items.folderIds, items.trackIds);
+  const askDelete = (items: LibraryItems) => deleteDialog?.start(items);
 
   const removeTrack = (t: Track) => askDelete({ folderIds: [], trackIds: [t.id] });
   const removeFolder = (f: Folder) => askDelete({ folderIds: [f.id], trackIds: [] });
@@ -390,7 +390,7 @@
     else if (row.kind === "folder" && organise) removeFolder(row.folder);
   }
 
-  async function deleted(items: { folderIds: number[]; trackIds: number[] }) {
+  async function deleted(items: LibraryItems) {
     for (const id of items.folderIds) picked.delete(`f${id}`);
     for (const id of items.trackIds) picked.delete(`t${id}`);
     toast.success("Deleted");

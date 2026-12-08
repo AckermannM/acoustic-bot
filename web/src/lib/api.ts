@@ -445,6 +445,9 @@ export const createFolder = (name: string, parentId: number | null, reuse = fals
 export const editFolder = (id: number, edit: Partial<{ name: string; parentId: number | null }>) =>
   call<Folder>("PATCH", `/folders/${id}`, edit);
 
+/** Folders and Tracks, by ID, for an operation on several at once. */
+export type LibraryItems = { folderIds: number[]; trackIds: number[] };
+
 /** Folders and Tracks a bulk move moved, each with the folder it was in (null: the top). */
 export type MovedItems = {
   folders: { id: number; from: number | null }[];
@@ -455,7 +458,7 @@ export type MovedItems = {
  * Moves folders and Tracks into target (null: the top), all or nothing.
  * Items inside a listed folder stay inside it.
  */
-export const moveItems = (folderIds: number[], trackIds: number[], target: number | null) =>
+export const moveItems = ({ folderIds, trackIds }: LibraryItems, target: number | null) =>
   call<MovedItems>("POST", "/library/move", { folderIds, trackIds, target });
 
 /** What a delete would take away, and the Tracks that stop it. */
@@ -470,11 +473,11 @@ export type DeletionSummary = {
 };
 
 /** What deleting folders, with everything inside them, and Tracks would take away. */
-export const previewDelete = (folderIds: number[], trackIds: number[]) =>
+export const previewDelete = ({ folderIds, trackIds }: LibraryItems) =>
   call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, dryRun: true });
 
 /** Deletes folders, with everything inside them, and Tracks, all or nothing. */
-export const deleteItems = (folderIds: number[], trackIds: number[]) =>
+export const deleteItems = ({ folderIds, trackIds }: LibraryItems) =>
   call<void>("POST", "/library/delete", { folderIds, trackIds });
 
 /** A Playlist in the Library. */
@@ -499,7 +502,7 @@ export const listPlaylists = (trackId?: number) =>
 export const getPlaylist = (id: number) => call<PlaylistDetail>("GET", `/playlists/${id}`);
 
 /** Tracks and folders (each standing for its Tracks in tree order) to put in a Playlist. */
-export type PlaylistItems = { trackIds?: number[]; folderIds?: number[] };
+export type PlaylistItems = Partial<LibraryItems>;
 
 export const createPlaylist = (name: string, items: PlaylistItems = {}) =>
   call<PlaylistDetail>("POST", "/playlists", { name, ...items });
