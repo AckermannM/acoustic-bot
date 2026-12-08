@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/activity"
@@ -29,14 +31,47 @@ type SinusBotTrack struct {
 	PlayCount int64
 }
 
+// SinusBotStation is a SinusBot URL entry to import as a Station.
+type SinusBotStation struct {
+	// ID is its SinusBot id, Parent its folder's, "" at the top.
+	ID, Parent string
+	Name, URL  string
+}
+
+// SinusBotSound is a SinusBot SFX Track to import as a Sound, its blob
+// already in the blob store.
+type SinusBotSound struct {
+	// ID is its SinusBot id.
+	ID       string
+	Name     string
+	Blob     string
+	Duration time.Duration
+	// Volume is its volume in percent, 1 to 100; 0 plays it at the
+	// default.
+	Volume int
+}
+
+// SinusBotPlaylist is a SinusBot Playlist to import.
+type SinusBotPlaylist struct {
+	// ID is its SinusBot id.
+	ID   string
+	Name string
+	// Tracks are the SinusBot ids of its Tracks in order, repeats kept.
+	// Each must be a Track this import or an earlier one brought in.
+	Tracks []string
+}
+
 // SinusBotImport is one run of the SinusBot importer.
 type SinusBotImport struct {
 	// Owner is the Owner running it, who owns what it adds.
 	Owner int64
 	// Folders come parents first.
-	Folders []SinusBotFolder
-	Tracks  []SinusBotTrack
-	Now     time.Time
+	Folders   []SinusBotFolder
+	Tracks    []SinusBotTrack
+	Stations  []SinusBotStation
+	Sounds    []SinusBotSound
+	Playlists []SinusBotPlaylist
+	Now       time.Time
 	// DryRun works out every outcome and then changes nothing.
 	DryRun bool
 }
@@ -63,14 +98,14 @@ const (
 
 // SinusBotOutcome is what an import did with one SinusBot item.
 type SinusBotOutcome struct {
-	// Kind is "folder" or "track".
+	// Kind is "folder", "track", "station", "sound" or "playlist".
 	Kind string
 	// SinusBotID is the item's SinusBot id; ID its acoustic-bot id, 0
 	// after a dry run or for a deleted item.
 	SinusBotID string
 	ID         int64
 	Action     ImportAction
-	// Name is the folder's name or the Track's title in acoustic-bot.
+	// Name is the item's name, or a Track's title, in acoustic-bot.
 	Name string
 	// Note explains anything unexpected, such as a renamed folder.
 	Note string
@@ -93,13 +128,34 @@ type trackWritten struct {
 	Folder int64  `json:"folder"`
 }
 
-// ImportSinusBot imports folders and Tracks from SinusBot, all or nothing.
-// An item imported before is updated if nobody edited it in acoustic-bot
-// since; nothing is deleted. A folder name taken beside it gets a number.
+type stationWritten struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Folder int64  `json:"folder"`
+}
+
+type soundWritten struct {
+	Name   string `json:"name"`
+	Volume int    `json:"volume"`
+}
+
+type playlistWritten struct {
+	Name   string  `json:"name"`
+	Tracks []int64 `json:"tracks"`
+}
+
+func (a playlistWritten) equal(b playlistWritten) bool {
+	return a.Name == b.Name && slices.Equal(a.Tracks, b.Tracks)
+}
+
+// ImportSinusBot imports folders, Tracks, Stations, Sounds and Playlists
+// from SinusBot, all or nothing. An item imported before is updated if
+// nobody edited it in acoustic-bot since; nothing is deleted. A folder
+// name taken beside it gets a number.
 func (s *Store) ImportSinusBot(ctx context.Context, in SinusBotImport) ([]SinusBotOutcome, error) {
 	var out []SinusBotOutcome
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		im := &importer{tx: tx, in: in, folders: map[string]int64{}}
+		im := &importer{tx: tx, in: in, folders: map[string]int64{}, tracks: map[string]int64{}}
 		if err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, in.Owner).Scan(&im.owner); err != nil {
 			return fmt.Errorf("the importing Owner: %w", err)
 		}
@@ -115,6 +171,7 @@ func (s *Store) ImportSinusBot(ctx context.Context, in SinusBotImport) ([]SinusB
 		}
 		for _, t := range in.Tracks {
 			o, err := im.track(ctx, t)
+			im.tracks[t.ID] = o.ID
 			if err == nil {
 				name := o.Name
 				if t.Meta.Artist != "" {
@@ -124,6 +181,36 @@ func (s *Store) ImportSinusBot(ctx context.Context, in SinusBotImport) ([]SinusB
 			}
 			if err != nil {
 				return fmt.Errorf("Track %s: %w", t.ID, err)
+			}
+			out = append(out, o)
+		}
+		for _, st := range in.Stations {
+			o, err := im.station(ctx, st)
+			if err == nil {
+				err = im.log(ctx, o, activity.StationImported, activity.StationReimported, o.Name)
+			}
+			if err != nil {
+				return fmt.Errorf("Station %s: %w", st.ID, err)
+			}
+			out = append(out, o)
+		}
+		for _, so := range in.Sounds {
+			o, err := im.sound(ctx, so)
+			if err == nil {
+				err = im.log(ctx, o, activity.SoundImported, activity.SoundReimported, o.Name)
+			}
+			if err != nil {
+				return fmt.Errorf("Sound %s: %w", so.ID, err)
+			}
+			out = append(out, o)
+		}
+		for _, p := range in.Playlists {
+			o, err := im.playlist(ctx, p)
+			if err == nil {
+				err = im.log(ctx, o, activity.PlaylistImported, activity.PlaylistReimported, o.Name)
+			}
+			if err != nil {
+				return fmt.Errorf("Playlist %s: %w", p.ID, err)
 			}
 			out = append(out, o)
 		}
@@ -155,6 +242,8 @@ type importer struct {
 	// folders maps the SinusBot ids of the folders seen so far to
 	// acoustic-bot's, 0 for one that is gone.
 	folders map[string]int64
+	// tracks does the same for Tracks.
+	tracks map[string]int64
 	// owner is the importing Owner's username, for the activity log.
 	owner string
 }
@@ -182,10 +271,16 @@ type mapping struct {
 	playCount int64
 }
 
+// importColumns are the sinusbot_imports columns holding each kind's
+// acoustic-bot id.
+var importColumns = map[string]string{
+	"folder": "folder_id", "track": "track_id", "station": "station_id", "sound": "sound_id", "playlist": "playlist_id",
+}
+
 func (im *importer) mapping(ctx context.Context, kind, id string) (mapping, bool, error) {
 	var m mapping
-	err := im.tx.QueryRowContext(ctx, `SELECT CASE kind WHEN 'folder' THEN folder_id ELSE track_id END,
-		written, play_count FROM sinusbot_imports WHERE kind = ? AND sinusbot_id = ?`, kind, id).
+	err := im.tx.QueryRowContext(ctx, `SELECT `+importColumns[kind]+`, written, play_count
+		FROM sinusbot_imports WHERE kind = ? AND sinusbot_id = ?`, kind, id).
 		Scan(&m.id, &m.written, &m.playCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return mapping{}, false, nil
@@ -198,19 +293,13 @@ func (im *importer) setMapping(ctx context.Context, kind, sinusID string, id int
 	if err != nil {
 		return err
 	}
-	var folder, track sql.NullInt64
-	if kind == "folder" {
-		folder = nullID(id)
-	} else {
-		track = nullID(id)
-	}
 	now := im.in.Now.Unix()
 	_, err = im.tx.ExecContext(ctx, `
-		INSERT INTO sinusbot_imports (kind, sinusbot_id, folder_id, track_id, written, play_count, imported_by, imported_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO sinusbot_imports (kind, sinusbot_id, `+importColumns[kind]+`, written, play_count, imported_by, imported_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (kind, sinusbot_id) DO UPDATE SET written = excluded.written, play_count = excluded.play_count,
 			updated_at = excluded.updated_at`,
-		kind, sinusID, folder, track, string(js), plays, nullID(im.in.Owner), now, now)
+		kind, sinusID, nullID(id), string(js), plays, nullID(im.in.Owner), now, now)
 	return err
 }
 
@@ -409,6 +498,212 @@ func (im *importer) track(ctx context.Context, t SinusBotTrack) (SinusBotOutcome
 	return o, im.setMapping(ctx, "track", t.ID, o.ID, written, t.PlayCount)
 }
 
+func (im *importer) station(ctx context.Context, st SinusBotStation) (SinusBotOutcome, error) {
+	o := SinusBotOutcome{Kind: "station", SinusBotID: st.ID, Name: st.Name}
+	folder, note := im.parent(st.Parent)
+	m, found, err := im.mapping(ctx, "station", st.ID)
+	if err != nil || found && !m.id.Valid {
+		o.Action = ImportKeptDeleted
+		return o, err
+	}
+	want := stationWritten{st.Name, st.URL, folder}
+	if !found {
+		res, err := im.tx.ExecContext(ctx, `INSERT INTO stations (name, url, folder_id, added_by, created_at) VALUES (?, ?, ?, ?, ?)`,
+			st.Name, st.URL, nullID(folder), nullID(im.in.Owner), im.in.Now.Unix())
+		if err != nil {
+			return o, err
+		}
+		if o.ID, err = res.LastInsertId(); err != nil {
+			return o, err
+		}
+		o.Action, o.Note = ImportAdded, note
+		return o, im.setMapping(ctx, "station", st.ID, o.ID, want, 0)
+	}
+	o.ID = m.id.Int64
+	var cur, was stationWritten
+	if err := im.tx.QueryRowContext(ctx, `SELECT name, url, ifnull(folder_id, 0) FROM stations WHERE id = ?`, o.ID).
+		Scan(&cur.Name, &cur.URL, &cur.Folder); err != nil {
+		return o, err
+	}
+	if err := json.Unmarshal([]byte(m.written), &was); err != nil {
+		return o, err
+	}
+	o.Name = cur.Name
+	switch {
+	case was != cur:
+		o.Action = ImportKeptEdited
+		return o, nil
+	case want == cur:
+		o.Action = ImportUnchanged
+	default:
+		o.Action, o.Name, o.Note = ImportUpdated, want.Name, note
+		if _, err := im.tx.ExecContext(ctx, `UPDATE stations SET name = ?, url = ?, folder_id = ? WHERE id = ?`,
+			want.Name, want.URL, nullID(want.Folder), o.ID); err != nil {
+			return o, err
+		}
+	}
+	return o, im.setMapping(ctx, "station", st.ID, o.ID, want, 0)
+}
+
+func (im *importer) sound(ctx context.Context, so SinusBotSound) (SinusBotOutcome, error) {
+	o := SinusBotOutcome{Kind: "sound", SinusBotID: so.ID, Name: so.Name}
+	m, found, err := im.mapping(ctx, "sound", so.ID)
+	if err != nil || found && !m.id.Valid {
+		o.Action = ImportKeptDeleted
+		return o, err
+	}
+	want := soundWritten{so.Name, so.Volume}
+	if !found {
+		res, err := im.tx.ExecContext(ctx, `INSERT INTO sounds (name, blob, duration_ms, volume, added_by, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, so.Name, so.Blob, so.Duration.Milliseconds(), nullVolume(so.Volume),
+			nullID(im.in.Owner), im.in.Now.Unix())
+		if err != nil {
+			return o, err
+		}
+		if o.ID, err = res.LastInsertId(); err != nil {
+			return o, err
+		}
+		o.Action = ImportAdded
+		return o, im.setMapping(ctx, "sound", so.ID, o.ID, want, 0)
+	}
+	o.ID = m.id.Int64
+	var cur, was soundWritten
+	if err := im.tx.QueryRowContext(ctx, `SELECT name, ifnull(volume, 0) FROM sounds WHERE id = ?`, o.ID).
+		Scan(&cur.Name, &cur.Volume); err != nil {
+		return o, err
+	}
+	if err := json.Unmarshal([]byte(m.written), &was); err != nil {
+		return o, err
+	}
+	o.Name = cur.Name
+	switch {
+	case was != cur:
+		o.Action = ImportKeptEdited
+		return o, nil
+	case want == cur:
+		o.Action = ImportUnchanged
+	default:
+		o.Action, o.Name = ImportUpdated, want.Name
+		if _, err := im.tx.ExecContext(ctx, `UPDATE sounds SET name = ?, volume = ? WHERE id = ?`,
+			want.Name, nullVolume(want.Volume), o.ID); err != nil {
+			return o, err
+		}
+	}
+	return o, im.setMapping(ctx, "sound", so.ID, o.ID, want, 0)
+}
+
+// nullVolume is a Sound's volume as stored: NULL for the default.
+func nullVolume(v int) sql.NullInt64 {
+	return sql.NullInt64{Int64: int64(v), Valid: v != 0}
+}
+
+// playlistTracks resolves a SinusBot Playlist's Tracks to acoustic-bot's,
+// leaving out those it can't, and notes how many it left out.
+func (im *importer) playlistTracks(ctx context.Context, ids []string) ([]int64, string, error) {
+	out := []int64{}
+	var gone, missing int
+	for _, sid := range ids {
+		id, ok := im.tracks[sid]
+		if !ok {
+			m, found, err := im.mapping(ctx, "track", sid)
+			if err != nil {
+				return nil, "", err
+			}
+			id, ok = m.id.Int64, found
+		}
+		switch {
+		case !ok:
+			missing++
+		case id == 0:
+			gone++
+		default:
+			out = append(out, id)
+		}
+	}
+	var notes []string
+	if gone > 0 {
+		notes = append(notes, fmt.Sprintf("%d of its entries left out, as their Tracks were deleted in acoustic-bot", gone))
+	}
+	if missing > 0 {
+		notes = append(notes, fmt.Sprintf("%d of its entries left out, as their Tracks weren't imported", missing))
+	}
+	return out, strings.Join(notes, "; "), nil
+}
+
+func (im *importer) playlist(ctx context.Context, p SinusBotPlaylist) (SinusBotOutcome, error) {
+	o := SinusBotOutcome{Kind: "playlist", SinusBotID: p.ID, Name: p.Name}
+	m, found, err := im.mapping(ctx, "playlist", p.ID)
+	if err != nil || found && !m.id.Valid {
+		o.Action = ImportKeptDeleted
+		return o, err
+	}
+	tracks, note, err := im.playlistTracks(ctx, p.Tracks)
+	if err != nil {
+		return o, err
+	}
+	want := playlistWritten{p.Name, tracks}
+	if !found {
+		res, err := im.tx.ExecContext(ctx, `INSERT INTO playlists (name, created_by, created_at) VALUES (?, ?, ?)`,
+			p.Name, nullID(im.in.Owner), im.in.Now.Unix())
+		if err != nil {
+			return o, err
+		}
+		if o.ID, err = res.LastInsertId(); err != nil {
+			return o, err
+		}
+		if err := insertPlaylistTracks(ctx, im.tx, o.ID, 0, tracks); err != nil {
+			return o, err
+		}
+		o.Action, o.Note = ImportAdded, note
+		return o, im.setMapping(ctx, "playlist", p.ID, o.ID, want, 0)
+	}
+	o.ID = m.id.Int64
+	cur := playlistWritten{Tracks: []int64{}}
+	if err := im.tx.QueryRowContext(ctx, `SELECT name FROM playlists WHERE id = ?`, o.ID).Scan(&cur.Name); err != nil {
+		return o, err
+	}
+	rows, err := im.tx.QueryContext(ctx, `SELECT track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position`, o.ID)
+	if err != nil {
+		return o, err
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return o, err
+		}
+		cur.Tracks = append(cur.Tracks, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return o, err
+	}
+	var was playlistWritten
+	if err := json.Unmarshal([]byte(m.written), &was); err != nil {
+		return o, err
+	}
+	o.Name = cur.Name
+	switch {
+	case !was.equal(cur):
+		o.Action = ImportKeptEdited
+		return o, nil
+	case want.equal(cur):
+		o.Action, o.Note = ImportUnchanged, note
+	default:
+		o.Action, o.Name, o.Note = ImportUpdated, want.Name, note
+		if _, err := im.tx.ExecContext(ctx, `UPDATE playlists SET name = ? WHERE id = ?`, want.Name, o.ID); err != nil {
+			return o, err
+		}
+		if _, err := im.tx.ExecContext(ctx, `DELETE FROM playlist_tracks WHERE playlist_id = ?`, o.ID); err != nil {
+			return o, err
+		}
+		if err := insertPlaylistTracks(ctx, im.tx, o.ID, 0, tracks); err != nil {
+			return o, err
+		}
+	}
+	return o, im.setMapping(ctx, "playlist", p.ID, o.ID, want, 0)
+}
+
 // SinusBotRecord is an item's record of having been imported from
 // SinusBot.
 type SinusBotRecord struct {
@@ -420,13 +715,13 @@ type SinusBotRecord struct {
 	UpdatedAt time.Time
 }
 
-// SinusBotImported returns how the folder or Track (kind "folder" or
-// "track") with that ID was imported from SinusBot; ErrNotFound if it
-// wasn't.
+// SinusBotImported returns how the item of that kind ("folder", "track",
+// "station", "sound" or "playlist") with that ID was imported from
+// SinusBot; ErrNotFound if it wasn't.
 func (s *Store) SinusBotImported(ctx context.Context, kind string, id int64) (SinusBotRecord, error) {
-	col := "track_id"
-	if kind == "folder" {
-		col = "folder_id"
+	col, ok := importColumns[kind]
+	if !ok {
+		return SinusBotRecord{}, ErrNotFound
 	}
 	var r SinusBotRecord
 	var by sql.NullInt64

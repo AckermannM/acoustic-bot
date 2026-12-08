@@ -15,8 +15,12 @@
   const kinds: Record<string, string> = {
     folder: "Folders",
     track: "Tracks",
-    url: "URL entries",
+    station: "Stations",
+    stream: "Streams (YouTube URL entries)",
+    sound: "Sounds",
     playlist: "Playlists",
+    "playlist entry": "Playlist entries",
+    url: "URL entries",
   };
   const actions: [string, string][] = [
     ["added", "Added"],
@@ -24,6 +28,7 @@
     ["unchanged", "Unchanged"],
     ["kept", "Kept (edited here)"],
     ["deleted", "Deleted here"],
+    ["listed", "Listed"],
     ["skipped", "Skipped"],
   ];
 
@@ -86,6 +91,27 @@
       </Card.Content>
     </Card.Root>
 
+    {#if r.streams && r.streams.length > 0}
+      <Card.Root>
+        <Card.Header>
+          <Card.Title>SinusBot YouTube URL entries ({r.streams.length})</Card.Title>
+          <Card.Description>
+            acoustic-bot plays these as Streams; save the ones you want to keep to the Library.
+          </Card.Description>
+        </Card.Header>
+        <Card.Content>
+          <ul class="grid gap-1 text-sm">
+            {#each r.streams as s (s.sinusbotId)}
+              <li>
+                <span class="font-medium">{s.title || "(untitled)"}</span>
+                <code class="break-all text-muted-foreground">{s.url}</code>
+              </li>
+            {/each}
+          </ul>
+        </Card.Content>
+      </Card.Root>
+    {/if}
+
     {#if r.rehashFailures.length > 0}
       <Card.Root>
         <Card.Header>
@@ -109,7 +135,7 @@
         </Card.Header>
         <Card.Content>
           <ul class="grid gap-1 text-sm">
-            {#each r.skipped as s (s.kind + s.sinusbotId)}
+            {#each r.skipped as s, i (i)}
               <li>
                 <span class="font-medium">{s.name || "(untitled)"}</span>
                 <span class="text-muted-foreground">({kinds[s.kind] ?? s.kind}): {s.reason}</span>

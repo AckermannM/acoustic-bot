@@ -154,7 +154,8 @@ func TestImportSinusbotImportsAndWritesTheReport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, want := range []string{"Folders: 4 added", "Tracks: 10 added", "URL entries: 2 skipped", "Report:"} {
+	for _, want := range []string{"Folders: 4 added", "Tracks: 10 added", "Stations: 1 added", "Playlists: 3 added",
+		"https://www.youtube.com/watch?v=dQw4w9WgXcQ", "Report:"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
@@ -181,6 +182,36 @@ func TestImportSinusbotImportsAndWritesTheReport(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(host, "blobs", sha256Hex(sinusbottest.Clip(1)))); err != nil {
 		t.Errorf("blob not in the Host's blob store: %v", err)
+	}
+}
+
+func TestImportSinusbotCopiesExternalFolderFilesWithExternal(t *testing.T) {
+	f := sinusbottest.Fixture{
+		ExternalFileBase: "/external/",
+		Tracks:           []sinusbottest.Track{{External: true, Path: "ext.wav", Title: "Ext", Audio: sinusbottest.Clip(20)}},
+	}
+	layout, err := sinusbottest.Write(t.TempDir(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := hostWithOwners(t, "alice")
+
+	var out strings.Builder
+	if err := runImport(t.Context(), testEnv(t, host), importArgs(layout), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "import it with --external") {
+		t.Errorf("without --external, output:\n%s", out.String())
+	}
+	out.Reset()
+	if err := runImport(t.Context(), testEnv(t, host), importArgs(layout, "--external", layout.External), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Tracks: 1 added") {
+		t.Errorf("with --external, output:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(host, "blobs", sha256Hex(sinusbottest.Clip(20)))); err != nil {
+		t.Errorf("the external file isn't in the Host's blob store: %v", err)
 	}
 }
 

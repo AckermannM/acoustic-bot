@@ -22,13 +22,18 @@ type ImportReport struct {
 	DryRun  bool      `json:"dryRun"`
 	// Owner is the username of the Owner who ran it.
 	Owner string `json:"owner"`
-	// Counts are per kind ("folder", "track") and action ("added",
-	// "updated", "unchanged", "kept", "deleted", "skipped").
+	// Counts are per kind ("folder", "track", "station", "stream",
+	// "sound", "playlist", "playlist entry", "url") and action
+	// ("added", "updated", "unchanged", "kept", "deleted", "listed",
+	// "skipped").
 	Counts map[string]map[string]int `json:"counts"`
-	// Items are the folders and Tracks it imported or found imported.
+	// Items are what it imported or found imported.
 	Items []ImportedItem `json:"items"`
 	// Skipped are SinusBot items it didn't import, with the reason.
 	Skipped []SkippedItem `json:"skipped"`
+	// Streams are the SinusBot YouTube URL entries, which acoustic-bot
+	// plays as Streams: listed so they can be saved to the Library later.
+	Streams []StreamEntry `json:"streams"`
 	// RehashFailures are blobs whose content doesn't match their name.
 	RehashFailures []RehashFailure `json:"rehashFailures"`
 	// Notes are anything else worth knowing, such as a Track put at the
@@ -36,7 +41,7 @@ type ImportReport struct {
 	Notes []string `json:"notes"`
 }
 
-// ImportedItem is a folder or Track the import handled.
+// ImportedItem is an item the import handled.
 type ImportedItem struct {
 	Kind       string `json:"kind"`
 	SinusBotID string `json:"sinusbotId"`
@@ -55,6 +60,13 @@ type SkippedItem struct {
 	Reason     string `json:"reason"`
 }
 
+// StreamEntry is a SinusBot YouTube URL entry.
+type StreamEntry struct {
+	SinusBotID string `json:"sinusbotId"`
+	Title      string `json:"title"`
+	URL        string `json:"url"`
+}
+
 // RehashFailure is a blob whose SHA-256 isn't its name.
 type RehashFailure struct {
 	// Blob is its name, the SHA-256 it should have; Actual the one it has.
@@ -63,16 +75,16 @@ type RehashFailure struct {
 }
 
 // Actions in the order reports list them.
-var reportActions = []string{"added", "updated", "unchanged", "kept", "deleted", "skipped"}
+var reportActions = []string{"added", "updated", "unchanged", "kept", "deleted", "listed", "skipped"}
 
 // Kinds in the order reports list them.
-var reportKinds = []string{"folder", "track", "url", "playlist"}
+var reportKinds = []string{"folder", "track", "station", "stream", "sound", "playlist", "playlist entry", "url"}
 
 func newImportReport(o ImportOptions, botID string) ImportReport {
 	return ImportReport{
 		Source: "SinusBot", DataDir: o.DataDir, BotID: botID, At: o.Now.UTC(), DryRun: o.DryRun,
 		Owner: o.Owner.Username, Counts: map[string]map[string]int{},
-		Items: []ImportedItem{}, Skipped: []SkippedItem{}, RehashFailures: []RehashFailure{}, Notes: []string{},
+		Items: []ImportedItem{}, Skipped: []SkippedItem{}, Streams: []StreamEntry{}, RehashFailures: []RehashFailure{}, Notes: []string{},
 	}
 }
 
@@ -100,7 +112,10 @@ func (r *ImportReport) addOutcomes(outcomes []store.SinusBotOutcome) {
 }
 
 // kindNames are the kinds as a report names them.
-var kindNames = map[string]string{"folder": "Folders", "track": "Tracks", "url": "URL entries", "playlist": "Playlists"}
+var kindNames = map[string]string{
+	"folder": "Folders", "track": "Tracks", "station": "Stations", "stream": "Streams (YouTube URL entries)",
+	"sound": "Sounds", "playlist": "Playlists", "playlist entry": "Playlist entries", "url": "URL entries",
+}
 
 // actionNames explain the actions.
 var actionNames = map[string]string{
@@ -109,6 +124,7 @@ var actionNames = map[string]string{
 	"unchanged": "unchanged",
 	"kept":      "kept (edited in acoustic-bot)",
 	"deleted":   "not brought back (deleted in acoustic-bot)",
+	"listed":    "listed",
 	"skipped":   "skipped",
 }
 
@@ -166,6 +182,12 @@ func (r ImportReport) WriteSummary(w io.Writer) error {
 			fmt.Fprintf(&b, "  - %s %q (%s): %s\n", s.Kind, s.Name, s.SinusBotID, s.Reason)
 		}
 	}
+	if len(r.Streams) > 0 {
+		fmt.Fprintf(&b, "\nSinusBot YouTube URL entries, to save to the Library later (%d):\n", len(r.Streams))
+		for _, s := range r.Streams {
+			fmt.Fprintf(&b, "  - %q: %s\n", s.Title, s.URL)
+		}
+	}
 	if len(r.RehashFailures) > 0 {
 		fmt.Fprintf(&b, "\nBlobs that failed their SHA-256 re-hash (%d):\n", len(r.RehashFailures))
 		for _, f := range r.RehashFailures {
@@ -196,6 +218,12 @@ func (r ImportReport) Markdown() string {
 		b.WriteString("\n## Blobs that failed their SHA-256 re-hash\n\n| Blob | Actual SHA-256 |\n|---|---|\n")
 		for _, f := range r.RehashFailures {
 			fmt.Fprintf(&b, "| `%s` | `%s` |\n", f.Blob, f.Actual)
+		}
+	}
+	if len(r.Streams) > 0 {
+		b.WriteString("\n## SinusBot YouTube URL entries\n\nacoustic-bot plays these as Streams; save them to the Library to keep them.\n\n| Title | Link | SinusBot id |\n|---|---|---|\n")
+		for _, s := range r.Streams {
+			fmt.Fprintf(&b, "| %s | %s | `%s` |\n", cell(s.Title), cell(s.URL), s.SinusBotID)
 		}
 	}
 	if len(r.Skipped) > 0 {

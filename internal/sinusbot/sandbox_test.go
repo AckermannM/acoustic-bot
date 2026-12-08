@@ -22,6 +22,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,6 +101,19 @@ func TestSandboxSnapshotImports(t *testing.T) {
 	}
 	for _, title := range []string{"Tagged Vorbis", "Tagged Opus", "Tagged AAC", "Tagged FLAC"} {
 		tg.track(t, title)
+	}
+	// The radio URL entry is a Station, the YouTube one a Stream, and
+	// Playlist A leaves the Station out.
+	if r.Counts["station"]["added"] != 1 || len(r.Streams) != 1 || r.Counts["playlist"]["added"] != 3 {
+		t.Errorf("Counts = %v, Streams %v; want 1 Station, 1 Stream and 3 Playlists", r.Counts, r.Streams)
+	}
+	want := []string{
+		"Empty Playlist: ",
+		"Plälist mit Ümlauten ♫: , Tagged MP3, Tagged MP3", // the untitled, untagged unicode-name MP3 first
+		"Test Playlist A: Tagged MP3, Tagged Vorbis, Tagged FLAC",
+	}
+	if got := tg.playlists(t); !slices.Equal(got, want) {
+		t.Errorf("Playlists =\n%q\nwant\n%q", got, want)
 	}
 	if after := snapshot(t, filepath.Dir(dataDir)); !maps.Equal(before, after) {
 		t.Error("Import changed the snapshot")
