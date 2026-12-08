@@ -88,7 +88,7 @@ func (s *Store) DeleteTrack(ctx context.Context, id int64) (blob string, used bo
 	if err != nil {
 		return "", false, err
 	}
-	defer tx.Rollback()
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
 	err = tx.QueryRowContext(ctx, `DELETE FROM tracks WHERE id = ? RETURNING blob`, id).Scan(&blob)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, ErrNotFound

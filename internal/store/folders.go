@@ -88,7 +88,7 @@ func (s *Store) MoveFolder(ctx context.Context, id, parent int64) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
 	// Walk up from the new parent: the folder mustn't be on the way.
 	for p := parent; p != 0; {
 		if p == id {
