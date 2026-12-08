@@ -292,7 +292,7 @@ func TestEditingAndDeletingOwnOrAnyTrack(t *testing.T) {
 func TestABlobIsRemovedWithTheLastTrackOnIt(t *testing.T) {
 	h := newHost(t)
 	_, first, _ := h.owner.upload(upload{"a.mp3", "shared"})
-	_, second, _ := h.owner.upload(upload{"b.mp3", "shared"})
+	_, second, _ := h.owner.uploadTo(h.owner.folder("Copies", 0).ID, upload{"b.mp3", "shared"})
 	h.owner.upload(upload{"c.mp3", "other"})
 
 	h.owner.do(http.MethodDelete, fmt.Sprintf("/api/v1/tracks/%d", first[0].ID), "")

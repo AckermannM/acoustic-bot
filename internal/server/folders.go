@@ -95,8 +95,18 @@ type folderEdit struct {
 
 var badFolderName = fmt.Sprintf("A folder's name is 1 to %d characters.", maxNameRunes)
 
+// folderCreate is a new folder: folderEdit, and whether to reuse a sibling
+// of that name instead of refusing it.
+type folderCreate struct {
+	folderEdit
+	Reuse bool `json:"reuse"`
+}
+
+// createFolder adds a folder, 201. With reuse, a folder of that name
+// beside it, ignoring case, is answered instead with 200, so that dropped
+// directories merge into existing folders.
 func (a *api) createFolder(w http.ResponseWriter, r *http.Request, c *caller) {
-	var e folderEdit
+	var e folderCreate
 	if !readJSON(w, r, &e, "Send a JSON object with name and, for a subfolder, parentId.") {
 		return
 	}
@@ -110,6 +120,20 @@ func (a *api) createFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	f, err := a.o.Store.CreateFolder(r.Context(), name, e.ParentID.id, c.user.ID, time.Now())
+	if e.Reuse && errors.Is(err, store.ErrFolderNameTaken) {
+		existing, err := a.o.Store.FolderNamed(r.Context(), e.ParentID.id, name)
+		if errors.Is(err, store.ErrNotFound) {
+			// Renamed or deleted since; it can be tried again.
+			writeError(w, http.StatusConflict, "A folder beside it just changed. Try again.")
+			return
+		}
+		if err != nil {
+			internalError(w, r, "look up folder", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, newFolderInfo(existing))
+		return
+	}
 	if !folderError(w, r, "create folder", err) {
 		return
 	}

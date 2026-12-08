@@ -56,6 +56,7 @@
     trackMenu,
     folderMenu,
     onCopyTitle,
+    dropFolder = null,
     naming = $bindable(),
     onName,
     selection,
@@ -85,6 +86,8 @@
     /** A folder's menu items, or null when there are none. */
     folderMenu: Menu<FolderItem> | null;
     onCopyTitle: (t: Track) => void;
+    /** The folder row that files dragged from the desktop would drop into. */
+    dropFolder?: number | null;
     /** The folder being named in place, if any; set it to start naming. */
     naming: Naming | null;
     /**
@@ -593,8 +596,9 @@
           {@const selected = isSelected(row)}
           <ContextMenu.Root>
             <ContextMenu.Trigger
-              class={selected ? `${rowClass} bg-muted/70` : rowClass}
+              class={[rowClass, selected && "bg-muted/70", row.kind === "folder" && row.folder.id === dropFolder && "bg-primary/10 ring-2 ring-primary ring-inset"]}
               data-index={i}
+              data-folder-id={row.kind === "folder" ? row.folder.id : undefined}
               tabindex={i === tabbable ? 0 : -1}
               onfocus={() => (active = i)}
               onclick={(e: MouseEvent) => onRowClick(e, i)}

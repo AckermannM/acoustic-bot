@@ -85,6 +85,18 @@ func folderIn(ctx context.Context, q interface {
 	return f, err
 }
 
+// FolderNamed returns the folder in parent, or at the top for 0, with that
+// name ignoring case, as sibling names are unique; ErrNotFound if there is
+// none.
+func (s *Store) FolderNamed(ctx context.Context, parent int64, name string) (Folder, error) {
+	f, err := scanFolder(s.db.QueryRowContext(ctx, selectFolders+` WHERE ifnull(f.parent_id, 0) = ? AND f.name = ? COLLATE NOCASE`,
+		parent, name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Folder{}, ErrNotFound
+	}
+	return f, err
+}
+
 // CreateFolder adds a folder in parent, or at the top for 0, created by
 // the User by. A parent or User that doesn't exist is ErrNotFound.
 func (s *Store) CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (Folder, error) {
