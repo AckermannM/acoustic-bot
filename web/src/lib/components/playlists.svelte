@@ -1,0 +1,282 @@
+<script lang="ts">
+  // The Playlists: creating them, putting their Tracks in order, and
+  // starting one on the Instance picked in the sidebar. Tracks join a
+  // Playlist from the Library's menus.
+  import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
+  import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import ListMusicIcon from "@lucide/svelte/icons/list-music";
+  import PlayIcon from "@lucide/svelte/icons/play";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import XIcon from "@lucide/svelte/icons/x";
+  import { toast } from "svelte-sonner";
+  import { formatTime } from "$lib/utils";
+  import { Button } from "$lib/components/ui/button/index.js";
+  import * as Dialog from "$lib/components/ui/dialog/index.js";
+  import { Input } from "$lib/components/ui/input/index.js";
+  import { Label } from "$lib/components/ui/label/index.js";
+  import {
+    createPlaylist,
+    deletePlaylist,
+    editPlaylist,
+    getPlaylist,
+    listPlaylists,
+    playPlaylist,
+    type Playlist,
+    type PlaylistDetail,
+    type Track,
+  } from "$lib/api";
+  import type { Instances } from "$lib/instances.svelte";
+
+  let {
+    permissions,
+    userId,
+    instances,
+  }: { permissions: string[]; userId: number; instances: Instances } = $props();
+  const can = (p: string) => permissions.includes(p);
+
+  let playlists = $state<Playlist[] | null>(null);
+  let openId = $state<number | null>(null);
+  let open = $state<PlaylistDetail | null>(null);
+  let error = $state<string | null>(null);
+
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+  async function refresh() {
+    try {
+      playlists = await listPlaylists();
+      if (openId !== null && !playlists.some((p) => p.id === openId)) openId = null;
+      open = openId === null ? null : await getPlaylist(openId);
+    } catch (e) {
+      error = message(e);
+    }
+  }
+  refresh();
+
+  function show(id: number) {
+    openId = id;
+    refresh();
+  }
+
+  const mine = (p: Playlist) => p.createdBy?.id === userId;
+  const mayEdit = (p: Playlist) => can("playlists.edit.any") || (can("playlists.edit.own") && mine(p));
+  const mayDelete = (p: Playlist) =>
+    can("playlists.delete.any") || (can("playlists.delete.own") && mine(p));
+
+  /** Runs a change, then shows the Playlists afresh; reports what went wrong. */
+  async function change(f: () => Promise<unknown>, done?: string) {
+    try {
+      await f();
+      if (done) toast.success(done);
+      await refresh();
+      return true;
+    } catch (e) {
+      toast.error(message(e));
+      return false;
+    }
+  }
+
+  // A Playlist being created (playlist null) or renamed.
+  let naming = $state<{ playlist: Playlist | null; name: string } | null>(null);
+
+  async function saveName(e: SubmitEvent) {
+    e.preventDefault();
+    const n = naming;
+    if (!n) return;
+    const ok = await change(async () => {
+      if (n.playlist) await editPlaylist(n.playlist.id, { name: n.name });
+      else openId = (await createPlaylist(n.name)).id; // shown once created
+    });
+    if (ok) naming = null;
+  }
+
+  async function remove(p: Playlist) {
+    if (!window.confirm(`Delete the Playlist "${p.name}"? Its Tracks stay in the Library.`)) return;
+    await change(() => deletePlaylist(p.id), "Playlist deleted");
+  }
+
+  /** Saves the open Playlist's Tracks in a new order. */
+  function reorder(p: PlaylistDetail, tracks: Track[]) {
+    open = { ...p, tracks }; // at once, before the Host answers
+    return change(() => editPlaylist(p.id, { trackIds: tracks.map((t) => t.id) }));
+  }
+
+  function move(p: PlaylistDetail, from: number, to: number) {
+    const tracks = [...p.tracks];
+    const [t] = tracks.splice(from, 1);
+    tracks.splice(to, 0, t);
+    reorder(p, tracks);
+  }
+
+  function removeAt(p: PlaylistDetail, at: number) {
+    reorder(
+      p,
+      p.tracks.filter((_, n) => n !== at),
+    );
+  }
+
+  const target = $derived(instances.selected);
+  const mayPlay = $derived(
+    target?.permissions.includes("playback.control") && target.status.state === "connected",
+  );
+
+  async function play(p: Playlist) {
+    const i = target;
+    if (!i) return;
+    try {
+      instances.replace(await playPlaylist(i.id, p.id));
+      toast.success(`Playing on ${i.name}`, { description: p.name });
+    } catch (e) {
+      toast.error(message(e));
+    }
+  }
+
+  const trackName = (t: Track) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
+  const count = (n: number) => (n === 1 ? "1 Track" : `${n} Tracks`);
+</script>
+
+<section class="grid gap-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h1 class="text-xl font-semibold">Playlists</h1>
+    {#if can("playlists.create")}
+      <Button size="sm" onclick={() => (naming = { playlist: null, name: "" })}>
+        <PlusIcon />
+        New Playlist
+      </Button>
+    {/if}
+  </div>
+
+  {#if error}
+    <p class="text-sm text-destructive" role="alert">{error}</p>
+  {/if}
+
+  {#if playlists === null}
+    <p class="text-muted-foreground">Loading…</p>
+  {:else if playlists.length === 0}
+    <p class="text-muted-foreground">
+      No Playlists yet.{can("playlists.create") ? " Create one, then add Tracks from the Library." : ""}
+    </p>
+  {:else}
+    <div class="grid gap-4 md:grid-cols-[minmax(12rem,1fr)_2fr]">
+      <ul class="grid content-start gap-1" aria-label="Playlists">
+        {#each playlists as p (p.id)}
+          <li>
+            <button
+              type="button"
+              class={[
+                "flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
+                openId === p.id && "bg-muted",
+              ]}
+              aria-current={openId === p.id ? "true" : undefined}
+              onclick={() => show(p.id)}
+            >
+              <ListMusicIcon class="size-4 shrink-0 text-muted-foreground" />
+              <span class="min-w-0 flex-1 truncate">{p.name}</span>
+              <span class="text-xs text-muted-foreground tabular-nums">{p.length}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+
+      {#if open}
+        {@const p = open}
+        {@const editable = mayEdit(p)}
+        <div class="grid content-start gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="min-w-0 flex-1">
+              <h2 class="truncate text-lg font-semibold">{p.name}</h2>
+              <p class="text-sm text-muted-foreground">
+                {count(p.length)}{p.durationMs ? ` · ${formatTime(p.durationMs)}` : ""}{p.createdBy
+                  ? ` · by ${p.createdBy.username}`
+                  : ""}
+              </p>
+            </div>
+            {#if target?.permissions.includes("playback.control")}
+              <Button size="sm" disabled={!mayPlay || p.length === 0} onclick={() => play(p)}>
+                <PlayIcon />
+                Play on {target.name}
+              </Button>
+            {/if}
+            {#if editable}
+              <Button size="sm" variant="outline" onclick={() => (naming = { playlist: p, name: p.name })}>
+                Rename
+              </Button>
+            {/if}
+            {#if mayDelete(p)}
+              <Button size="sm" variant="outline" class="text-destructive" onclick={() => remove(p)}>
+                Delete
+              </Button>
+            {/if}
+          </div>
+
+          {#if p.tracks.length === 0}
+            <p class="text-muted-foreground">
+              This Playlist is empty. Add Tracks or whole folders from the Library's menus.
+            </p>
+          {:else}
+            <ol class="grid gap-0.5" aria-label="Tracks of {p.name}">
+              {#each p.tracks as t, n (n)}
+                <li class="group flex items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/50">
+                  <span class="w-6 text-right text-xs text-muted-foreground tabular-nums">{n + 1}</span>
+                  <span class="min-w-0 flex-1 truncate">{trackName(t)}</span>
+                  <span class="text-xs text-muted-foreground tabular-nums">
+                    {t.durationMs ? formatTime(t.durationMs) : ""}
+                  </span>
+                  {#if editable}
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Move {t.title} up"
+                      disabled={n === 0}
+                      onclick={() => move(p, n, n - 1)}
+                    >
+                      <ArrowUpIcon />
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Move {t.title} down"
+                      disabled={n === p.tracks.length - 1}
+                      onclick={() => move(p, n, n + 1)}
+                    >
+                      <ArrowDownIcon />
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Remove {t.title} from {p.name}"
+                      onclick={() => removeAt(p, n)}
+                    >
+                      <XIcon />
+                    </Button>
+                  {/if}
+                </li>
+              {/each}
+            </ol>
+          {/if}
+        </div>
+      {:else}
+        <p class="text-muted-foreground">Pick a Playlist to see its Tracks.</p>
+      {/if}
+    </div>
+  {/if}
+</section>
+
+<Dialog.Root open={naming !== null} onOpenChange={(o) => !o && (naming = null)}>
+  <Dialog.Content>
+    {#if naming}
+      <form class="grid gap-4" onsubmit={saveName}>
+        <Dialog.Header>
+          <Dialog.Title>{naming.playlist ? "Rename Playlist" : "New Playlist"}</Dialog.Title>
+        </Dialog.Header>
+        <div class="grid gap-2">
+          <Label for="playlist-name">Name</Label>
+          <Input id="playlist-name" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore required maxlength={255} bind:value={naming.name} />
+        </div>
+        <Dialog.Footer>
+          <Button type="button" variant="outline" onclick={() => (naming = null)}>Cancel</Button>
+          <Button type="submit">{naming.playlist ? "Rename" : "Create"}</Button>
+        </Dialog.Footer>
+      </form>
+    {/if}
+  </Dialog.Content>
+</Dialog.Root>

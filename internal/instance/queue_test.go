@@ -214,3 +214,42 @@ func TestAnInstanceThatIsNotRunningHasNoQueue(t *testing.T) {
 		}
 	})
 }
+
+func TestSeveralItemsAreQueuedInTheirOrderAtTheEndOrAtTheFront(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		items := func(ids ...int64) []instance.QueueItem {
+			var out []instance.QueueItem
+			for _, id := range ids {
+				out = append(out, item(tr(id, "x"), 0))
+			}
+			return out
+		}
+
+		pos, err := m.EnqueueAll(7, items(1, 2, 3), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pos != 0 || playing(m, 7) != 1 || !equal(queued(m, 7), []int64{2, 3}) {
+			t.Fatalf("into an idle Instance: position %d, playing %d, queue %v; want 1 playing, [2 3] queued", pos, playing(m, 7), queued(m, 7))
+		}
+		if pos, err = m.EnqueueAll(7, items(4, 5), true); err != nil || pos != 1 {
+			t.Fatalf("at the front: position %d, %v; want 1", pos, err)
+		}
+		if pos, err = m.EnqueueAll(7, items(6), false); err != nil || pos != 5 {
+			t.Fatalf("at the end: position %d, %v; want 5", pos, err)
+		}
+		if got := queued(m, 7); !equal(got, []int64{4, 5, 2, 3, 6}) {
+			t.Errorf("queue = %v, want [4 5 2 3 6]", got)
+		}
+		ids := map[int64]bool{}
+		for _, it := range m.Status(7).Queue {
+			ids[it.ID] = true
+		}
+		if len(ids) != 5 {
+			t.Errorf("queue item IDs %v, want each its own", ids)
+		}
+	})
+}

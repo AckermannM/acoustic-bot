@@ -331,3 +331,44 @@ func TestTheTimelineIsInTheStatusAndOnTheWebSocketWithoutATimer(t *testing.T) {
 		t.Errorf("an event came while nothing changed: %+v", e)
 	}
 }
+
+func TestAFolderPlaysNowGoesNextOrJoinsTheQueueInTreeOrder(t *testing.T) {
+	h := newHost(t)
+	id, base, tr := h.connectedWithTracks("X")
+	rock := h.owner.folder("Rock", 0)
+	sub := h.owner.folder("Sub", rock.ID)
+	h.owner.uploadTo(rock.ID, upload{"B.mp3", "b"}, upload{"A.mp3", "a"})
+	h.owner.uploadTo(sub.ID, upload{"S.mp3", "s"})
+	folder := mustJSON(map[string]any{"folderId": rock.ID})
+
+	if res := h.owner.do(http.MethodPost, base+"/queue", trackJSON(tr["X"])); res.Code != http.StatusOK {
+		t.Fatalf("queue X: status = %d", res.Code)
+	}
+	if res := h.owner.do(http.MethodPost, base+"/queue", folder); res.Code != http.StatusOK {
+		t.Fatalf("queue the folder: status = %d, body %s", res.Code, res.Body)
+	}
+	if got := titles(h.queue(id)); got != "S,A,B" {
+		t.Errorf("after Add to Queue: %s, want S,A,B", got)
+	}
+	if res := h.owner.do(http.MethodPost, base+"/queue/front", folder); res.Code != http.StatusOK {
+		t.Fatalf("queue the folder at the front: status = %d", res.Code)
+	}
+	if got := titles(h.queue(id)); got != "S,A,B,S,A,B" {
+		t.Errorf("after Play next: %s, want S,A,B,S,A,B", got)
+	}
+	res := h.owner.do(http.MethodPost, base+"/play", folder)
+	if res.Code != http.StatusOK {
+		t.Fatalf("play the folder now: status = %d", res.Code)
+	}
+	st := decodeAs[queueStatus](t, res).Status
+	if st.Playing == nil || st.Playing.ID == tr["X"] || titles(st.Queue) != "A,B,S,A,B,S,A,B" {
+		t.Errorf("after Play now: playing %+v, queue %s; want S playing, A,B ahead of the rest", st.Playing, titles(st.Queue))
+	}
+	empty := h.owner.folder("Empty", 0)
+	if res := h.owner.do(http.MethodPost, base+"/queue", mustJSON(map[string]any{"folderId": empty.ID})); res.Code != http.StatusBadRequest {
+		t.Errorf("queue an empty folder: status = %d, want 400", res.Code)
+	}
+	if res := h.owner.do(http.MethodPost, base+"/queue", `{"folderId":999}`); res.Code != http.StatusNotFound {
+		t.Errorf("queue a missing folder: status = %d, want 404", res.Code)
+	}
+}

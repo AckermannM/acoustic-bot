@@ -53,6 +53,8 @@ type host struct {
 	owner    *client
 	// blobs is the blob store's directory.
 	blobs string
+	o     server.Options
+	m     *instance.Manager
 }
 
 func newHost(t *testing.T) *host {
@@ -63,21 +65,37 @@ func newHost(t *testing.T) *host {
 		{ID: "2", Name: "Music", Path: "Music"},
 		{ID: "3", ParentID: "2", Name: "Lounge", Path: "Music/Lounge"},
 	}}
+	h := startHost(t, db, p, options(t, db))
+	if res := h.owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
+		t.Fatalf("setup: status = %d", res.Code)
+	}
+	return h
+}
+
+// startHost runs a Host on db with o, its Instances on p.
+func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Options) *host {
+	t.Helper()
 	m := instance.NewManager(instance.Options{
 		Platform:   p,
 		Store:      db,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     func(string) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil },
+		Fallback:   instance.Library{Store: db, TrackPath: o.Blobs.Path}.Fallback,
 	})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })
-	o := options(t, db)
 	o.Instances = m
 	h := server.New(o)
-	owner := newClient(t, h)
-	if res := owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
-		t.Fatalf("setup: status = %d", res.Code)
-	}
-	return &host{t: t, db: db, platform: p, h: h, owner: owner, blobs: o.Blobs.Dir()}
+	return &host{t: t, db: db, platform: p, h: h, owner: newClient(t, h), blobs: o.Blobs.Dir(), o: o, m: m}
+}
+
+// restarted stops the Host's Instances and returns the same Host started
+// afresh, its Owner signed in again.
+func (h *host) restarted() *host {
+	h.t.Helper()
+	h.m.Shutdown(h.t.Context())
+	h2 := startHost(h.t, h.db, h.platform, h.o)
+	h2.owner.cookie = h.owner.cookie
+	return h2
 }
 
 const loungeJSON = `{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts.example.org",

@@ -22,21 +22,28 @@
   import { Label } from "$lib/components/ui/label/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
+    addToPlaylist,
     connectInstance,
     createFolder,
+    createPlaylist,
     deleteFolder,
     deleteTrack,
     editFolder,
     editTrack,
     enqueue,
+    enqueueFolder,
     enqueueFront,
     listFolders,
+    listPlaylists,
     listTracks,
+    playFolderOnInstance,
     playOnInstance,
     trackCoverUrl,
     uploadTracks,
     type Folder,
     type Instance,
+    type Playlist,
+    type PlaylistItems,
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
@@ -191,7 +198,20 @@
   }
 
   async function removeTrack(t: Track) {
-    if (!window.confirm(`Delete "${trackName(t)}" from the Library? This can't be undone.`)) return;
+    // Warn about every Playlist the Track leaves.
+    let usedIn: Playlist[];
+    try {
+      usedIn = await listPlaylists(t.id);
+    } catch (e) {
+      toast.error(message(e));
+      return;
+    }
+    let question = `Delete "${trackName(t)}" from the Library? This can't be undone.`;
+    if (usedIn.length > 0) {
+      const names = usedIn.map((p) => `• ${p.name}`).join("\n");
+      question += `\n\nIt will also be taken out of ${usedIn.length === 1 ? "this Playlist" : `these ${usedIn.length} Playlists`}:\n${names}`;
+    }
+    if (!window.confirm(question)) return;
     await change(() => deleteTrack(t.id), "Track deleted");
   }
 
@@ -244,14 +264,64 @@
     if (ok) moving = null;
   }
 
+  // --- Playlists -----------------------------------------------------
+
+  // Adding to a Playlist needs one the User may edit, or may create.
+  const playlistsEditable = $derived(
+    ["playlists.create", "playlists.edit.own", "playlists.edit.any"].some(can),
+  );
+
+  // Tracks or a folder being added to a Playlist: an existing one by ID,
+  // or "" for a new one with name.
+  let adding = $state<{
+    label: string;
+    items: PlaylistItems;
+    choices: Playlist[];
+    to: string;
+    name: string;
+  } | null>(null);
+
+  async function startAdd(label: string, items: PlaylistItems) {
+    let all: Playlist[];
+    try {
+      all = await listPlaylists();
+    } catch (e) {
+      toast.error(message(e));
+      return;
+    }
+    const choices = all.filter(
+      (p) => can("playlists.edit.any") || (can("playlists.edit.own") && p.createdBy?.id === userId),
+    );
+    if (choices.length === 0 && !can("playlists.create")) {
+      toast.error("There's no Playlist you may add to");
+      return;
+    }
+    adding = { label, items, choices, to: choices.length ? String(choices[0].id) : "", name: "" };
+  }
+
+  async function saveAdd(e: SubmitEvent) {
+    e.preventDefault();
+    const a = adding;
+    if (!a) return;
+    try {
+      const p = a.to === "" ? await createPlaylist(a.name, a.items) : await addToPlaylist(Number(a.to), a.items);
+      adding = null;
+      toast.success(`Added to ${p.name}`, { description: `${a.label} · ${p.length === 1 ? "1 Track" : `${p.length} Tracks`} now` });
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
   // --- Playing -------------------------------------------------------
 
-  // What a row can do with its Track on the picked Instance, each with the
-  // Permission it needs there, in menu order.
+  // What a row can do with its Track or folder on the picked Instance, each
+  // with the Permission it needs there, in menu order.
   type Action = {
     label: string;
     needs: string;
     call: (instance: number, track: number) => Promise<Instance>;
+    /** The same for a folder's Tracks, in tree order. */
+    callFolder: (instance: number, folder: number) => Promise<Instance>;
     /** Whether the Track joins the Queue rather than replacing what plays. */
     queues: boolean;
   };
@@ -259,15 +329,23 @@
     label: "Play now",
     needs: "playback.control",
     call: playOnInstance,
+    callFolder: playFolderOnInstance,
     queues: false,
   };
   const playNext: Action = {
     label: "Play next",
     needs: "queue.add_front",
     call: enqueueFront,
+    callFolder: (i, f) => enqueueFolder(i, f, true),
     queues: true,
   };
-  const addToQueue: Action = { label: "Add to Queue", needs: "queue.add", call: enqueue, queues: true };
+  const addToQueue: Action = {
+    label: "Add to Queue",
+    needs: "queue.add",
+    call: enqueue,
+    callFolder: (i, f) => enqueueFolder(i, f),
+    queues: true,
+  };
 
   const target = $derived(instances.selected);
   // Without an Instance, Host-wide Permissions say which actions to show.
@@ -285,6 +363,7 @@
   const actionable = $derived(
     offered.length > 0 ||
       organise ||
+      playlistsEditable ||
       ["library.edit.own", "library.edit.any", "library.delete.own", "library.delete.any"].some(can),
   );
 
@@ -318,6 +397,19 @@
       const after = await a.call(i.id, t.id);
       instances.replace(after);
       toast.success(confirmation(a, t, i, after), { description: trackName(t) });
+    } catch (e) {
+      toast.error(message(e));
+    }
+  }
+
+  async function runFolder(a: Action, f: Folder) {
+    const i = target;
+    if (!i || !connected) return;
+    try {
+      instances.replace(await a.callFolder(i.id, f.id));
+      toast.success(a.queues ? `Added to ${i.name}'s Queue` : `Playing on ${i.name}`, {
+        description: `Everything in ${f.name}`,
+      });
     } catch (e) {
       toast.error(message(e));
     }
@@ -367,7 +459,10 @@
   {#each offered as a (a.label)}
     <Item disabled={!connected} onSelect={() => run(a, t)}>{a.label}</Item>
   {/each}
-  {#if offered.length > 0 && (mayEdit(t) || organise || mayDelete(t))}
+  {#if playlistsEditable}
+    <Item onSelect={() => startAdd(trackName(t), { trackIds: [t.id] })}>Add to Playlist…</Item>
+  {/if}
+  {#if (offered.length > 0 || playlistsEditable) && (mayEdit(t) || organise || mayDelete(t))}
     <Separator />
   {/if}
   {#if mayEdit(t)}
@@ -480,7 +575,7 @@
               <FolderIcon class="size-4 shrink-0 text-muted-foreground" />
               <span class="truncate">{f.name}</span>
             </button>
-            {#if organise}
+            {#if organise || offered.length > 0 || playlistsEditable}
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger>
                   {#snippet child({ props })}
@@ -489,10 +584,23 @@
                     </Button>
                   {/snippet}
                 </DropdownMenu.Trigger>
-                <DropdownMenu.Content align="end">
-                  <DropdownMenu.Item onSelect={() => (naming = { folder: f, name: f.name })}>Rename…</DropdownMenu.Item>
-                  <DropdownMenu.Item onSelect={() => startMove({ folder: f })}>Move to…</DropdownMenu.Item>
-                  <DropdownMenu.Item variant="destructive" onSelect={() => removeFolder(f)}>Delete</DropdownMenu.Item>
+                <DropdownMenu.Content align="end" class="min-w-44">
+                  {#each offered as a (a.label)}
+                    <DropdownMenu.Item disabled={!connected} onSelect={() => runFolder(a, f)}>{a.label}</DropdownMenu.Item>
+                  {/each}
+                  {#if playlistsEditable}
+                    <DropdownMenu.Item onSelect={() => startAdd(`Everything in ${f.name}`, { folderIds: [f.id] })}>
+                      Add to Playlist…
+                    </DropdownMenu.Item>
+                  {/if}
+                  {#if organise}
+                    {#if offered.length > 0 || playlistsEditable}
+                      <DropdownMenu.Separator />
+                    {/if}
+                    <DropdownMenu.Item onSelect={() => (naming = { folder: f, name: f.name })}>Rename…</DropdownMenu.Item>
+                    <DropdownMenu.Item onSelect={() => startMove({ folder: f })}>Move to…</DropdownMenu.Item>
+                    <DropdownMenu.Item variant="destructive" onSelect={() => removeFolder(f)}>Delete</DropdownMenu.Item>
+                  {/if}
                 </DropdownMenu.Content>
               </DropdownMenu.Root>
             {/if}
@@ -682,7 +790,7 @@
         </Dialog.Header>
         <div class="grid gap-2">
           <Label for="folder-name">Name</Label>
-          <Input id="folder-name" required maxlength={255} bind:value={naming.name} />
+          <Input id="folder-name" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore required maxlength={255} bind:value={naming.name} />
         </div>
         <Dialog.Footer>
           <Button type="button" variant="outline" onclick={() => (naming = null)}>Cancel</Button>
@@ -715,6 +823,40 @@
         <Dialog.Footer>
           <Button type="button" variant="outline" onclick={() => (moving = null)}>Cancel</Button>
           <Button type="submit">Move</Button>
+        </Dialog.Footer>
+      </form>
+    {/if}
+  </Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root open={adding !== null} onOpenChange={(o) => !o && (adding = null)}>
+  <Dialog.Content>
+    {#if adding}
+      <form class="grid gap-4" onsubmit={saveAdd}>
+        <Dialog.Header>
+          <Dialog.Title>Add to Playlist</Dialog.Title>
+          <Dialog.Description>{adding.label}</Dialog.Description>
+        </Dialog.Header>
+        <div class="grid gap-2">
+          <Label for="add-to-playlist">Playlist</Label>
+          <select id="add-to-playlist" class="h-9 rounded-md border bg-background px-2 text-sm" bind:value={adding.to}>
+            {#each adding.choices as p (p.id)}
+              <option value={String(p.id)}>{p.name}</option>
+            {/each}
+            {#if can("playlists.create")}
+              <option value="">New Playlist…</option>
+            {/if}
+          </select>
+        </div>
+        {#if adding.to === ""}
+          <div class="grid gap-2">
+            <Label for="new-playlist-name">Name of the new Playlist</Label>
+            <Input id="new-playlist-name" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore required maxlength={255} bind:value={adding.name} />
+          </div>
+        {/if}
+        <Dialog.Footer>
+          <Button type="button" variant="outline" onclick={() => (adding = null)}>Cancel</Button>
+          <Button type="submit">Add</Button>
         </Dialog.Footer>
       </form>
     {/if}

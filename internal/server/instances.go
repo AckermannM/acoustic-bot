@@ -43,9 +43,16 @@ type instanceInfo struct {
 	// NowPlayingInChat and NowPlayingInDescription say whether a Track
 	// that starts is announced in chat and shown in the Instance's
 	// description.
-	NowPlayingInChat        bool            `json:"nowPlayingInChat"`
-	NowPlayingInDescription bool            `json:"nowPlayingInDescription"`
-	Status                  instance.Status `json:"status"`
+	NowPlayingInChat        bool `json:"nowPlayingInChat"`
+	NowPlayingInDescription bool `json:"nowPlayingInDescription"`
+	// Repeat and Shuffle say how it plays Playlists.
+	Repeat  store.RepeatMode `json:"repeat"`
+	Shuffle bool             `json:"shuffle"`
+	// IdleSource plays when it has nothing to play, StartupSource when it
+	// connects; null for nothing.
+	IdleSource    *sourceRef      `json:"idleSource"`
+	StartupSource *sourceRef      `json:"startupSource"`
+	Status        instance.Status `json:"status"`
 	// Permissions are what the caller may do on this Instance.
 	Permissions []access.Permission `json:"permissions"`
 }
@@ -66,6 +73,10 @@ func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 		CommandPrefix:           in.Settings.CommandPrefix,
 		NowPlayingInChat:        in.Settings.NowPlayingInChat,
 		NowPlayingInDescription: in.Settings.NowPlayingInDescription,
+		Repeat:                  in.Repeat,
+		Shuffle:                 in.Shuffle,
+		IdleSource:              newSourceRef(in.Settings.IdleSource),
+		StartupSource:           newSourceRef(in.Settings.StartupSource),
 		Status:                  a.o.Instances.Status(in.ID),
 		Permissions:             c.on(in).List(),
 	}
@@ -85,6 +96,9 @@ type instanceEdit struct {
 
 	NowPlayingInChat        *bool `json:"nowPlayingInChat"`
 	NowPlayingInDescription *bool `json:"nowPlayingInDescription"`
+
+	IdleSource    optionalSource `json:"idleSource"`
+	StartupSource optionalSource `json:"startupSource"`
 }
 
 func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
@@ -110,6 +124,12 @@ func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
 	}
 	if e.NowPlayingInDescription != nil {
 		set.NowPlayingInDescription = *e.NowPlayingInDescription
+	}
+	if e.IdleSource.set {
+		set.IdleSource = e.IdleSource.src
+	}
+	if e.StartupSource.set {
+		set.StartupSource = e.StartupSource.src
 	}
 	set.Name = strings.TrimSpace(set.Name)
 	set.Nickname = strings.TrimSpace(set.Nickname)
@@ -152,8 +172,55 @@ func validateInstance(set store.InstanceSettings) string {
 
 func readInstanceEdit(w http.ResponseWriter, r *http.Request) (instanceEdit, bool) {
 	var e instanceEdit
-	ok := readJSON(w, r, &e, "Send a JSON object with the Instance's settings.")
+	ok := readJSON(w, r, &e, "Send a JSON object with the Instance's settings. "+
+		`An idle or startup source is {"trackId": …}, {"playlistId": …} or null.`)
 	return e, ok
+}
+
+// optionalSource is an idle or startup source in a request body: left out,
+// null for nothing, or {"trackId": …} or {"playlistId": …}.
+type optionalSource struct {
+	set bool
+	src store.Source
+}
+
+func (o *optionalSource) UnmarshalJSON(b []byte) error {
+	o.set = true
+	if string(b) == "null" {
+		return nil
+	}
+	var ref sourceRef
+	if err := json.Unmarshal(b, &ref); err != nil {
+		return err
+	}
+	if (ref.TrackID > 0) == (ref.PlaylistID > 0) || ref.TrackID < 0 || ref.PlaylistID < 0 {
+		return errors.New("a source is one Track or one Playlist")
+	}
+	o.src = store.Source{Track: ref.TrackID, Playlist: ref.PlaylistID}
+	return nil
+}
+
+// sourcesExist answers 404 if a source set names a Track or Playlist that
+// doesn't exist.
+func (a *api) sourcesExist(w http.ResponseWriter, r *http.Request, set store.InstanceSettings) bool {
+	for _, src := range []store.Source{set.IdleSource, set.StartupSource} {
+		var err error
+		switch {
+		case src.Track != 0:
+			_, err = a.o.Store.Track(r.Context(), src.Track)
+		case src.Playlist != 0:
+			_, err = a.o.Store.Playlist(r.Context(), src.Playlist)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "No such Track or Playlist for the idle or startup source.")
+			return false
+		}
+		if err != nil {
+			internalError(w, r, "look up an idle or startup source", err)
+			return false
+		}
+	}
+	return true
 }
 
 func noSuchInstance(w http.ResponseWriter) {
@@ -167,7 +234,12 @@ func notConnected(w http.ResponseWriter) {
 // readJSON decodes a small JSON request body into v, or answers 400 with
 // hint.
 func readJSON(w http.ResponseWriter, r *http.Request, v any, hint string) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v); err != nil {
+	return readJSONUpTo(w, r, v, hint, maxBodyBytes)
+}
+
+// readJSONUpTo is readJSON for a body of up to limit bytes.
+func readJSONUpTo(w http.ResponseWriter, r *http.Request, v any, hint string, limit int64) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, hint)
 		return false
 	}
@@ -228,6 +300,9 @@ func (a *api) createInstance(w http.ResponseWriter, r *http.Request, c *caller) 
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if !a.sourcesExist(w, r, set) {
+		return
+	}
 	id, err := a.o.Instances.NewIdentity(r.Context())
 	if err != nil {
 		internalError(w, r, "generate identity", err)
@@ -258,7 +333,16 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if err := a.o.Store.UpdateInstance(r.Context(), in.ID, set); err != nil {
+	if !a.sourcesExist(w, r, set) {
+		return
+	}
+	err := a.o.Store.UpdateInstance(r.Context(), in.ID, set)
+	if errors.Is(err, store.ErrNotFound) {
+		// The Instance, or a source, went away meanwhile.
+		writeError(w, http.StatusNotFound, "No such Instance, or no such Track or Playlist for its sources.")
+		return
+	}
+	if err != nil {
 		internalError(w, r, "update Instance", err)
 		return
 	}
@@ -302,7 +386,7 @@ func (a *api) connectInstance(w http.ResponseWriter, r *http.Request, c *caller)
 		return
 	}
 	in.Connected = true
-	a.o.Instances.SetVolume(in.ID, in.Volume)
+	a.o.Instances.Restore(in)
 	a.o.Instances.Connect(in.ID, instance.Config(in))
 	writeJSON(w, http.StatusAccepted, a.instanceInfo(in, c))
 }
@@ -392,18 +476,22 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
-// playOnInstance plays a Track on the Instance now, in place of what plays.
-// While the Instance reconnects, the Track starts once it is back.
+// playOnInstance plays a Track on the Instance now, in place of what plays;
+// for a folder, its first Track plays and the rest go to the front of the
+// Queue. While the Instance reconnects, it starts once it is back.
 func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
 	}
-	t, ok := a.libraryTrack(w, r)
+	tracks, ok := a.libraryTracks(w, r)
 	if !ok {
 		return
 	}
-	err := a.o.Instances.Play(in.ID, t)
+	err := a.o.Instances.Play(in.ID, tracks[0])
+	if err == nil && len(tracks) > 1 {
+		_, err = a.o.Instances.EnqueueAll(in.ID, queueItems(c, tracks[1:]), true)
+	}
 	if errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
 		return

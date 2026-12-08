@@ -1,17 +1,31 @@
 <script lang="ts">
   // The player for the Instance picked in the header: what it plays, the
   // timeline, and, with playback control, its controls and volume.
+  import ListMusicIcon from "@lucide/svelte/icons/list-music";
+  import RepeatIcon from "@lucide/svelte/icons/repeat";
+  import ShuffleIcon from "@lucide/svelte/icons/shuffle";
   import SkipForwardIcon from "@lucide/svelte/icons/skip-forward";
   import SquareIcon from "@lucide/svelte/icons/square";
   import Volume2Icon from "@lucide/svelte/icons/volume-2";
   import { Button } from "$lib/components/ui/button/index.js";
   import Timeline from "$lib/components/timeline.svelte";
-  import { nextOnInstance, setInstanceVolume, stopInstance, type Instance } from "$lib/api";
+  import { Slider } from "$lib/components/ui/slider/index.js";
+  import * as Tooltip from "$lib/components/ui/tooltip/index.js";
+  import {
+    nextOnInstance,
+    setInstanceVolume,
+    setRepeat,
+    setShuffle,
+    stopInstance,
+    type Instance,
+  } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
 
   let { instances }: { instances: Instances } = $props();
 
   let error = $state<string | null>(null);
+  // The volume being dragged to, shown until the Host confirms it.
+  let dragging = $state<number | null>(null);
 
   async function act(f: () => Promise<Instance>) {
     error = null;
@@ -39,30 +53,93 @@
           {st.state === "disconnected" ? `${i.name} isn't connected` : "Nothing playing"}
         </p>
       {/if}
+      {#if st.playlist}
+        <p class="flex items-center gap-1 text-xs text-muted-foreground">
+          <ListMusicIcon class="size-3 shrink-0" aria-hidden="true" />
+          <span class="truncate">{st.playlist.name}</span>
+          {#if st.playlist.position > 0}
+            <span class="shrink-0 tabular-nums">· {st.playlist.position}/{st.playlist.length}</span>
+          {/if}
+        </p>
+      {/if}
     </div>
 
     <div class="grid justify-items-center gap-1">
       {#if control}
         <div class="flex items-center gap-1">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Stop"
-            disabled={!st.playing}
-            onclick={() => act(() => stopInstance(i.id))}
-          >
-            <SquareIcon />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Next"
-            disabled={!st.playing && st.queue.length === 0}
-            onclick={() => act(() => nextOnInstance(i.id))}
-          >
-            <SkipForwardIcon />
-          </Button>
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  size="icon-sm"
+                  variant={st.shuffle ? "secondary" : "ghost"}
+                  aria-label="Shuffle the Playlist"
+                  aria-pressed={st.shuffle}
+                  onclick={() => act(() => setShuffle(i.id, !st.shuffle))}
+                >
+                  <ShuffleIcon />
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Shuffle the Playlist: {st.shuffle ? "on" : "off"}</Tooltip.Content>
+          </Tooltip.Root>
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Stop"
+                  disabled={!st.playing}
+                  onclick={() => act(() => stopInstance(i.id))}
+                >
+                  <SquareIcon />
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Stop</Tooltip.Content>
+          </Tooltip.Root>
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Next"
+                  disabled={!st.playing && st.queue.length === 0 && !st.playlist}
+                  onclick={() => act(() => nextOnInstance(i.id))}
+                >
+                  <SkipForwardIcon />
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Next</Tooltip.Content>
+          </Tooltip.Root>
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  size="icon-sm"
+                  variant={st.repeat === "playlist" ? "secondary" : "ghost"}
+                  aria-label="Repeat the Playlist"
+                  aria-pressed={st.repeat === "playlist"}
+                  onclick={() => act(() => setRepeat(i.id, st.repeat === "playlist" ? "off" : "playlist"))}
+                >
+                  <RepeatIcon />
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Repeat: {st.repeat === "playlist" ? "the Playlist" : "off"}</Tooltip.Content>
+          </Tooltip.Root>
         </div>
+      {:else if st.state !== "disconnected" && (st.shuffle || st.repeat !== "off")}
+        <p class="text-xs text-muted-foreground">
+          {[st.shuffle && "Shuffle", st.repeat === "playlist" && "Repeat Playlist"].filter(Boolean).join(" · ")}
+        </p>
       {/if}
       <Timeline status={st} />
       {#if error}
@@ -73,16 +150,17 @@
     <div class="flex items-center gap-2 sm:justify-end">
       {#if control}
         <Volume2Icon class="size-4 text-muted-foreground" aria-hidden="true" />
-        <input
+        <Slider
+          type="single"
           class="w-28"
-          type="range"
-          min="0"
-          max="100"
-          aria-label="Volume"
-          value={i.volume}
-          onchange={(e) => act(() => setInstanceVolume(i.id, Number(e.currentTarget.value)))}
+          min={0}
+          max={100}
+          thumbLabel="Volume"
+          value={dragging ?? i.volume}
+          onValueChange={(v) => (dragging = v)}
+          onValueCommit={(v) => act(() => setInstanceVolume(i.id, v)).finally(() => (dragging = null))}
         />
-        <span class="w-10 text-xs text-muted-foreground tabular-nums">{i.volume} %</span>
+        <span class="w-10 text-xs text-muted-foreground tabular-nums">{dragging ?? i.volume} %</span>
       {/if}
     </div>
   </div>

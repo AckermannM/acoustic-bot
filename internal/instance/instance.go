@@ -55,6 +55,13 @@ type Status struct {
 	Paused bool `json:"paused"`
 	// Duration is how long Playing is, in ms; 0 when unknown or live.
 	Duration int64 `json:"duration"`
+	// Playlist is the Playlist the Instance plays, nil for none. It
+	// resumes whenever the Queue is empty.
+	Playlist *PlaylistStatus `json:"playlist"`
+	// Repeat and Shuffle say how the Playlist plays; they never apply to
+	// the Queue.
+	Repeat  store.RepeatMode `json:"repeat"`
+	Shuffle bool             `json:"shuffle"`
 }
 
 // Track is a Track as an Instance plays it.
@@ -115,6 +122,11 @@ type Options struct {
 	// Store, if set, counts each play of a Track and has the Instances'
 	// now-playing settings.
 	Store Store
+	// Fallback, if set, returns what an Instance plays when it has nothing
+	// to play: its startup source when it connects (startup), its idle
+	// source when the Queue and Playlist run out. The zero Source is
+	// nothing.
+	Fallback func(ctx context.Context, id int64, startup bool) (Source, error)
 }
 
 // Store is what Instances need from the database.
@@ -179,8 +191,11 @@ type Manager struct {
 	// nextAttempt is, per Voice server host, when the next attempt may
 	// start.
 	nextAttempt map[string]time.Time
-	// volumes are the Instances' volumes in percent, running or not.
-	volumes map[int64]int
+	// volumes are the Instances' volumes in percent, running or not, and
+	// repeats and shuffles how they play Playlists.
+	volumes  map[int64]int
+	repeats  map[int64]store.RepeatMode
+	shuffles map[int64]bool
 	// lastItem is the ID of the last Queue item added, on any Instance.
 	lastItem int64
 
@@ -220,6 +235,7 @@ func NewManager(o Options) *Manager {
 	return &Manager{
 		o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{},
 		nextAttempt: map[string]time.Time{}, volumes: map[int64]int{},
+		repeats: map[int64]store.RepeatMode{}, shuffles: map[int64]bool{},
 		watchers: map[*Watcher]bool{},
 	}
 }
@@ -336,6 +352,7 @@ func (m *Manager) Stop(id int64) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.playlist = nil
 	if r.player != nil {
 		r.player.Stop()
 		r.nowPlayingLocked(nil)
@@ -343,9 +360,32 @@ func (m *Manager) Stop(id int64) error {
 	return nil
 }
 
-// Next ends what the Instance plays and plays the first Queue item, if
-// any.
+// Next ends what the Instance plays and plays the first Queue item, else
+// the Playlist's next Track, else its idle source.
 func (m *Manager) Next(id int64) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		return ErrNotConnected
+	}
+	ok := r.nextLocked()
+	r.mu.Unlock()
+	if !ok {
+		r.fallback(false)
+	}
+	return nil
+}
+
+// PlayPlaylist plays p on the Instance from its start, in place of what
+// plays now; the Queue stays and wins whenever a Track ends.
+func (m *Manager) PlayPlaylist(id int64, p Playlist) error {
+	if len(p.Tracks) == 0 {
+		return ErrEmptyPlaylist
+	}
 	r := m.running(id)
 	if r == nil {
 		return ErrNotConnected
@@ -355,21 +395,88 @@ func (m *Manager) Next(id int64) error {
 	if r.stopped {
 		return ErrNotConnected
 	}
-	r.nextLocked()
+	old := r.playlist
+	r.playlist = newActivePlaylist(p, m.shuffle(id))
+	if !r.playlistLocked() {
+		r.playlist = old
+		return errNothingStarts
+	}
 	return nil
+}
+
+// SetRepeat sets what the Instance repeats, from the next time a Track
+// ends.
+func (m *Manager) SetRepeat(id int64, mode store.RepeatMode) {
+	m.mu.Lock()
+	m.repeats[id] = mode
+	m.mu.Unlock()
+	m.Changed(id)
+}
+
+// SetShuffle sets whether the Instance shuffles its Playlist. A Playlist
+// that plays changes the order of what is left of it.
+func (m *Manager) SetShuffle(id int64, on bool) {
+	m.mu.Lock()
+	m.shuffles[id] = on
+	r := m.runs[id]
+	m.mu.Unlock()
+	if r != nil {
+		r.mu.Lock()
+		if r.playlist != nil {
+			r.playlist.reorder(on)
+		}
+		r.mu.Unlock()
+	}
+	m.Changed(id)
+}
+
+// Restore gives the Instance the playback settings it keeps across
+// restarts: volume, repeat and shuffle.
+func (m *Manager) Restore(in store.Instance) {
+	m.SetVolume(in.ID, in.Volume)
+	m.SetRepeat(in.ID, in.Repeat)
+	m.SetShuffle(in.ID, in.Shuffle)
+}
+
+// repeat is what the Instance repeats.
+func (m *Manager) repeat(id int64) store.RepeatMode {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v, ok := m.repeats[id]; ok {
+		return v
+	}
+	return store.RepeatOff
+}
+
+// shuffle is whether the Instance shuffles Playlists.
+func (m *Manager) shuffle(id int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.shuffles[id]
 }
 
 // Enqueue adds it to the Instance's Queue, at its end or, with front, at
 // position 1, and returns its position. While nothing plays it plays at
 // once instead, at position 0. The item's ID is assigned here.
 func (m *Manager) Enqueue(id int64, it QueueItem, front bool) (int, error) {
+	return m.EnqueueAll(id, []QueueItem{it}, front)
+}
+
+// EnqueueAll adds items to the Instance's Queue in their order, at its end
+// or, with front, from position 1, and returns the first one's position.
+// While nothing plays the first plays at once instead, at position 0. The
+// items' IDs are assigned here.
+func (m *Manager) EnqueueAll(id int64, items []QueueItem, front bool) (int, error) {
 	r := m.running(id)
 	if r == nil {
 		return 0, ErrNotConnected
 	}
+	items = slices.Clone(items)
 	m.mu.Lock()
-	m.lastItem++
-	it.ID = m.lastItem
+	for i := range items {
+		m.lastItem++
+		items[i].ID = m.lastItem
+	}
 	m.mu.Unlock()
 
 	r.mu.Lock()
@@ -377,16 +484,24 @@ func (m *Manager) Enqueue(id int64, it QueueItem, front bool) (int, error) {
 	if r.stopped {
 		return 0, ErrNotConnected
 	}
+	if len(items) == 0 {
+		return len(r.queue), nil
+	}
+	pos := 1
 	if r.player == nil || r.player.Playing() == nil {
-		return 0, r.startLocked(it.Track)
+		if err := r.startLocked(items[0].Track); err != nil {
+			return 0, err
+		}
+		items, pos = items[1:], 0
+		front = true
 	}
 	defer m.Changed(id)
 	if front {
-		r.queue = slices.Insert(r.queue, 0, it)
-		return 1, nil
+		r.queue = slices.Insert(r.queue, 0, items...)
+		return pos, nil
 	}
-	r.queue = append(r.queue, it)
-	return len(r.queue), nil
+	r.queue = append(r.queue, items...)
+	return len(r.queue) - len(items) + 1, nil
 }
 
 // RemoveFromQueue removes the Queue item with that ID, if may allows it.
@@ -548,14 +663,18 @@ func (m *Manager) Status(id int64) Status {
 	r, ok := m.runs[id]
 	ended, stopped := m.ended[id]
 	m.mu.Unlock()
-	if stopped {
-		ended.Queue = []QueueItem{}
-		return ended
+	var st Status
+	switch {
+	case stopped:
+		st = ended
+		st.Queue, st.Playlist = []QueueItem{}, nil
+	case !ok:
+		st = Status{State: Disconnected, Queue: []QueueItem{}}
+	default:
+		st = r.getStatus()
 	}
-	if !ok {
-		return Status{State: Disconnected, Queue: []QueueItem{}}
-	}
-	return r.getStatus()
+	st.Repeat, st.Shuffle = m.repeat(id), m.shuffle(id)
+	return st
 }
 
 // Shutdown disconnects every Instance cleanly and waits until they have
@@ -598,6 +717,12 @@ type run struct {
 	// queue is what plays next. It lasts while the run does, through
 	// reconnects.
 	queue []QueueItem
+	// playlist is the Playlist that plays whenever the Queue is empty, if
+	// any.
+	playlist *activePlaylist
+	// started is set once the run has connected and played its startup
+	// source.
+	started bool
 	// announced counts the changes of what plays, so that only the
 	// latest is announced.
 	announced uint64
@@ -617,32 +742,100 @@ func (r *run) play(t Track) error {
 	return r.startLocked(t)
 }
 
-// ended plays the first Queue item after a Track ended on its own, unless
+// ended plays what comes next after a Track ended on its own, unless
 // something else plays by now.
 func (r *run) ended() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.stopped || r.player == nil || r.player.Playing() != nil {
+		r.mu.Unlock()
 		return
 	}
-	r.nextLocked()
+	ok := r.nextLocked()
+	r.mu.Unlock()
+	if !ok {
+		r.fallback(false)
+	}
 }
 
-// nextLocked plays the first Queue item that starts, or stops playing
-// when there is none. r.mu is held.
-func (r *run) nextLocked() {
+// nextLocked plays the first Queue item that starts, else the Playlist's
+// next Track that starts, and reports whether one did. Otherwise it stops
+// playing. r.mu is held.
+func (r *run) nextLocked() bool {
 	for len(r.queue) > 0 {
 		it := r.queue[0]
 		r.queue = r.queue[1:]
 		err := r.startLocked(it.Track)
 		if err == nil {
-			return
+			return true
 		}
 		r.m.log.Warn("a queued Track didn't start", "instance", r.id, "track", it.Track.ID, "err", err)
+	}
+	if r.playlistLocked() {
+		return true
 	}
 	if r.player != nil {
 		r.player.Stop()
 		r.nowPlayingLocked(nil)
+	}
+	return false
+}
+
+// playlistLocked plays the Playlist's next Track that starts and reports
+// whether one did; when none does, the Playlist ends. r.mu is held.
+func (r *run) playlistLocked() bool {
+	if r.playlist == nil {
+		return false
+	}
+	repeat := r.m.repeat(r.id) == store.RepeatPlaylist
+	shuffle := r.m.shuffle(r.id)
+	// Every Track failing once is enough: repeat would go round forever.
+	for range len(r.playlist.p.Tracks) {
+		t, ok := r.playlist.next(repeat, shuffle)
+		if !ok {
+			break
+		}
+		err := r.startLocked(t)
+		if err == nil {
+			return true
+		}
+		r.m.log.Warn("a Playlist's Track didn't start", "instance", r.id, "track", t.ID, "err", err)
+	}
+	r.playlist = nil
+	r.m.Changed(r.id)
+	return false
+}
+
+// fallbackTimeout bounds looking up an Instance's idle or startup source.
+const fallbackTimeout = 10 * time.Second
+
+// fallback plays the Instance's startup source, or its idle source, if it
+// has one and still has nothing to play by the time it is looked up.
+func (r *run) fallback(startup bool) {
+	f := r.m.o.Fallback
+	if f == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), fallbackTimeout)
+	defer cancel()
+	src, err := f(ctx, r.id, startup)
+	if err != nil {
+		r.m.log.Error("look up what to play when idle", "instance", r.id, "startup", startup, "err", err)
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	busy := r.player != nil && r.player.Playing() != nil
+	if r.stopped || busy || len(r.queue) > 0 || r.playlist != nil {
+		return
+	}
+	switch {
+	case src.Playlist != nil:
+		r.playlist = newActivePlaylist(*src.Playlist, r.m.shuffle(r.id))
+		r.playlistLocked()
+	case src.Track != nil:
+		if err := r.startLocked(*src.Track); err != nil {
+			r.m.log.Warn("the idle or startup Track didn't start", "instance", r.id, "track", src.Track.ID, "err", err)
+		}
 	}
 }
 
@@ -773,6 +966,9 @@ func (r *run) getStatus() Status {
 	if st.Queue == nil {
 		st.Queue = []QueueItem{}
 	}
+	if r.playlist != nil {
+		st.Playlist = r.playlist.status()
+	}
 	return st
 }
 
@@ -842,6 +1038,13 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 	}
 	r.setStatus(s, Status{State: Connected})
 	go r.chat(ctx, s)
+	r.mu.Lock()
+	first := !r.started
+	r.started = true
+	r.mu.Unlock()
+	if first {
+		r.fallback(true)
+	}
 	select {
 	case <-s.Done():
 		return true, s.Err()

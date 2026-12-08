@@ -57,6 +57,8 @@ type Store interface {
 	UpdateInstance(ctx context.Context, id int64, set store.InstanceSettings) error
 	SetInstanceConnected(ctx context.Context, id int64, connected bool) error
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
+	SetInstanceRepeat(ctx context.Context, id int64, mode store.RepeatMode) error
+	SetInstanceShuffle(ctx context.Context, id int64, on bool) error
 	DeleteInstance(ctx context.Context, id int64) error
 
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
@@ -75,6 +77,16 @@ type Store interface {
 	RenameFolder(ctx context.Context, id int64, name string) error
 	MoveFolder(ctx context.Context, id, parent int64) error
 	DeleteFolder(ctx context.Context, id int64) error
+
+	Playlists(ctx context.Context) ([]store.Playlist, error)
+	PlaylistsWithTrack(ctx context.Context, trackID int64) ([]store.Playlist, error)
+	Playlist(ctx context.Context, id int64) (store.Playlist, error)
+	PlaylistTracks(ctx context.Context, id int64) ([]store.Track, error)
+	CreatePlaylist(ctx context.Context, name string, trackIDs []int64, by int64, now time.Time) (store.Playlist, error)
+	RenamePlaylist(ctx context.Context, id int64, name string) error
+	SetPlaylistTracks(ctx context.Context, id int64, trackIDs []int64) error
+	AppendToPlaylist(ctx context.Context, id int64, trackIDs []int64) error
+	DeletePlaylist(ctx context.Context, id int64) error
 }
 
 // Options configures the handler.
@@ -153,6 +165,9 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/stop", onInstance(access.PlaybackControl), a.stopInstance},
 		{"POST /api/v1/instances/{id}/volume", onInstance(access.PlaybackControl), a.setInstanceVolume},
 		{"POST /api/v1/instances/{id}/next", onInstance(access.PlaybackControl), a.next},
+		{"POST /api/v1/instances/{id}/playlist", onInstance(access.PlaybackControl), a.playPlaylist},
+		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
+		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
 		{"POST /api/v1/instances/{id}/queue", onInstance(access.QueueAdd), a.enqueue},
 		{"POST /api/v1/instances/{id}/queue/front", onInstance(access.QueueAddFront), a.enqueueFront},
 		{"DELETE /api/v1/instances/{id}/queue/{item}", onInstance(access.QueueManageOwn, access.QueueManageAny), a.removeFromQueue},
@@ -168,6 +183,12 @@ func (a *api) routes() []route {
 		{"POST /api/v1/folders", requires(access.LibraryFolders), a.createFolder},
 		{"PATCH /api/v1/folders/{id}", requires(access.LibraryFolders), a.editFolder},
 		{"DELETE /api/v1/folders/{id}", requires(access.LibraryFolders), a.deleteFolder},
+		{"GET /api/v1/playlists", requires(access.LibraryView), a.listPlaylists},
+		{"POST /api/v1/playlists", requires(access.PlaylistsCreate), a.createPlaylist},
+		{"GET /api/v1/playlists/{id}", requires(access.LibraryView), a.getPlaylist},
+		{"PATCH /api/v1/playlists/{id}", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.editPlaylist},
+		{"POST /api/v1/playlists/{id}/tracks", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.addToPlaylist},
+		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
 
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},
