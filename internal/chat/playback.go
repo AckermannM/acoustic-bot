@@ -286,6 +286,8 @@ func (r *Router) playlist(c Call) string {
 	return fmt.Sprintf("Playing the Playlist %s, starting with %s.", p.Name, p.Tracks[0].Name())
 }
 
+// listPlaylists lists the first Playlists of all, with the IDs to play
+// them by.
 func listPlaylists(c Call, all []store.Playlist) string {
 	if len(all) == 0 {
 		return "There are no Playlists yet."
@@ -315,7 +317,7 @@ func (r *Router) repeat(c Call) string {
 		mode = store.RepeatOff
 	case c.Args == "":
 		mode = store.RepeatPlaylist
-	case mode != store.RepeatOff && mode != store.RepeatPlaylist:
+	case !mode.Valid():
 		return fmt.Sprintf("Send %srepeat off or %srepeat playlist, or %srepeat alone to switch.", c.Prefix(), c.Prefix(), c.Prefix())
 	}
 	if err := r.o.Store.SetInstanceRepeat(c.Ctx, c.Instance.ID, mode); err != nil {

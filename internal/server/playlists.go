@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,6 +36,7 @@ type playlistDetail struct {
 	Tracks []trackInfo `json:"tracks"`
 }
 
+// newPlaylistInfo is p as the API lists it.
 func newPlaylistInfo(p store.Playlist) playlistInfo {
 	info := playlistInfo{
 		ID:         p.ID,
@@ -89,17 +89,16 @@ type playlistEdit struct {
 // readPlaylistEdit reads a playlistEdit, or answers 400.
 func readPlaylistEdit(w http.ResponseWriter, r *http.Request, hint string) (playlistEdit, bool) {
 	var e playlistEdit
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPlaylistBodyBytes)).Decode(&e)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, hint)
-		return e, false
-	}
-	return e, true
+	ok := readJSONUpTo(w, r, &e, hint, maxPlaylistBodyBytes)
+	return e, ok
 }
 
-var badPlaylistName = fmt.Sprintf("A Playlist's name is 1 to %d characters.", maxNameRunes)
+var (
+	badPlaylistName = fmt.Sprintf("A Playlist's name is 1 to %d characters.", maxNameRunes)
+	tooManyTracks   = fmt.Sprintf("A Playlist has at most %d Tracks.", maxPlaylistTracks)
+)
 
-// tracks returns the Track IDs e names, folders expanded, or answers with
+// tracksOf returns the Track IDs e names, folders expanded, or answers with
 // what is wrong.
 func (a *api) tracksOf(w http.ResponseWriter, r *http.Request, e playlistEdit) ([]int64, bool) {
 	ids := e.TrackIDs
@@ -113,7 +112,7 @@ func (a *api) tracksOf(w http.ResponseWriter, r *http.Request, e playlistEdit) (
 		}
 	}
 	if len(ids) > maxPlaylistTracks {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("A Playlist has at most %d Tracks.", maxPlaylistTracks))
+		writeError(w, http.StatusBadRequest, tooManyTracks)
 		return nil, false
 	}
 	if ids == nil {
@@ -263,7 +262,7 @@ func (a *api) addToPlaylist(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	if p.Length+len(ids) > maxPlaylistTracks {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("A Playlist has at most %d Tracks.", maxPlaylistTracks))
+		writeError(w, http.StatusBadRequest, tooManyTracks)
 		return
 	}
 	if err := a.o.Store.AppendToPlaylist(r.Context(), p.ID, ids); err != nil {

@@ -31,7 +31,7 @@ func (l Library) Track(ctx context.Context, id int64) (Track, error) {
 	if err != nil {
 		return Track{}, err
 	}
-	return l.playable(t)
+	return l.Playable(t)
 }
 
 // Playlist returns the Playlist with that ID as Instances play it, or
@@ -47,7 +47,7 @@ func (l Library) Playlist(ctx context.Context, id int64) (Playlist, error) {
 	}
 	out := Playlist{ID: p.ID, Name: p.Name, Tracks: make([]Track, 0, len(tracks))}
 	for _, t := range tracks {
-		pt, err := l.playable(t)
+		pt, err := l.Playable(t)
 		if err != nil {
 			return Playlist{}, err
 		}
@@ -91,7 +91,8 @@ func (l Library) Fallback(ctx context.Context, id int64, startup bool) (Source, 
 	return l.Source(ctx, src)
 }
 
-func (l Library) playable(t store.Track) (Track, error) {
+// Playable returns the Library's Track t as Instances play it.
+func (l Library) Playable(t store.Track) (Track, error) {
 	path, err := l.TrackPath(t.Blob)
 	if err != nil {
 		return Track{}, fmt.Errorf("find the audio of Track %d: %w", t.ID, err)

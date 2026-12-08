@@ -49,14 +49,23 @@ func (a *api) libraryTracks(w http.ResponseWriter, r *http.Request) ([]instance.
 	}
 	out := make([]instance.Track, 0, len(tracks))
 	for _, t := range tracks {
-		path, err := a.o.Blobs.Path(t.Blob)
+		pt, err := a.library().Playable(t)
 		if err != nil {
 			internalError(w, r, "find the Track's audio", err)
 			return nil, false
 		}
-		out = append(out, instance.NewTrack(t, path))
+		out = append(out, pt)
 	}
 	return out, true
+}
+
+// queueItems are tracks as the caller adds them to a Queue.
+func queueItems(c *caller, tracks []instance.Track) []instance.QueueItem {
+	items := make([]instance.QueueItem, 0, len(tracks))
+	for _, t := range tracks {
+		items = append(items, instance.QueueItem{Track: t, AddedBy: c.user.ID, By: c.user.Username})
+	}
+	return items
 }
 
 func (a *api) enqueue(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -79,11 +88,7 @@ func (a *api) addToQueue(w http.ResponseWriter, r *http.Request, c *caller, fron
 	if !ok {
 		return
 	}
-	items := make([]instance.QueueItem, 0, len(tracks))
-	for _, t := range tracks {
-		items = append(items, instance.QueueItem{Track: t, AddedBy: c.user.ID, By: c.user.Username})
-	}
-	if _, err := a.o.Instances.EnqueueAll(in.ID, items, front); errors.Is(err, instance.ErrNotConnected) {
+	if _, err := a.o.Instances.EnqueueAll(in.ID, queueItems(c, tracks), front); errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
 		return
 	} else if err != nil {

@@ -15,6 +15,7 @@ type sourceRef struct {
 	PlaylistID int64 `json:"playlistId,omitempty"`
 }
 
+// newSourceRef is s for the API: null for nothing.
 func newSourceRef(s store.Source) *sourceRef {
 	if s.IsZero() {
 		return nil
@@ -27,6 +28,7 @@ func (a *api) library() instance.Library {
 	return instance.Library{Store: a.o.Store, TrackPath: a.o.Blobs.Path}
 }
 
+// playlistRequest names the Playlist to play.
 type playlistRequest struct {
 	PlaylistID int64 `json:"playlistId"`
 }
@@ -64,6 +66,7 @@ func (a *api) playPlaylist(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 }
 
+// repeatRequest is the repeat mode to set.
 type repeatRequest struct {
 	Mode store.RepeatMode `json:"mode"`
 }
@@ -78,7 +81,7 @@ func (a *api) setRepeat(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !readJSON(w, r, &req, `Send a JSON object with mode, "off" or "playlist".`) {
 		return
 	}
-	if req.Mode != store.RepeatOff && req.Mode != store.RepeatPlaylist {
+	if !req.Mode.Valid() {
 		writeError(w, http.StatusBadRequest, `The repeat mode is "off" or "playlist".`)
 		return
 	}
@@ -91,6 +94,7 @@ func (a *api) setRepeat(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
+// shuffleRequest says whether to shuffle; it is required.
 type shuffleRequest struct {
 	Shuffle *bool `json:"shuffle"`
 }

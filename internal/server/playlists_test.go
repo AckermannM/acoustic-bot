@@ -289,3 +289,22 @@ func TestIdleAndStartupSourcesAreInstanceSettings(t *testing.T) {
 		t.Errorf("sources = %v, %v; want none", got.IdleSource, got.StartupSource)
 	}
 }
+
+func TestWithoutAStartupSourceTheIdleSourcePlaysOnConnect(t *testing.T) {
+	h := newHost(t)
+	tr := h.libraryTracks("Idle")
+	in := h.create(loungeJSON)
+	path := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+	if res := h.owner.do(http.MethodPatch, path, mustJSON(map[string]any{"idleSource": map[string]any{"trackId": tr["Idle"]}})); res.Code != http.StatusOK {
+		t.Fatalf("set the idle source: status = %d, body %s", res.Code, res.Body)
+	}
+	h.owner.do(http.MethodPost, path+"/connect", "")
+	h.waitFor(in.ID, "connected")
+	deadline := time.Now().Add(5 * time.Second)
+	for st := h.playback(in.ID).Status; st.Playing == nil || st.Playing.Title != "Idle"; st = h.playback(in.ID).Status {
+		if time.Now().After(deadline) {
+			t.Fatalf("after connecting: status = %+v, want the idle Track playing", st)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

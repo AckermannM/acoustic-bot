@@ -438,6 +438,7 @@ func (m *Manager) Restore(in store.Instance) {
 	m.SetShuffle(in.ID, in.Shuffle)
 }
 
+// repeat is what the Instance repeats.
 func (m *Manager) repeat(id int64) store.RepeatMode {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -447,6 +448,7 @@ func (m *Manager) repeat(id int64) store.RepeatMode {
 	return store.RepeatOff
 }
 
+// shuffle is whether the Instance shuffles Playlists.
 func (m *Manager) shuffle(id int64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()

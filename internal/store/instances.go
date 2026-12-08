@@ -148,9 +148,14 @@ func (s *Store) SetInstanceConnected(ctx context.Context, id int64, connected bo
 type RepeatMode string
 
 const (
-	RepeatOff      RepeatMode = "off"
+	// RepeatOff repeats nothing.
+	RepeatOff RepeatMode = "off"
+	// RepeatPlaylist starts the Playlist over when it ends.
 	RepeatPlaylist RepeatMode = "playlist"
 )
+
+// Valid reports whether m is a repeat mode Instances offer.
+func (m RepeatMode) Valid() bool { return m == RepeatOff || m == RepeatPlaylist }
 
 // DefaultVolume is a new Instance's volume in percent.
 const DefaultVolume = 50

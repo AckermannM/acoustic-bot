@@ -234,7 +234,12 @@ func notConnected(w http.ResponseWriter) {
 // readJSON decodes a small JSON request body into v, or answers 400 with
 // hint.
 func readJSON(w http.ResponseWriter, r *http.Request, v any, hint string) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v); err != nil {
+	return readJSONUpTo(w, r, v, hint, maxBodyBytes)
+}
+
+// readJSONUpTo is readJSON for a body of up to limit bytes.
+func readJSONUpTo(w http.ResponseWriter, r *http.Request, v any, hint string, limit int64) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, hint)
 		return false
 	}
@@ -485,11 +490,7 @@ func (a *api) playOnInstance(w http.ResponseWriter, r *http.Request, c *caller) 
 	}
 	err := a.o.Instances.Play(in.ID, tracks[0])
 	if err == nil && len(tracks) > 1 {
-		items := make([]instance.QueueItem, 0, len(tracks)-1)
-		for _, t := range tracks[1:] {
-			items = append(items, instance.QueueItem{Track: t, AddedBy: c.user.ID, By: c.user.Username})
-		}
-		_, err = a.o.Instances.EnqueueAll(in.ID, items, true)
+		_, err = a.o.Instances.EnqueueAll(in.ID, queueItems(c, tracks[1:]), true)
 	}
 	if errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
