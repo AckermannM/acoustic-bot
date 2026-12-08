@@ -158,6 +158,7 @@ type Options struct {
 type Store interface {
 	Instance(ctx context.Context, id int64) (store.Instance, error)
 	CountPlay(ctx context.Context, trackID int64) error
+	SetInstanceChannel(ctx context.Context, id int64, channelID, password string) error
 }
 
 // Backoff is how long an Instance waits before attempt n+1 after n
@@ -221,6 +222,8 @@ type Manager struct {
 	volumes  map[int64]int
 	repeats  map[int64]store.RepeatMode
 	shuffles map[int64]bool
+	// behaviours are how the Instances behave in their channels.
+	behaviours map[int64]Behaviour
 	// lastItem is the ID of the last Queue item added, on any Instance.
 	lastItem int64
 
@@ -271,7 +274,7 @@ func NewManager(o Options) *Manager {
 	return &Manager{
 		o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{},
 		nextAttempt: map[string]time.Time{}, volumes: map[int64]int{},
-		repeats: map[int64]store.RepeatMode{}, shuffles: map[int64]bool{},
+		repeats: map[int64]store.RepeatMode{}, shuffles: map[int64]bool{}, behaviours: map[int64]Behaviour{},
 		watchers: map[*Watcher]bool{},
 	}
 }
@@ -352,6 +355,10 @@ func (m *Manager) Move(ctx context.Context, id int64, channelID, password string
 	if s == nil {
 		return ErrNotConnected
 	}
+	// Remember last channel may save the channel before Move returns.
+	r.mu.Lock()
+	r.asked = askedMove{channelID: channelID, password: password}
+	r.mu.Unlock()
 	if err := s.Move(ctx, channelID, password); err != nil {
 		return err
 	}
@@ -503,6 +510,8 @@ func (m *Manager) Pause(id int64) error {
 	if r.player == nil || r.player.Playing() == nil {
 		return ErrNothingPlaying
 	}
+	// A pause by request stays when someone joins.
+	r.aloneHeld = false
 	if r.player.Paused() {
 		return nil
 	}
@@ -644,11 +653,12 @@ func (m *Manager) SetShuffle(id int64, on bool) {
 }
 
 // Restore gives the Instance the playback settings it keeps across
-// restarts: volume, repeat and shuffle.
+// restarts, volume, repeat and shuffle, and its Behaviour.
 func (m *Manager) Restore(in store.Instance) {
 	m.SetVolume(in.ID, in.Volume)
 	m.SetRepeat(in.ID, in.Repeat)
 	m.SetShuffle(in.ID, in.Shuffle)
+	m.SetBehaviour(in.ID, BehaviourOf(in.Settings))
 }
 
 // repeat is what the Instance repeats.
@@ -910,7 +920,9 @@ func (m *Manager) SetVolume(id int64, percent int) {
 	r := m.runs[id]
 	m.mu.Unlock()
 	if r != nil {
-		r.withPlayer(func(p *audio.Player) { p.SetVolume(gain(percent)) })
+		r.mu.Lock()
+		r.applyGainLocked()
+		r.mu.Unlock()
 	}
 	m.Changed(id)
 }
@@ -1085,6 +1097,19 @@ type run struct {
 	announceMu sync.Mutex
 	// stopped is set once the run ends; nothing plays after it.
 	stopped bool
+	// ducked is set while others talk in the Instance's channel, muted
+	// while Alone mode mutes it, and alone while nobody else is there.
+	ducked, muted, alone bool
+	// aloneHeld is set while Alone mode holds the Track that plays.
+	aloneHeld bool
+	// followTried is the channel Follow me last tried to move to, until
+	// the client it follows is somewhere else.
+	followTried string
+	// here is the channel the Session was last seen in, "" until it is.
+	here string
+	// asked is the last move the Instance was asked for, with the
+	// channel's password.
+	asked askedMove
 }
 
 // play plays t in place of what plays now.
@@ -1324,7 +1349,7 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 		}
 		r.player = audio.NewPlayer(audio.PlayerOptions{
 			Encoder: enc,
-			Volume:  gain(r.m.volume(r.id)),
+			Volume:  r.gainLocked(),
 			Log:     r.m.log.With("instance", r.id),
 			OnEnd:   r.ended,
 		})
@@ -1451,16 +1476,6 @@ func countPlay(ctx context.Context, st Store, log *slog.Logger, t Track) {
 	}
 }
 
-// withPlayer calls f with the audio pipeline, if it has started.
-func (r *run) withPlayer(f func(*audio.Player)) {
-	r.mu.Lock()
-	p := r.player
-	r.mu.Unlock()
-	if p != nil {
-		f(p)
-	}
-}
-
 // stopPlayer ends the audio pipeline for good.
 func (r *run) stopPlayer() {
 	r.mu.Lock()
@@ -1508,6 +1523,10 @@ func (r *run) getStatus() Status {
 // errAttemptTimedOut is an attempt that took longer than AttemptTimeout.
 var errAttemptTimedOut = errors.New("the Voice server didn't answer in time")
 
+// kickRetries is how many attempts an Instance makes to return after a
+// server kick before it gives up.
+const kickRetries = 10
+
 // errSessionEnded stands in for a Session that ended without a cause.
 var errSessionEnded = errors.New("the connection ended")
 
@@ -1521,6 +1540,9 @@ func (r *run) loop(ctx context.Context) {
 	}()
 	log := r.m.log.With("instance", r.id)
 	failures := 0
+	// returning is set from a server kick the Instance returns after until
+	// it is back, and retries counts its attempts meanwhile.
+	returning, retries := false, 0
 	for {
 		connected, err := r.connectOnce(ctx)
 		if ctx.Err() != nil {
@@ -1528,15 +1550,24 @@ func (r *run) loop(ctx context.Context) {
 		}
 		if connected {
 			// It was connected until now, so this is a fresh failure.
-			failures = 0
+			failures, returning = 0, false
 		}
 		failures++
 		if err == nil {
 			err = errSessionEnded
 		}
-		if voice.Permanent(err) {
+		switch {
+		case connected && errors.Is(err, voice.ErrKicked) && r.m.behaviour(r.id).ReturnAfterKick:
+			returning, retries = true, 0
+		case voice.Permanent(err):
 			r.giveUp(err)
 			return
+		case returning:
+			retries++
+			if retries >= kickRetries {
+				r.giveUp(fmt.Errorf("didn't return after a server kick in %d attempts: %w", kickRetries, err))
+				return
+			}
 		}
 		delay := r.m.o.Backoff.Delay(failures)
 		log.Warn("Instance lost its connection; trying again", "err", err, "attempt", failures, "delay", delay)
@@ -1578,6 +1609,8 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 	if first {
 		r.fallback(true)
 	}
+	// The startup source plays first, so that Alone mode holds it too.
+	go r.watch(ctx, s)
 	select {
 	case <-s.Done():
 		return true, s.Err()
@@ -1624,6 +1657,8 @@ func (r *run) setStatus(s voice.Session, st Status) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.session, r.status = s, st
+	// A new Session finds out afresh where it is and whether it is alone.
+	r.alone, r.here, r.followTried = false, "", ""
 	r.m.Changed(r.id)
 	if r.player == nil {
 		return

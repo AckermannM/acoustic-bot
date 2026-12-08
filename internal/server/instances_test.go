@@ -388,6 +388,88 @@ func TestAnEditWhileConnectedReachesTheNextReconnect(t *testing.T) {
 	}
 }
 
+// behaviourBody is the behaviour settings of an Instance in the API.
+type behaviourBody struct {
+	TalkDuckVolume  int    `json:"talkDuckVolume"`
+	SoundDuckVolume int    `json:"soundDuckVolume"`
+	AloneMode       string `json:"aloneMode"`
+	FollowUID       string `json:"followUid"`
+	RememberChannel bool   `json:"rememberChannel"`
+	ReturnAfterKick bool   `json:"returnAfterKick"`
+}
+
+func decodeBehaviour(t *testing.T, res *httptest.ResponseRecorder) behaviourBody {
+	t.Helper()
+	var b behaviourBody
+	if err := json.NewDecoder(res.Body).Decode(&b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestANewInstanceBehavesAsThePRDSays(t *testing.T) {
+	h := newHost(t)
+	res := h.owner.do(http.MethodPost, "/api/v1/instances", loungeJSON)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body %s", res.Code, res.Body)
+	}
+	want := behaviourBody{TalkDuckVolume: 50, SoundDuckVolume: 30, AloneMode: "off", ReturnAfterKick: true}
+	if got := decodeBehaviour(t, res); got != want {
+		t.Errorf("behaviour = %+v, want %+v", got, want)
+	}
+}
+
+func TestBehaviourSettingsAreEditedAndValidated(t *testing.T) {
+	h := newHost(t)
+	in := h.create(loungeJSON)
+	target := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+
+	res := h.owner.do(http.MethodPatch, target, `{"talkDuckVolume":20,"soundDuckVolume":10,"aloneMode":"stop",
+		"followUid":" uid-bob ","rememberChannel":true,"returnAfterKick":false}`)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", res.Code, res.Body)
+	}
+	want := behaviourBody{TalkDuckVolume: 20, SoundDuckVolume: 10, AloneMode: "stop", FollowUID: "uid-bob", RememberChannel: true}
+	if got := decodeBehaviour(t, res); got != want {
+		t.Errorf("behaviour = %+v, want %+v", got, want)
+	}
+	for name, body := range map[string]string{
+		"talk duck above 100":   `{"talkDuckVolume":101}`,
+		"sound duck below 0":    `{"soundDuckVolume":-1}`,
+		"unknown Alone mode":    `{"aloneMode":"sleep"}`,
+		"a long Voice identity": `{"followUid":"` + strings.Repeat("x", 256) + `"}`,
+	} {
+		if res := h.owner.do(http.MethodPatch, target, body); res.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", name, res.Code)
+		}
+	}
+}
+
+func TestAConnectedInstanceBehavesAsItsSettingsSayAtOnce(t *testing.T) {
+	h := newHost(t)
+	h.platform.Join(voice.Client{ID: "11", UID: "uid-bob", Nickname: "Bob", ChannelID: "3"})
+	in := h.create(strings.Replace(loungeJSON, `"name"`, `"followUid":"uid-bob","name"`, 1))
+	base := fmt.Sprintf("/api/v1/instances/%d", in.ID)
+	h.owner.do(http.MethodPost, base+"/connect", "")
+	h.waitFor(in.ID, "connected")
+	deadline := time.Now().Add(5 * time.Second)
+	for got := h.get(in.ID); got.Status.Channel == nil || got.Status.Channel.ID != "3"; got = h.get(in.ID) {
+		if time.Now().After(deadline) {
+			t.Fatalf("status = %+v, want it with Bob in Lounge", got.Status)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if res := h.owner.do(http.MethodPatch, base, `{"followUid":""}`); res.Code != http.StatusOK {
+		t.Fatalf("edit: status = %d", res.Code)
+	}
+	h.platform.MoveClient("11", "2")
+	time.Sleep(50 * time.Millisecond)
+	if got := h.get(in.ID); got.Status.Channel == nil || got.Status.Channel.ID != "3" {
+		t.Errorf("status = %+v, want it left in Lounge once it follows nobody", got.Status)
+	}
+}
+
 func TestTheChannelCanBeGivenByID(t *testing.T) {
 	h := newHost(t)
 	in := h.create(`{"name":"Lounge","nickname":"Lounge Bot","serverAddress":"ts.example.org","channelId":"3"}`)

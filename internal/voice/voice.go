@@ -84,6 +84,28 @@ type Session interface {
 	// SetDescription sets the Session's own description on the Voice
 	// server; "" clears it.
 	SetDescription(ctx context.Context, text string) error
+	// Clients returns the other clients on the Voice server, in every
+	// channel: people, not the Session itself and not server queries.
+	Clients() []Client
+	// Changes has a value after something an Instance reacts to changed:
+	// the Session's own channel, which channel a client is in, a client
+	// joining or leaving, or who talks. Changes that come while nobody
+	// reads collapse into one. It is closed when the Session ends.
+	Changes() <-chan struct{}
+}
+
+// Client is someone else connected to the Voice server.
+type Client struct {
+	// ID names the client's connection, for this session only, as
+	// Speaker.ID does.
+	ID string
+	// UID is the client's Voice identity, such as a TeamSpeak UID.
+	UID       string
+	Nickname  string
+	ChannelID string
+	// Talking is whether the client talks in its channel right now;
+	// whispers don't count.
+	Talking bool
 }
 
 // Message is a chat message a Session received.

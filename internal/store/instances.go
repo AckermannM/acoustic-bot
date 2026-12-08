@@ -31,7 +31,28 @@ type InstanceSettings struct {
 	// StartupSource when it connects.
 	IdleSource    Source
 	StartupSource Source
+	// TalkDuckVolume is the volume music plays at while others talk in the
+	// Instance's channel, and SoundDuckVolume while a Sound plays, each in
+	// percent of its volume.
+	TalkDuckVolume  int
+	SoundDuckVolume int
+	// AloneMode is what the Instance does while alone in its channel.
+	AloneMode AloneMode
+	// FollowUID is the Voice identity of the client whose channel the
+	// Instance moves to whenever they move; "" follows nobody.
+	FollowUID string
+	// RememberChannel makes the channel the Instance is moved to its
+	// channel from then on.
+	RememberChannel bool
+	// ReturnAfterKick makes the Instance reconnect after a server kick.
+	ReturnAfterKick bool
 }
+
+// Defaults for a new Instance's behaviour settings.
+const (
+	DefaultTalkDuckVolume  = 50
+	DefaultSoundDuckVolume = 30
+)
 
 // Source is a Track or a Playlist an Instance plays by itself: at most one
 // of the two IDs is set, and neither for nothing.
@@ -69,7 +90,8 @@ type Instance struct {
 const instanceColumns = `id, name, nickname, server_address, server_password, channel,
 	channel_id, channel_password, command_prefix, identity_secret, identity_public, connected, volume, created_at,
 	now_playing_chat, now_playing_description, repeat, shuffle,
-	ifnull(idle_track_id, 0), ifnull(idle_playlist_id, 0), ifnull(startup_track_id, 0), ifnull(startup_playlist_id, 0)`
+	ifnull(idle_track_id, 0), ifnull(idle_playlist_id, 0), ifnull(startup_track_id, 0), ifnull(startup_playlist_id, 0),
+	talk_duck_volume, sound_duck_volume, alone_mode, follow_uid, remember_channel, return_after_kick`
 
 // CreateInstance adds an Instance with its identity. It starts out
 // disconnected.
@@ -78,13 +100,16 @@ func (s *Store) CreateInstance(ctx context.Context, set InstanceSettings, id Ins
 		INSERT INTO instances (name, nickname, server_address, server_password, channel,
 			channel_id, channel_password, command_prefix, identity_secret, identity_public, created_at,
 			now_playing_chat, now_playing_description,
-			idle_track_id, idle_playlist_id, startup_track_id, startup_playlist_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			idle_track_id, idle_playlist_id, startup_track_id, startup_playlist_id,
+			talk_duck_volume, sound_duck_volume, alone_mode, follow_uid, remember_channel, return_after_kick)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel,
 		set.ChannelID, set.ChannelPassword, set.CommandPrefix, id.Secret, id.Public, now.Unix(),
 		set.NowPlayingInChat, set.NowPlayingInDescription,
 		nullID(set.IdleSource.Track), nullID(set.IdleSource.Playlist),
-		nullID(set.StartupSource.Track), nullID(set.StartupSource.Playlist))
+		nullID(set.StartupSource.Track), nullID(set.StartupSource.Playlist),
+		set.TalkDuckVolume, set.SoundDuckVolume, aloneMode(set.AloneMode), set.FollowUID,
+		set.RememberChannel, set.ReturnAfterKick)
 	if err != nil {
 		return Instance{}, fkErr(err)
 	}
@@ -92,6 +117,7 @@ func (s *Store) CreateInstance(ctx context.Context, set InstanceSettings, id Ins
 	if err != nil {
 		return Instance{}, err
 	}
+	set.AloneMode = aloneMode(set.AloneMode)
 	return Instance{ID: n, Settings: set, Identity: id, Volume: DefaultVolume, Repeat: RepeatOff,
 		CreatedAt: time.Unix(now.Unix(), 0)}, nil
 }
@@ -130,12 +156,32 @@ func (s *Store) UpdateInstance(ctx context.Context, id int64, set InstanceSettin
 		UPDATE instances SET name = ?, nickname = ?, server_address = ?, server_password = ?,
 			channel = ?, channel_id = ?, channel_password = ?, command_prefix = ?,
 			now_playing_chat = ?, now_playing_description = ?,
-			idle_track_id = ?, idle_playlist_id = ?, startup_track_id = ?, startup_playlist_id = ?
+			idle_track_id = ?, idle_playlist_id = ?, startup_track_id = ?, startup_playlist_id = ?,
+			talk_duck_volume = ?, sound_duck_volume = ?, alone_mode = ?, follow_uid = ?,
+			remember_channel = ?, return_after_kick = ?
 		WHERE id = ?`,
 		set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel, set.ChannelID,
 		set.ChannelPassword, set.CommandPrefix, set.NowPlayingInChat, set.NowPlayingInDescription,
 		nullID(set.IdleSource.Track), nullID(set.IdleSource.Playlist),
-		nullID(set.StartupSource.Track), nullID(set.StartupSource.Playlist), id)))
+		nullID(set.StartupSource.Track), nullID(set.StartupSource.Playlist),
+		set.TalkDuckVolume, set.SoundDuckVolume, aloneMode(set.AloneMode), set.FollowUID,
+		set.RememberChannel, set.ReturnAfterKick, id)))
+}
+
+// SetInstanceChannel makes the channel with that ID, and its password, the
+// Instance's channel, as Remember last channel does when it is moved.
+func (s *Store) SetInstanceChannel(ctx context.Context, id int64, channelID, password string) error {
+	return one(s.db.ExecContext(ctx, `
+		UPDATE instances SET channel = '', channel_id = ?, channel_password = ? WHERE id = ?`,
+		channelID, password, id))
+}
+
+// aloneMode is m as stored: "" is AloneOff.
+func aloneMode(m AloneMode) AloneMode {
+	if m == "" {
+		return AloneOff
+	}
+	return m
 }
 
 // SetInstanceConnected records whether a User wants the Instance connected.
@@ -159,6 +205,23 @@ const (
 // Valid reports whether m is a repeat mode Instances offer.
 func (m RepeatMode) Valid() bool {
 	return m == RepeatOff || m == RepeatOne || m == RepeatPlaylist
+}
+
+// AloneMode is what an Instance does while it is alone in its channel.
+type AloneMode string
+
+const (
+	// AloneOff plays on as before.
+	AloneOff AloneMode = "off"
+	// AloneMute plays on, silent, until someone joins.
+	AloneMute AloneMode = "mute"
+	// AloneStop holds the Track where it is until someone joins.
+	AloneStop AloneMode = "stop"
+)
+
+// Valid reports whether m is an Alone mode Instances offer.
+func (m AloneMode) Valid() bool {
+	return m == AloneOff || m == AloneMute || m == AloneStop
 }
 
 // DefaultVolume is a new Instance's volume in percent.
@@ -208,7 +271,9 @@ func scanInstance(row interface{ Scan(...any) error }) (Instance, error) {
 		&in.Settings.CommandPrefix, &in.Identity.Secret, &in.Identity.Public, &in.Connected, &in.Volume, &created,
 		&in.Settings.NowPlayingInChat, &in.Settings.NowPlayingInDescription, &in.Repeat, &in.Shuffle,
 		&in.Settings.IdleSource.Track, &in.Settings.IdleSource.Playlist,
-		&in.Settings.StartupSource.Track, &in.Settings.StartupSource.Playlist)
+		&in.Settings.StartupSource.Track, &in.Settings.StartupSource.Playlist,
+		&in.Settings.TalkDuckVolume, &in.Settings.SoundDuckVolume, &in.Settings.AloneMode, &in.Settings.FollowUID,
+		&in.Settings.RememberChannel, &in.Settings.ReturnAfterKick)
 	if err != nil {
 		return Instance{}, err
 	}
