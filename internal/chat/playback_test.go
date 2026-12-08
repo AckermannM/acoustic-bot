@@ -3,6 +3,7 @@ package chat_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/chat"
@@ -19,6 +20,7 @@ type player struct {
 	playlist *instance.Playlist
 	repeat   store.RepeatMode
 	shuffle  bool
+	position time.Duration
 }
 
 func (p *player) PlayPlaylist(_ int64, pl instance.Playlist) error {
@@ -60,8 +62,24 @@ func (p *player) Enqueue(_ int64, it instance.QueueItem, front bool) (int, error
 
 func (p *player) SetVolume(_ int64, v int) { p.volume = v }
 
+func (p *player) SeekTo(id int64, pos time.Duration) error {
+	switch {
+	case p.playing == nil:
+		return instance.ErrNothingPlaying
+	case p.playing.Live:
+		return instance.ErrNotSeekable
+	}
+	p.position = max(pos, 0)
+	return nil
+}
+
+func (p *player) SeekBy(id int64, d time.Duration) error {
+	return p.SeekTo(id, p.position+d)
+}
+
 func (p *player) Status(int64) instance.Status {
-	st := instance.Status{State: instance.Connected, Playing: p.playing, Queue: p.queue, Repeat: p.repeat, Shuffle: p.shuffle}
+	st := instance.Status{State: instance.Connected, Playing: p.playing, Queue: p.queue, Repeat: p.repeat, Shuffle: p.shuffle,
+		Position: p.position.Milliseconds(), PositionAt: time.Now()}
 	if p.playlist != nil {
 		st.Playlist = &instance.PlaylistStatus{ID: p.playlist.ID, Name: p.playlist.Name, Position: 1, Length: len(p.playlist.Tracks)}
 	}
@@ -330,5 +348,57 @@ func TestPlaylistRepeatAndShuffleNeedPlaybackControl(t *testing.T) {
 	}
 	if p.playlist != nil || p.repeat != "" || p.shuffle {
 		t.Errorf("player changed: %+v", p)
+	}
+}
+
+func TestSeekTakesAPositionOrAnOffsetAndRepliesWithTheNewPosition(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	if got := b.say(stranger, "!seek 1:23"); !strings.Contains(got, "Nothing") {
+		t.Errorf("!seek with nothing playing = %q, want it refused", got)
+	}
+	b.say(stranger, "!play blue monday")
+
+	for _, c := range []struct {
+		cmd  string
+		want time.Duration
+		says string
+	}{
+		{"!seek 1:23", 83 * time.Second, "1:23"},
+		{"!seek +30", 113 * time.Second, "1:53"},
+		{"!seek -10", 103 * time.Second, "1:43"},
+		{"!seek 90", 90 * time.Second, "1:30"},
+		{"!seek 1:02:03", time.Hour + 2*time.Minute + 3*time.Second, "1:02:03"},
+		{"!seek 0:07", 7 * time.Second, "0:07"},
+		{"!seek -1:00", 0, "0:00"},
+	} {
+		got := b.say(stranger, c.cmd)
+		if p.position != c.want || !strings.Contains(got, c.says) || !strings.Contains(got, "Blue Monday") {
+			t.Errorf("%s = %q, position %v; want %v, saying %s", c.cmd, got, p.position, c.want, c.says)
+		}
+	}
+	for _, bad := range []string{"!seek", "!seek soon", "!seek 1:75", "!seek 1::2", "!seek +", "!seek 1:2:3:4"} {
+		if got := b.say(stranger, bad); !strings.Contains(got, "!seek 1:23") || p.position != 0 {
+			t.Errorf("%s = %q, position %v; want the format explained, nothing seeked", bad, got, p.position)
+		}
+	}
+
+	p.playing = &instance.Track{Title: "Radio", Live: true}
+	if got := b.say(stranger, "!seek 10"); !strings.Contains(got, "live") {
+		t.Errorf("!seek in live audio = %q, want it refused as live", got)
+	}
+}
+
+func TestSeekNeedsPlaybackControl(t *testing.T) {
+	b, p := newDJ(t, access.QueueAdd)
+	b.say(stranger, "!q blue")
+	if got := b.say(stranger, "!seek 10"); !strings.Contains(got, "may not") || p.position != 0 {
+		t.Errorf("!seek without playback control = %q, position %v; want a refusal", got, p.position)
+	}
+	if help := b.say(stranger, "!help"); strings.Contains(help, "!seek") {
+		t.Errorf("help = %q, want no !seek without playback control", help)
+	}
+	b2, _ := newDJ(t, access.PlaybackControl)
+	if help := b2.say(stranger, "!help"); !strings.Contains(help, "!seek") {
+		t.Errorf("help with playback control = %q, want !seek", help)
 	}
 }

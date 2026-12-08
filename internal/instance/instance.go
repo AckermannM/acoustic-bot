@@ -74,6 +74,9 @@ type Track struct {
 	Path string `json:"-"`
 	// Duration is how long the Library says the Track is; 0 if unknown.
 	Duration time.Duration `json:"-"`
+	// Live is set for audio that plays without end, such as a Station's;
+	// it can't be seeked.
+	Live bool `json:"-"`
 }
 
 // NewTrack is the Library's Track t, whose audio is in the file at path,
@@ -115,8 +118,9 @@ type Options struct {
 	// NewEncoder starts an Instance's Opus encoder, which runs from its
 	// first Track until it disconnects; nil means FFmpeg.
 	NewEncoder func() (audio.Encoder, error)
-	// Decode starts decoding an audio file to PCM; nil means FFmpeg.
-	Decode func(path string) (io.ReadCloser, error)
+	// Decode starts decoding an audio file to PCM from the position from
+	// on; nil means FFmpeg.
+	Decode func(path string, from time.Duration) (io.ReadCloser, error)
 	// Chat, if set, answers the chat messages an Instance receives, one
 	// at a time; the Instance sends back what it returns, unless "".
 	Chat func(ctx context.Context, id int64, m voice.Message) string
@@ -216,6 +220,11 @@ var (
 	// ErrNotAllowed is returned when the caller may not change that
 	// Queue item.
 	ErrNotAllowed = errors.New("not allowed to change that Queue item")
+	// ErrNothingPlaying is returned for a seek while nothing plays.
+	ErrNothingPlaying = errors.New("nothing is playing")
+	// ErrNotSeekable is returned for a seek in live audio, such as a
+	// Station's.
+	ErrNotSeekable = errors.New("live audio can't be seeked")
 )
 
 // NewManager returns a Manager with no Instance running.
@@ -375,6 +384,61 @@ func (m *Manager) Next(id int64) error {
 	if !ok {
 		r.fallback(false)
 	}
+	return nil
+}
+
+// SeekTo plays the Track that plays on the Instance from the position pos
+// on. The Instance's decoder restarts there; its encoder keeps running.
+// A position below 0 is 0; one at or past the Track's end acts like Next.
+func (m *Manager) SeekTo(id int64, pos time.Duration) error {
+	return m.seek(id, func(time.Duration) time.Duration { return pos })
+}
+
+// SeekBy is SeekTo d on from the position that plays now, or back from it
+// for a negative d.
+func (m *Manager) SeekBy(id int64, d time.Duration) error {
+	return m.seek(id, func(now time.Duration) time.Duration { return now + d })
+}
+
+// seek seeks the Track that plays to target, given the position that
+// plays now.
+func (m *Manager) seek(id int64, target func(now time.Duration) time.Duration) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		return ErrNotConnected
+	}
+	var p playing
+	ok := false
+	if r.player != nil {
+		p, ok = r.player.Playing().(playing)
+	}
+	switch {
+	case !ok:
+		r.mu.Unlock()
+		return ErrNothingPlaying
+	case p.Live:
+		r.mu.Unlock()
+		return ErrNotSeekable
+	}
+	pos := max(target(p.from+max(r.player.Position(), 0)), 0)
+	if p.Duration > 0 && pos >= p.Duration {
+		started := r.nextLocked()
+		r.mu.Unlock()
+		if !started {
+			r.fallback(false)
+		}
+		return nil
+	}
+	defer r.mu.Unlock()
+	if err := r.decodeLocked(p.Track, pos); err != nil {
+		return err
+	}
+	m.Changed(id)
 	return nil
 }
 
@@ -743,11 +807,12 @@ func (r *run) play(t Track) error {
 	return r.startLocked(t)
 }
 
-// playing is what an Instance's Player plays: the Track, and which start
-// it is.
+// playing is what an Instance's Player plays: the Track, which start it
+// is, and where in the Track its audio starts.
 type playing struct {
 	Track
 	play uint64
+	from time.Duration
 }
 
 // ended plays what comes next after the Track tagged tag ended on its own,
@@ -878,6 +943,20 @@ func (r *run) loopLocked(t Track) error {
 // playLocked starts the audio pipeline if need be and plays t on it,
 // announcing it if announce. r.mu is held.
 func (r *run) playLocked(t Track, announce bool) error {
+	if err := r.decodeLocked(t, 0); err != nil {
+		return err
+	}
+	if !announce {
+		r.countLocked(t)
+		return nil
+	}
+	r.nowPlayingLocked(&t)
+	return nil
+}
+
+// decodeLocked starts the audio pipeline if need be and plays t on it from
+// the position from on, in place of what plays. r.mu is held.
+func (r *run) decodeLocked(t Track, from time.Duration) error {
 	if r.player == nil {
 		enc, err := r.m.o.NewEncoder()
 		if err != nil {
@@ -893,17 +972,12 @@ func (r *run) playLocked(t Track, announce bool) error {
 			r.player.Attach(r.session)
 		}
 	}
-	src, err := r.m.o.Decode(t.Path)
+	src, err := r.m.o.Decode(t.Path, from)
 	if err != nil {
 		return fmt.Errorf("decode the Track: %w", err)
 	}
 	r.plays++
-	r.player.Play(src, playing{Track: t, play: r.plays})
-	if !announce {
-		r.countLocked(t)
-		return nil
-	}
-	r.nowPlayingLocked(&t)
+	r.player.Play(src, playing{Track: t, play: r.plays, from: from})
 	return nil
 }
 
@@ -1021,7 +1095,7 @@ func (r *run) getStatus() Status {
 				// The Track starts reaching the Voice server shortly.
 				st.PositionAt, pos = st.PositionAt.Add(-pos), 0
 			}
-			st.Position = pos.Milliseconds()
+			st.Position = (p.from + pos).Milliseconds()
 			st.Duration = t.Duration.Milliseconds()
 		}
 	}

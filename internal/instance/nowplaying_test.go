@@ -66,7 +66,7 @@ func newManagerWithLibrary(t *testing.T, l *library) (*instance.Manager, *voicet
 		Store:      l.db,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		// One second of audio per Track.
-		Decode: func(string) (io.ReadCloser, error) { return audiotest.Tone(50, 100), nil },
+		Decode: func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(50, 100), nil },
 	})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })
 	return m, p

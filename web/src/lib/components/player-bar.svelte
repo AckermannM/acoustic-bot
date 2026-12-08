@@ -14,6 +14,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
     nextOnInstance,
+    seekInstance,
     setInstanceVolume,
     setRepeat,
     setShuffle,
@@ -155,7 +156,7 @@
           ].filter(Boolean).join(" · ")}
         </p>
       {/if}
-      <Timeline status={st} />
+      <Timeline status={st} onseek={control ? (ms) => act(() => seekInstance(i.id, ms)) : undefined} />
       {#if error}
         <p class="text-xs text-destructive" role="alert">{error}</p>
       {/if}
