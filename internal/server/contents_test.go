@@ -12,6 +12,7 @@ type contentsBody struct {
 	Ancestors []folderBody    `json:"ancestors"`
 	Folders   []subfolderBody `json:"folders"`
 	Tracks    []trackBody     `json:"tracks"`
+	Stations  []stationBody   `json:"stations"`
 }
 
 type subfolderBody struct {

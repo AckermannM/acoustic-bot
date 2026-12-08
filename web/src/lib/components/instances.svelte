@@ -15,10 +15,10 @@
     moveInstance,
     type Channel,
     type Instance,
-    type InstanceState,
   } from "$lib/api";
 
   import { stateDot, type Instances } from "$lib/instances.svelte";
+  import { stateLabel } from "$lib/connection";
 
   let { instances, permissions }: { instances: Instances; permissions: string[] } = $props();
   // Host-wide Permissions, and those on one Instance, where Grants for that
@@ -78,12 +78,6 @@
     });
   }
 
-  const stateLabel: Record<InstanceState, string> = {
-    disconnected: "Disconnected",
-    connecting: "Connecting…",
-    connected: "Connected",
-    reconnecting: "Reconnecting…",
-  };
 
   let confirmDialog = $state<ConfirmDialog>();
 </script>
@@ -144,7 +138,14 @@
       </Card.Header>
       <Card.Content class="grid gap-4">
         {#if i.status.error}
-          <p class="text-sm text-destructive">{i.status.error}</p>
+          <p class="text-sm text-destructive" role="status">
+            {i.status.state === "disconnected" ? "It gave up:" : "The last attempt failed:"}
+            {i.status.error}
+          </p>
+        {:else if i.status.state === "connecting"}
+          <p class="text-sm text-muted-foreground" role="status">
+            Each attempt waits up to 30 seconds for the Voice server to answer.
+          </p>
         {/if}
         {#if editing === i.id}
           <InstanceForm

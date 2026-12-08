@@ -15,6 +15,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
+	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -52,15 +53,32 @@ func options(t *testing.T, db server.Store) server.Options {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hub := egress.NewHub(egress.Options{Traffic: func(id, up, down int64) {
+		_ = db.AddEgressTraffic(context.Background(), id, up, down, time.Now())
+	}})
+	if err := hub.ListenProxy(t.Context(), "127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hub.Close)
+	es, ok := db.(egress.Store)
+	if !ok {
+		t.Fatalf("%T can't route through Egresses", db)
+	}
 	return server.Options{
-		Store:     db,
-		Instances: instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
-		Blobs:     blobs,
-		Probe:     fakeProbe,
-		Cover:     fakeCover,
-		UI:        ui,
-		Version:   "1.2.3",
-		SourceURL: "https://git.example.org/fork",
+		Routes:      egress.NewRouter(egress.RouterOptions{Store: es, Hub: hub}).Routes(),
+		Store:       db,
+		Instances:   instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
+		Blobs:       blobs,
+		Probe:       fakeProbe,
+		Cover:       fakeCover,
+		Egresses:    hub,
+		EgressCheck: checkThroughProxy,
+		UI:          ui,
+		Version:     "1.2.3",
+		SourceURL:   "https://git.example.org/fork",
+		PublicURL:   "https://music.example.org",
+		Mail:        &mailbox{},
+		YtDlp:       newYtDlp(t, db, hub),
 	}
 }
 

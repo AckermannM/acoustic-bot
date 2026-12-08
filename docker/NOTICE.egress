@@ -1,0 +1,16 @@
+acoustic-bot-egress container image: third-party notices
+========================================================
+
+acoustic-bot-egress
+    Licence: AGPL-3.0-or-later, see /usr/share/doc/acoustic-bot-egress/LICENSE.
+    Source code: https://github.com/AckermannM/acoustic-bot (cmd/acoustic-bot-egress).
+
+yamux (github.com/hashicorp/yamux, compiled into acoustic-bot-egress)
+    Copyright (c) 2014 HashiCorp, Inc.
+    Licence: MPL-2.0. Its source code is available, unmodified, at
+    https://github.com/hashicorp/yamux, at the version in acoustic-bot's
+    go.mod.
+
+Distroless base image (gcr.io/distroless/static-debian12)
+    CA certificates, tzdata and /etc/passwd from Debian, each under its own
+    licence; see /usr/share/doc in the image.

@@ -1,7 +1,10 @@
 package chat_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +30,17 @@ type player struct {
 	previousBy instance.Adder
 	paused     bool
 	position   time.Duration
+	// joined is the client !join moved the Instance to; joinErr fails it.
+	joined  string
+	joinErr error
+}
+
+func (p *player) Join(_ context.Context, _ int64, clientID string) error {
+	if p.joinErr != nil {
+		return p.joinErr
+	}
+	p.joined = clientID
+	return nil
 }
 
 func (p *player) Previous(_ int64, by instance.Adder) error {
@@ -697,6 +711,33 @@ func TestClearqAndCqClearTheQueueAndSayHowMuch(t *testing.T) {
 	}
 }
 
+func TestJoinMovesTheInstanceToTheCallersChannel(t *testing.T) {
+	b, p := newDJ(t, access.InstanceConnect)
+
+	if got := b.say(stranger, "!join"); got != "Coming." || p.joined != stranger.ID {
+		t.Errorf("!join = %q, joined %q; want the Instance moved to the caller", got, p.joined)
+	}
+	p.joinErr = instance.ErrNoSuchClient
+	if got := b.say(stranger, "!join"); !strings.Contains(got, "can't find you") {
+		t.Errorf("!join for someone the server doesn't show = %q", got)
+	}
+	p.joinErr = instance.ErrNotConnected
+	if got := b.say(stranger, "!join"); got != "This Instance isn't connected." {
+		t.Errorf("!join while disconnected = %q", got)
+	}
+	p.joinErr = errors.New("wrong channel password")
+	if got := b.say(stranger, "!join"); !strings.Contains(got, "couldn't join your channel") {
+		t.Errorf("!join refused by the server = %q", got)
+	}
+}
+
+func TestJoinNeedsConnect(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	if got := b.say(stranger, "!join"); !strings.Contains(got, "may not") || p.joined != "" {
+		t.Errorf("!join without connect = %q, joined %q; want a refusal", got, p.joined)
+	}
+}
+
 func TestClearqNeedsPlaybackControl(t *testing.T) {
 	b, p := newDJ(t, access.PlaySound)
 	p.queue = []instance.QueueItem{{Track: instance.Track{Title: "Ceremony"}}}
@@ -710,5 +751,36 @@ func TestClearqNeedsPlaybackControl(t *testing.T) {
 	}
 	if help := b.say(stranger, "!help"); strings.Contains(help, "!clearq") {
 		t.Errorf("help = %q, want no !clearq", help)
+	}
+}
+
+func TestChatSkipsAndClearsAreLogged(t *testing.T) {
+	b, _ := newDJ(t, access.PlaybackControl)
+	ctx := t.Context()
+	if _, err := b.db.LinkVoiceIdentity(ctx, b.owner.ID, aliceTS.UID, now); err != nil {
+		t.Fatal(err)
+	}
+	b.say(stranger, "!q blue monday")
+	b.say(stranger, "!q ceremony")
+	b.say(stranger, "!q ceremony")
+	b.say(stranger, "!next")
+	b.say(aliceTS, "!cq")
+	b.say(aliceTS, "!next")
+
+	log, err := b.db.Activity(ctx, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range slices.Backward(log) {
+		got = append(got, fmt.Sprintf("%s (User %d) %s %s @%s", e.Actor, e.UserID, e.Action, e.Subject, e.Instance))
+	}
+	want := []string{
+		"Stranger (User 0) queue.skipped New Order – Blue Monday @Lounge",
+		fmt.Sprintf("alice (User %d) queue.cleared 1 item @Lounge", b.owner.ID),
+		fmt.Sprintf("alice (User %d) queue.skipped New Order – Ceremony @Lounge", b.owner.ID),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("activity log =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }

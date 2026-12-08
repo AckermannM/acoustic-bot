@@ -5,11 +5,17 @@ export type About = {
   version: string;
   licence: string;
   sourceUrl: string;
+  /** Whether the Host can send email; its email features are hidden otherwise. */
+  emailEnabled: boolean;
 };
 
 export type Session = {
   user: { id: number; username: string; owner: boolean };
   permissions: string[];
+  /** The confirmed email address, used for password resets and invites. */
+  email: string | null;
+  /** An address waiting for its confirmation link to be opened. */
+  pendingEmail: string | null;
 };
 
 /** An error answer from the API, with its HTTP status. */
@@ -120,6 +126,18 @@ export type Instance = {
   idleSource: Source | null;
   /** What plays when it connects; null for nothing (then the idle source plays). */
   startupSource: Source | null;
+  /** The volume music plays at while others talk in its channel, in percent of its volume. */
+  talkDuckVolume: number;
+  /** The volume music plays at while a Sound plays, in percent of its volume. */
+  soundDuckVolume: number;
+  /** What it does while alone in its channel. */
+  aloneMode: AloneMode;
+  /** The TeamSpeak UID of the client whose channel it follows; "" for nobody. */
+  followUid: string;
+  /** Whether a channel it is moved to becomes its channel. */
+  rememberChannel: boolean;
+  /** Whether it reconnects after a server kick. */
+  returnAfterKick: boolean;
   status: {
     state: InstanceState;
     channel: Channel | null;
@@ -162,8 +180,11 @@ export type PlaylistStatus = {
   length: number;
 };
 
-/** A Track as an Instance plays it. */
-export type PlayingTrack = { id: number; title: string; artist: string };
+/**
+ * A Track, a Station (live, by its Station ID) or a Stream (from a link, not in the
+ * Library: its id is 0), as an Instance plays it.
+ */
+export type PlayingTrack = { id: number; title: string; artist: string; station: boolean; stream: boolean };
 
 /** One item in an Instance's Queue. */
 export type QueueItem = {
@@ -190,7 +211,16 @@ export type InstanceSettings = Partial<{
   nowPlayingInDescription: boolean;
   idleSource: Source | null;
   startupSource: Source | null;
+  talkDuckVolume: number;
+  soundDuckVolume: number;
+  aloneMode: AloneMode;
+  followUid: string;
+  rememberChannel: boolean;
+  returnAfterKick: boolean;
 }>;
+
+/** What an Instance does while alone in its channel: nothing, play on silently, or hold the Track until someone joins. */
+export type AloneMode = "off" | "mute" | "stop";
 
 export const listInstances = () => call<Instance[]>("GET", "/instances");
 
@@ -245,6 +275,44 @@ export const enqueue = (id: number, trackId: number) =>
 /** Adds a Track at position 1 of the Queue. */
 export const enqueueFront = (id: number, trackId: number) =>
   call<Instance>("POST", `/instances/${id}/queue/front`, { trackId });
+
+/** Plays a Station on the Instance now, in place of what plays. */
+export const playStationOnInstance = (id: number, stationId: number) =>
+  call<Instance>("POST", `/instances/${id}/play`, { stationId });
+
+/** Adds a Station to the Instance's Queue, at its end or at its front. */
+export const enqueueStation = (id: number, stationId: number, front = false) =>
+  call<Instance>("POST", `/instances/${id}/queue${front ? "/front" : ""}`, { stationId });
+
+/**
+ * Plays a link (YouTube, SoundCloud, …) as a Stream now, or adds it to the end of the Queue; a
+ * playlist link's items follow the first. Answers once the first can play, which may take a while.
+ */
+export const streamLink = (id: number, url: string, queue = false) =>
+  call<Instance>("POST", `/instances/${id}/streams`, { url, queue });
+
+/** What Play & save saved, and the Instance after it played. */
+export type Saved = {
+  instance: Instance;
+  /** How many Tracks are new to the Library; how many of a playlist's items couldn't be downloaded. */
+  added: number;
+  failed: number;
+  /** The Library Playlist a playlist link became, or null for one video. */
+  playlist: Playlist | null;
+  tracks: Track[];
+};
+
+/**
+ * Play & save: downloads a link (or a playlist's items) into the Library, then plays it now or adds
+ * it to the end of the Queue. A link already in the Library isn't downloaded again. Answers once
+ * everything is saved, which may take a long while for a playlist.
+ */
+export const downloadLink = (id: number, url: string, queue = false) =>
+  call<Saved>("POST", `/instances/${id}/downloads`, { url, queue });
+
+/** Saves the Stream the Instance plays now to the Library, from the Stream cache. */
+export const saveNowPlaying = (id: number) =>
+  call<{ track: Track; added: boolean }>("POST", `/instances/${id}/now-playing/save`);
 
 export const removeFromQueue = (id: number, item: number) =>
   call<Instance>("DELETE", `/instances/${id}/queue/${item}`);
@@ -412,10 +480,30 @@ export type FolderContents = {
   folder: Folder | null;
   /** The folders it is in, from the top down, for the breadcrumb. */
   ancestors: Folder[];
-  /** Its subfolders and its Tracks, each A–Z in natural order. */
+  /** Its subfolders, its Tracks and its Stations, each A–Z in natural order. */
   folders: Subfolder[];
   tracks: Track[];
+  stations: Station[];
 };
+
+/** A saved link to a live audio stream, such as internet radio. It is never downloaded. */
+export type Station = {
+  id: number;
+  name: string;
+  url: string;
+  folderId: number | null;
+  /** Who added it, null once that User is gone. */
+  addedBy: { id: number; username: string } | null;
+  createdAt: string;
+};
+
+/** Adds a Station for the http(s) link url to a folder (null: the top). */
+export const createStation = (name: string, url: string, folderId: number | null) =>
+  call<Station>("POST", "/stations", { name, url, folderId });
+
+/** Renames a Station, changes its link, or moves it to a folder (null: the top). */
+export const editStation = (id: number, edit: Partial<{ name: string; url: string; folderId: number | null }>) =>
+  call<Station>("PATCH", `/stations/${id}`, edit);
 
 /** What a folder holds, or the top of the Library for null; 404 for a missing folder. */
 export const folderContents = (id: number | null) =>
@@ -449,40 +537,42 @@ export const createFolder = (name: string, parentId: number | null, reuse = fals
 export const editFolder = (id: number, edit: Partial<{ name: string; parentId: number | null }>) =>
   call<Folder>("PATCH", `/folders/${id}`, edit);
 
-/** Folders and Tracks, by ID, for an operation on several at once. */
-export type LibraryItems = { folderIds: number[]; trackIds: number[] };
+/** Folders, Tracks and Stations, by ID, for an operation on several at once. */
+export type LibraryItems = { folderIds: number[]; trackIds: number[]; stationIds?: number[] };
 
-/** Folders and Tracks a bulk move moved, each with the folder it was in (null: the top). */
+/** Folders, Tracks and Stations a bulk move moved, each with the folder it was in (null: the top). */
 export type MovedItems = {
   folders: { id: number; from: number | null }[];
   tracks: { id: number; from: number | null }[];
+  stations: { id: number; from: number | null }[];
 };
 
 /**
- * Moves folders and Tracks into target (null: the top), all or nothing.
- * Items inside a listed folder stay inside it.
+ * Moves folders, Tracks and Stations into target (null: the top), all or
+ * nothing. Items inside a listed folder stay inside it.
  */
-export const moveItems = ({ folderIds, trackIds }: LibraryItems, target: number | null) =>
-  call<MovedItems>("POST", "/library/move", { folderIds, trackIds, target });
+export const moveItems = ({ folderIds, trackIds, stationIds = [] }: LibraryItems, target: number | null) =>
+  call<MovedItems>("POST", "/library/move", { folderIds, trackIds, stationIds, target });
 
-/** What a delete would take away, and the Tracks that stop it. */
+/** What a delete would take away, and the Tracks and Stations that stop it. */
 export type DeletionSummary = {
-  /** How many folders and Tracks would go, everything inside the folders included. */
+  /** How many folders, Tracks and Stations would go, everything inside the folders included. */
   folders: number;
   tracks: number;
+  stations: number;
   /** The first 10 names listed, without those inside a listed folder. */
   names: string[];
-  /** Tracks the User may not delete: while there are any, nothing is deleted. */
-  blockers: { id: number; title: string }[];
+  /** Tracks and Stations the User may not delete: while there are any, nothing is deleted. */
+  blockers: { id: number; title: string; station?: boolean }[];
 };
 
-/** What deleting folders, with everything inside them, and Tracks would take away. */
-export const previewDelete = ({ folderIds, trackIds }: LibraryItems) =>
-  call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, dryRun: true });
+/** What deleting folders, with everything inside them, Tracks and Stations would take away. */
+export const previewDelete = ({ folderIds, trackIds, stationIds = [] }: LibraryItems) =>
+  call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, stationIds, dryRun: true });
 
-/** Deletes folders, with everything inside them, and Tracks, all or nothing. */
-export const deleteItems = ({ folderIds, trackIds }: LibraryItems) =>
-  call<void>("POST", "/library/delete", { folderIds, trackIds });
+/** Deletes folders, with everything inside them, Tracks and Stations, all or nothing. */
+export const deleteItems = ({ folderIds, trackIds, stationIds = [] }: LibraryItems) =>
+  call<void>("POST", "/library/delete", { folderIds, trackIds, stationIds });
 
 /** A Playlist in the Library. */
 export type Playlist = {
@@ -494,6 +584,8 @@ export type Playlist = {
   /** How many Tracks it has, and how long they last together. */
   length: number;
   durationMs: number;
+  /** The playlist link it was downloaded from, which Refresh fetches new items from; null if none. */
+  sourceUrl: string | null;
 };
 
 /** A Playlist with its Tracks, in order; a Track may appear more than once. */
@@ -520,6 +612,10 @@ export const addToPlaylist = (id: number, items: PlaylistItems) =>
   call<PlaylistDetail>("POST", `/playlists/${id}/tracks`, items);
 
 export const deletePlaylist = (id: number) => call<void>("DELETE", `/playlists/${id}`);
+
+/** Fetches the items of a Playlist's link that it doesn't hold yet and adds them to its end. */
+export const refreshPlaylist = (id: number) =>
+  call<Playlist & { added: number; failed: number }>("POST", `/playlists/${id}/refresh`);
 
 /** A Permission of the catalogue. */
 export type PermissionInfo = {
@@ -572,6 +668,126 @@ export const setOwner = (id: number, owner: boolean) =>
 
 export const deleteUser = (id: number) => call<void>("DELETE", `/users/${id}`);
 
+/** A one-time link's token and when it stops working. */
+export type TokenLink = { token: string; expiresAt: string };
+
+/** Issues a one-time password-reset link for a User, to pass on by hand. */
+export const issuePasswordReset = (userId: number) =>
+  call<TokenLink>("POST", `/users/${userId}/password-reset`);
+
+/** An invite not yet used. token is set only in the answer that creates a link invite. */
+export type Invite = {
+  id: number;
+  token?: string;
+  email: string | null;
+  createdAt: string;
+  expiresAt: string;
+};
+
+export const listInvites = () => call<Invite[]>("GET", "/invites");
+
+/** Invites by link, or by email to email when the Host can send email. */
+export const createInvite = (email?: string) => call<Invite>("POST", "/invites", email ? { email } : {});
+
+export const revokeInvite = (id: number) => call<void>("DELETE", `/invites/${id}`);
+
+/** Creates a User from an invite and signs them in. */
+export const acceptInvite = (token: string, username: string, password: string) =>
+  call<Session>("POST", "/invites/accept", { token, username, password });
+
+/** Sets a new password with a reset link's token and signs in. */
+export const resetPassword = (token: string, password: string) =>
+  call<Session>("POST", "/password-reset", { token, password });
+
+/** Asks for a reset link by email; login is a username or confirmed address. */
+export const emailPasswordReset = (login: string) =>
+  call<void>("POST", "/password-reset/email", { login });
+
+/** Sends a confirmation link to a new address for the signed-in User. */
+export const setEmail = (email: string) => call<void>("PUT", "/session/email", { email });
+
+export const removeEmail = () => call<void>("DELETE", "/session/email");
+
+export const confirmEmail = (token: string) => call<void>("POST", "/email/confirm", { token });
+
+export type SmtpSecurity = "starttls" | "tls";
+
+/** The Host's SMTP settings. The password never leaves the Host. */
+export type Smtp = {
+  host: string;
+  port: number;
+  security: SmtpSecurity;
+  username: string;
+  passwordSet: boolean;
+  from: string;
+  /** Whether an Owner saved them; unset when they come from the environment. */
+  saved: boolean;
+};
+
+export const getSmtp = () => call<Smtp>("GET", "/settings/smtp");
+
+/** How long, and how much, the Stream cache keeps the audio of links played as Streams. */
+export type StreamCacheLimits = { maxAgeDays: number; maxGB: number };
+
+export const getStreamCache = () => call<StreamCacheLimits>("GET", "/settings/stream-cache");
+
+export const saveStreamCache = (l: StreamCacheLimits) =>
+  call<StreamCacheLimits>("PUT", "/settings/stream-cache", l);
+
+/** Host settings for saving links: how many items of a playlist link are saved. */
+export type LinkSettings = { playlistMax: number };
+
+export const getLinkSettings = () => call<LinkSettings>("GET", "/settings/links");
+
+export const saveLinkSettings = (s: LinkSettings) => call<LinkSettings>("PUT", "/settings/links", s);
+
+/** Whether YouTube cookies are set for yt-dlp; once saved, they are never shown again. */
+export const getYtDlpCookies = () => call<{ set: boolean }>("GET", "/settings/ytdlp/cookies");
+
+export const saveYtDlpCookies = (cookies: string) =>
+  call<{ set: boolean }>("PUT", "/settings/ytdlp/cookies", { cookies });
+
+export const removeYtDlpCookies = () => call<{ set: boolean }>("DELETE", "/settings/ytdlp/cookies");
+
+/** Saves the SMTP settings; password undefined keeps the saved one. */
+export const saveSmtp = (s: Omit<Smtp, "passwordSet" | "saved"> & { password?: string }) =>
+  call<Smtp>("PUT", "/settings/smtp", s);
+
+export const removeSmtp = () => call<void>("DELETE", "/settings/smtp");
+
+export const sendTestMail = (to: string) => call<void>("POST", "/settings/smtp/test", { to });
+
+export type YtDlpChannel = "stable" | "nightly";
+
+/** How a yt-dlp update ended. */
+export type YtDlpOutcome = "updated" | "up_to_date" | "rolled_back" | "not_tested" | "failed";
+
+/** What one yt-dlp update did; to is the version it installed, if any. */
+export type YtDlpUpdate = {
+  at: string;
+  channel: YtDlpChannel;
+  outcome: YtDlpOutcome;
+  from: string;
+  to?: string;
+  message: string;
+};
+
+/** yt-dlp's daily self-update, as Owners see and set it. */
+export type YtDlp = {
+  /** The yt-dlp in use; "" if it doesn't run. */
+  version: string;
+  channel: YtDlpChannel;
+  /** The Egress the update's check runs through; null if none is picked. */
+  egressId: number | null;
+  /** The last update; null before the first. */
+  lastUpdate: YtDlpUpdate | null;
+};
+
+export const getYtDlp = () => call<YtDlp>("GET", "/settings/ytdlp");
+
+export const saveYtDlp = (s: { channel: YtDlpChannel; egressId: number | null }) =>
+  call<YtDlp>("PUT", "/settings/ytdlp", s);
+
 /** A named set of Permissions. Shipped Roles can be edited but not deleted. */
 export type Role = { id: number; name: string; shipped: boolean; permissions: string[] };
 
@@ -599,3 +815,140 @@ export const listGrants = () => call<Grant[]>("GET", "/grants");
 export const createGrant = (g: Omit<Grant, "id">) => call<Grant>("POST", "/grants", g);
 
 export const deleteGrant = (id: number) => call<void>("DELETE", `/grants/${id}`);
+
+/** One thing someone did, from the activity log. */
+export type ActivityEntry = {
+  id: number;
+  at: string;
+  /** Null for someone who isn't a User, such as a Guest in chat, or no longer is. */
+  userId: number | null;
+  /** Who did it, as they were called then. */
+  actor: string;
+  action: string;
+  subject: string;
+  /** The Instance it was done on, or "". */
+  instance: string;
+};
+
+/** A page of the activity log, newest first, and how many days entries are kept. */
+export type ActivityPage = { entries: ActivityEntry[]; retentionDays: number };
+
+/** The newest entries, or with before those older than that entry. */
+export const getActivity = (before?: number) =>
+  call<ActivityPage>("GET", before === undefined ? "/activity" : `/activity?before=${before}`);
+
+/** The activity log's Host settings: how many days entries are kept. */
+export type ActivitySettings = { retentionDays: number };
+
+export const getActivitySettings = () => call<ActivitySettings>("GET", "/settings/activity");
+
+/** Sets how many days the activity log keeps entries (needs Host settings); older ones go at once. */
+export const saveActivitySettings = (s: ActivitySettings) => call<ActivitySettings>("PUT", "/settings/activity", s);
+
+/** A residential Egress: yt-dlp traffic leaves through its home connection. */
+export type Egress = {
+  id: number;
+  name: string;
+  /** The User who paired it, and owns it. */
+  owner: { id: number; username: string };
+  connected: boolean;
+  /** When its tunnel was last up; null if it never connected. */
+  lastSeenAt: string | null;
+  bytesUp: number;
+  bytesDown: number;
+  /** A paused Egress carries no new job. */
+  paused: boolean;
+  createdAt: string;
+  /** Set for someone else's Egress shared with the caller: they may use and test it. */
+  sharedWithYou: boolean;
+};
+
+/** An Egress shared with one User; a null quota (per day) is unlimited. */
+export type EgressShare = {
+  user: { id: number; username: string };
+  maxDownloads: number | null;
+  maxMB: number | null;
+  createdAt: string;
+};
+
+/** One yt-dlp job through an Egress; userId is null for a Host job. */
+export type EgressUse = {
+  userId: number | null;
+  who: string;
+  url: string;
+  at: string;
+  bytes: number;
+};
+
+/** A one-time token that pairs a new Egress. */
+export type EgressPairing = { token: string; expiresAt: string };
+
+/** What the Test button's yt-dlp check through an Egress found. */
+export type EgressCheck = { ok: boolean; message: string; durationMs: number };
+
+/** The caller's Egresses and those shared with them; an Owner gets every one. */
+export const listEgresses = () => call<Egress[]>("GET", "/egresses");
+
+export const createEgressPairing = (name: string) =>
+  call<EgressPairing>("POST", "/egresses/pairings", { name });
+
+export const revokeEgress = (id: number) => call<void>("DELETE", `/egresses/${id}`);
+
+export const testEgress = (id: number) => call<EgressCheck>("POST", `/egresses/${id}/test`);
+
+/** Pauses or resumes an Egress (its owner, or any Owner). */
+export const setEgressPaused = (id: number, paused: boolean) =>
+  call<Egress>("PATCH", `/egresses/${id}`, { paused });
+
+export const listEgressShares = (id: number) => call<EgressShare[]>("GET", `/egresses/${id}/shares`);
+
+/** Shares the caller's Egress with a User, or changes that share's quota; 0 is unlimited. */
+export const shareEgress = (id: number, username: string, maxDownloads: number, maxMB: number) =>
+  call<EgressShare>("POST", `/egresses/${id}/shares`, { username, maxDownloads, maxMB });
+
+export const unshareEgress = (id: number, userId: number) =>
+  call<void>("DELETE", `/egresses/${id}/shares/${userId}`);
+
+/** The Egress's usage log of the last 30 days, newest first. */
+export const listEgressUses = (id: number) => call<EgressUse[]>("GET", `/egresses/${id}/uses`);
+
+/** A SinusBot import run, as the importer's JSON report has it. */
+export type ImportReport = {
+  source: string;
+  dataDir: string;
+  botId: string;
+  at: string;
+  dryRun: boolean;
+  /** The Owner who ran it. */
+  owner: string;
+  /**
+   * Per kind ("folder", "track", "station", "stream", "sound", "playlist",
+   * "playlist entry", "url"), per action.
+   */
+  counts: Record<string, Record<string, number>>;
+  items: {
+    kind: string;
+    sinusbotId: string;
+    id?: number;
+    name: string;
+    action: string;
+    note?: string;
+  }[];
+  skipped: { kind: string; sinusbotId: string; name: string; reason: string }[];
+  /** SinusBot's YouTube URL entries, played here as Streams: to save to the Library later. */
+  streams?: { sinusbotId: string; title: string; url: string }[];
+  rehashFailures: { blob: string; actual: string }[];
+  notes: string[];
+};
+
+export type LastImport = { report: ImportReport; markdown: string };
+
+/** The last SinusBot import's report, or null if none has run (Owners only). */
+export async function getLastImportReport(): Promise<LastImport | null> {
+  try {
+    return await call<LastImport>("GET", "/imports/sinusbot/last");
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}

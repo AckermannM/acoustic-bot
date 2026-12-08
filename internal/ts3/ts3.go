@@ -78,21 +78,40 @@ func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session,
 	if err != nil {
 		return nil, classify(err)
 	}
-	s := &session{c: c, done: make(chan struct{}), messages: make(chan voice.Message, messageBuffer), log: log}
+	s := &session{c: c, done: make(chan struct{}), messages: make(chan voice.Message, messageBuffer),
+		changes: make(chan struct{}, 1), log: log}
 	c.OnDisconnected(func(e client.DisconnectedEvent) { s.end(e.Err) })
 	c.OnTextMessage(s.heard)
+	c.OnViewChanged(func(client.ViewChangedEvent) { s.changed() })
+	voiceIn, err := c.NewVoiceReceiver(client.VoiceReceiverOptions{})
+	if err != nil {
+		return nil, err
+	}
+	listenCtx, stopListening := context.WithCancel(context.Background())
+	s.stopListening = func() {
+		stopListening()
+		_ = voiceIn.Close()
+	}
 	if err := c.Connect(ctx); err != nil {
 		// An attempt abandoned mid-handshake may already have a session
 		// on the server; say goodbye so it doesn't linger as a ghost.
 		s.disconnectAfterFailure()
+		s.stopListening()
 		return nil, classify(err)
 	}
 	// The channel is known only once the server has sent its view, not
 	// when the connection is ready: ChannelID reads 0 until then.
 	if err := c.WaitView(ctx); err != nil {
 		s.disconnectAfterFailure()
+		s.stopListening()
 		return nil, classify(err)
 	}
+	// The view holds the clients of the channels it subscribes to: all of
+	// them, so that Follow me sees its client wherever they go.
+	if err := c.SubscribeAllChannels(ctx); err != nil {
+		log.Warn("Instance couldn't subscribe to every channel; it sees only its own", "err", err)
+	}
+	go s.listen(listenCtx, voiceIn)
 	if err := s.joinConfigured(ctx, cfg); err != nil {
 		// Stay connected where the Voice server put us; the status
 		// shows it.
@@ -111,9 +130,55 @@ type session struct {
 	messages chan voice.Message
 	log      *slog.Logger
 
+	// changes has a value after the view or who talks changed.
+	changes chan struct{}
+	// stopListening stops tracking who talks.
+	stopListening func()
+
 	mu    sync.Mutex
 	err   error
 	ended bool
+	talk  talkers
+}
+
+func (s *session) Changes() <-chan struct{} { return s.changes }
+
+// changed signals a change, unless one already waits or the session ended.
+func (s *session) changed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return
+	}
+	select {
+	case s.changes <- struct{}{}:
+	default:
+	}
+}
+
+// Clients returns the other voice clients the view holds, with who talks.
+func (s *session) Clients() []voice.Client {
+	own := s.c.ClientID()
+	entries := s.c.View().Clients()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]voice.Client, 0, len(entries))
+	for _, e := range entries {
+		if e.ID == own || e.Type != teamspeak.ClientTypeVoice {
+			continue
+		}
+		c := voice.Client{
+			ID:        strconv.FormatUint(uint64(e.ID), 10),
+			Nickname:  e.Nickname,
+			ChannelID: strconv.FormatUint(uint64(e.ChannelID), 10),
+			Talking:   s.talk.talking(e.ID),
+		}
+		if e.UID != nil {
+			c.UID = string(*e.UID)
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 func (s *session) end(err error) {
@@ -125,6 +190,8 @@ func (s *session) end(err error) {
 	s.ended, s.err = true, classify(err)
 	close(s.done)
 	close(s.messages)
+	close(s.changes)
+	s.stopListening()
 }
 
 // heard passes on a private or channel message from someone else. It

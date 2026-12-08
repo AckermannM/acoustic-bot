@@ -1,23 +1,32 @@
 <script lang="ts">
-  // The Host's Users: create them, make them Owners, delete them. What a
-  // User may do comes from Grants, on the Roles & Grants page.
+  // The Host's Users: create or invite them, make them Owners, issue reset
+  // links, delete them. What a User may do comes from Grants, on the
+  // Roles & Grants page.
+  import { formatWhen } from "$lib/format";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import { toast } from "svelte-sonner";
   import {
+    createInvite,
     createUser,
     deleteUser,
+    issuePasswordReset,
     linkVoiceIdentity,
+    listInvites,
     listUsers,
+    revokeInvite,
     setOwner,
     unlinkVoiceIdentity,
+    type Invite,
     type Session,
     type User,
   } from "$lib/api";
+  import { tokenUrl } from "$lib/token-links";
 
-  let { session }: { session: Session } = $props();
+  let { session, emailEnabled }: { session: Session; emailEnabled: boolean } = $props();
   const owner = $derived(session.user.owner);
 
   let users = $state<User[] | null>(null);
@@ -27,9 +36,11 @@
 
   const show = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
+  let invites = $state<Invite[]>([]);
+
   async function refresh() {
     try {
-      users = await listUsers();
+      [users, invites] = await Promise.all([listUsers(), listInvites()]);
     } catch (e) {
       show(e);
     }
@@ -77,6 +88,49 @@
   }
 
   let confirmDialog = $state<ConfirmDialog>();
+
+  // A link just issued, to pass on by hand: an invite or a User's reset.
+  let issued = $state<{ what: string; url: string; expiresAt: string } | null>(null);
+  let inviteEmail = $state("");
+
+  const inviteByLink = () =>
+    act(async () => {
+      const inv = await createInvite();
+      issued = {
+        what: "Invite link",
+        url: tokenUrl(location.origin, "invite", inv.token ?? ""),
+        expiresAt: inv.expiresAt,
+      };
+    });
+
+  async function inviteByEmail(e: SubmitEvent) {
+    e.preventDefault();
+    await act(async () => {
+      await createInvite(inviteEmail);
+      toast.success(`Invite sent to ${inviteEmail}`);
+      inviteEmail = "";
+    });
+  }
+
+  const resetLink = (u: User) =>
+    act(async () => {
+      const link = await issuePasswordReset(u.id);
+      issued = {
+        what: `Password reset link for ${u.username}`,
+        url: tokenUrl(location.origin, "reset", link.token),
+        expiresAt: link.expiresAt,
+      };
+    });
+
+  async function copy(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Link copied");
+    } catch (e) {
+      show(e);
+    }
+  }
+
 </script>
 
 <section class="grid gap-4">
@@ -113,7 +167,68 @@
     </Card.Content>
   </Card.Root>
 
-  <div class="overflow-x-auto">
+  <Card.Root>
+    <Card.Header>
+      <Card.Title>Invite</Card.Title>
+      <Card.Description>
+        An invite lets one person choose their own username and password. It works once, for 7 days.
+      </Card.Description>
+    </Card.Header>
+    <Card.Content class="grid gap-4">
+      <div class="flex flex-wrap items-end gap-2">
+        <Button size="sm" variant="secondary" onclick={inviteByLink}>Create invite link</Button>
+        {#if emailEnabled}
+          <form class="flex flex-wrap items-end gap-2" onsubmit={inviteByEmail}>
+            <div class="grid gap-1">
+              <Label for="invite-email">or send one to</Label>
+              <Input id="invite-email" type="email" autocomplete="off" required bind:value={inviteEmail} />
+            </div>
+            <Button type="submit" size="sm">Send invite</Button>
+          </form>
+        {/if}
+      </div>
+      {#if invites.length > 0}
+        <ul class="grid gap-1 text-sm">
+          {#each invites as inv (inv.id)}
+            <li class="flex flex-wrap items-center gap-2">
+              <span>{inv.email ?? "Invite link"}</span>
+              <span class="text-muted-foreground">until {formatWhen(inv.expiresAt)}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                class="text-destructive"
+                aria-label="Revoke the invite {inv.email ?? inv.id}"
+                onclick={() => act(() => revokeInvite(inv.id))}
+              >
+                Revoke
+              </Button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </Card.Content>
+  </Card.Root>
+
+  {#if issued}
+    <Card.Root>
+      <Card.Header>
+        <Card.Title>{issued.what}</Card.Title>
+        <Card.Description>
+          Pass it on privately: whoever opens it gets in. It works once, until {formatWhen(issued.expiresAt)}, and
+          isn't shown again.
+        </Card.Description>
+      </Card.Header>
+      <Card.Content>
+        <div class="flex flex-wrap items-center gap-2">
+          <Input readonly class="w-auto min-w-64 flex-1 font-mono text-xs" value={issued.url} aria-label={issued.what} />
+          <Button size="sm" variant="secondary" onclick={() => issued && copy(issued.url)}>Copy</Button>
+          <Button size="sm" variant="ghost" onclick={() => (issued = null)}>Done</Button>
+        </div>
+      </Card.Content>
+    </Card.Root>
+  {/if}
+
+  <div class="relative overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-left text-muted-foreground">
         <tr>
@@ -171,6 +286,7 @@
             </td>
             <td class="py-1 text-right">
               {#if owner || !u.owner}
+                <Button size="sm" variant="ghost" onclick={() => resetLink(u)}>Reset link</Button>
                 <Button size="sm" variant="ghost" class="text-destructive" onclick={() => remove(u)}>
                   Delete
                 </Button>

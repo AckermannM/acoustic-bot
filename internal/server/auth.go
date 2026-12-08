@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/password"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -37,11 +37,22 @@ type need struct {
 	// onInstance checks perms on the Instance named by the path's {id},
 	// so Grants for that Instance count.
 	onInstance bool
+	// all asks for every one of perms, not any.
+	all bool
+	// owner asks for an Owner, whatever their Grants.
+	owner bool
+	// egress means the caller is an Egress, not a User: the handler
+	// checks its credential, and sessions don't count.
+	egress bool
 }
 
 var (
 	public   = need{}
 	signedIn = need{signedIn: true}
+	// ownerOnly is for what the PRD reserves to Owners, such as the SMTP
+	// settings and their credentials.
+	ownerOnly = need{signedIn: true, owner: true}
+	byEgress  = need{egress: true}
 )
 
 // requires asks for a session whose User holds any of ps on the Host.
@@ -53,20 +64,51 @@ func onInstance(ps ...access.Permission) need {
 	return need{signedIn: true, perms: ps, onInstance: true}
 }
 
+// onInstanceAll asks for a session whose User holds every one of ps on
+// the Instance the path's {id} names.
+func onInstanceAll(ps ...access.Permission) need {
+	return need{signedIn: true, perms: ps, onInstance: true, all: true}
+}
+
+// allows reports whether perms meet n's Permissions.
+func (n need) allows(perms access.Set) bool {
+	if len(n.perms) == 0 {
+		return true
+	}
+	if n.all {
+		return perms.HasAll(n.perms...)
+	}
+	return perms.HasAny(n.perms...)
+}
+
+// mayChange reports whether c may change something createdBy made, which
+// the "own" and "any" Permissions guard: any, or own for what c made.
+func (c *caller) mayChange(own, anyOf access.Permission, createdBy int64) bool {
+	return c.perms.MayChange(own, anyOf, createdBy, c.user.ID)
+}
+
 func (n need) String() string {
 	switch {
+	case n.owner:
+		return "Owner"
 	case len(n.perms) > 0:
 		names := make([]string, len(n.perms))
 		for i, p := range n.perms {
 			names[i] = string(p)
 		}
-		s := strings.Join(names, " or ")
+		sep := " or "
+		if n.all {
+			sep = " and "
+		}
+		s := strings.Join(names, sep)
 		if n.onInstance {
 			s += " on the Instance"
 		}
 		return s
 	case n.signedIn:
 		return "signed-in"
+	case n.egress:
+		return "egress"
 	default:
 		return "public"
 	}
@@ -129,6 +171,10 @@ func (a *api) guard(rt route) http.Handler {
 			internalError(w, r, "look up session", err)
 			return
 		}
+		if rt.need.owner && !c.user.Owner {
+			writeError(w, http.StatusForbidden, "Only an Owner may do this.")
+			return
+		}
 		perms := c.perms
 		if rt.need.onInstance {
 			// An unknown Instance is checked against the Host-wide
@@ -142,7 +188,7 @@ func (a *api) guard(rt route) http.Handler {
 				return
 			}
 		}
-		if len(rt.need.perms) > 0 && !slices.ContainsFunc(rt.need.perms, perms.Has) {
+		if !rt.need.allows(perms) {
 			writeError(w, http.StatusForbidden, "You lack the Permission "+rt.need.String()+".")
 			return
 		}
@@ -178,13 +224,32 @@ type sessionUser struct {
 type sessionInfo struct {
 	User        sessionUser         `json:"user"`
 	Permissions []access.Permission `json:"permissions"`
+	// Email is the User's confirmed address, PendingEmail one waiting for
+	// its confirmation link; nil for none.
+	Email        *string `json:"email"`
+	PendingEmail *string `json:"pendingEmail"`
 }
 
-func newSessionInfo(c *caller) sessionInfo {
-	return sessionInfo{
-		User:        sessionUser{ID: c.user.ID, Username: c.user.Username, Owner: c.user.Owner},
-		Permissions: c.perms.List(),
+// sessionInfo is what the web UI learns about the signed-in caller.
+func (a *api) sessionInfo(ctx context.Context, c *caller) (sessionInfo, error) {
+	e, err := a.o.Store.UserEmail(ctx, c.user.ID, time.Now())
+	if err != nil {
+		return sessionInfo{}, err
 	}
+	return sessionInfo{
+		User:         sessionUser{ID: c.user.ID, Username: c.user.Username, Owner: c.user.Owner},
+		Permissions:  c.perms.List(),
+		Email:        nonEmpty(e.Address),
+		PendingEmail: nonEmpty(e.Pending),
+	}, nil
+}
+
+// nonEmpty returns a pointer to s, or nil for "".
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func (a *api) setupStatus(w http.ResponseWriter, r *http.Request, _ *caller) {
@@ -253,11 +318,22 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request, _ *caller) {
 		writeError(w, http.StatusUnauthorized, "Wrong username or password.")
 		return
 	}
-	a.startSession(w, r, u, http.StatusOK)
+	if a.startSession(w, r, u, http.StatusOK) {
+		a.record(r, u, activity.SignedIn, "", "")
+	}
 }
 
-func (a *api) session(w http.ResponseWriter, _ *http.Request, c *caller) {
-	writeJSON(w, http.StatusOK, newSessionInfo(c))
+func (a *api) session(w http.ResponseWriter, r *http.Request, c *caller) {
+	a.writeSession(w, r, c, http.StatusOK)
+}
+
+func (a *api) writeSession(w http.ResponseWriter, r *http.Request, c *caller, status int) {
+	info, err := a.sessionInfo(r.Context(), c)
+	if err != nil {
+		internalError(w, r, "look up session", err)
+		return
+	}
+	writeJSON(w, status, info)
 }
 
 // signOut ends the caller's session, if any, and clears the cookie. It is
@@ -273,20 +349,23 @@ func (a *api) signOut(w http.ResponseWriter, r *http.Request, _ *caller) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *api) startSession(w http.ResponseWriter, r *http.Request, u store.User, status int) {
+// startSession signs u in and answers with status, reporting whether it
+// did.
+func (a *api) startSession(w http.ResponseWriter, r *http.Request, u store.User, status int) bool {
 	now := time.Now()
 	token, err := a.o.Store.CreateSession(r.Context(), u.ID, now, now.Add(sessionLifetime))
 	if err != nil {
 		internalError(w, r, "create session", err)
-		return
+		return false
 	}
 	c, err := a.callerFor(r.Context(), u)
 	if err != nil {
 		internalError(w, r, "look up Permissions", err)
-		return
+		return false
 	}
 	setSessionCookie(w, r, token, int(sessionLifetime/time.Second))
-	writeJSON(w, status, newSessionInfo(c))
+	a.writeSession(w, r, c, status)
+	return true
 }
 
 // setSessionCookie sets the session cookie, or clears it for maxAge < 0.
@@ -311,11 +390,16 @@ func newCredentials(w http.ResponseWriter, r *http.Request, creds credentials) (
 		writeError(w, http.StatusBadRequest, "A username is 1 to 32 letters, digits, dots, dashes or underscores.")
 		return "", false
 	}
-	if len(creds.Password) < minPasswordLen {
+	return newPassword(w, r, creds.Password)
+}
+
+// newPassword checks a new password and hashes it, or answers 400.
+func newPassword(w http.ResponseWriter, r *http.Request, pw string) (hash string, ok bool) {
+	if len(pw) < minPasswordLen {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("A password has at least %d characters.", minPasswordLen))
 		return "", false
 	}
-	hash, err := password.Hash(creds.Password)
+	hash, err := password.Hash(pw)
 	if err != nil {
 		internalError(w, r, "hash password", err)
 		return "", false

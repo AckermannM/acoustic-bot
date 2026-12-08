@@ -51,9 +51,23 @@ type instanceInfo struct {
 	Shuffle bool             `json:"shuffle"`
 	// IdleSource plays when it has nothing to play, StartupSource when it
 	// connects; null for nothing.
-	IdleSource    *sourceRef      `json:"idleSource"`
-	StartupSource *sourceRef      `json:"startupSource"`
-	Status        instance.Status `json:"status"`
+	IdleSource    *sourceRef `json:"idleSource"`
+	StartupSource *sourceRef `json:"startupSource"`
+	// TalkDuckVolume and SoundDuckVolume are the volumes music plays at
+	// while others talk and while a Sound plays, in percent of its volume.
+	TalkDuckVolume  int `json:"talkDuckVolume"`
+	SoundDuckVolume int `json:"soundDuckVolume"`
+	// AloneMode is what it does while alone in its channel: "off", "mute"
+	// or "stop".
+	AloneMode store.AloneMode `json:"aloneMode"`
+	// FollowUID is the Voice identity whose channel it follows; "" for
+	// nobody.
+	FollowUID string `json:"followUid"`
+	// RememberChannel makes a channel it is moved to its channel.
+	RememberChannel bool `json:"rememberChannel"`
+	// ReturnAfterKick makes it reconnect after a server kick.
+	ReturnAfterKick bool            `json:"returnAfterKick"`
+	Status          instance.Status `json:"status"`
 	// Permissions are what the caller may do on this Instance.
 	Permissions []access.Permission `json:"permissions"`
 }
@@ -82,6 +96,12 @@ func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 		Shuffle:                 in.Shuffle,
 		IdleSource:              newSourceRef(in.Settings.IdleSource),
 		StartupSource:           newSourceRef(in.Settings.StartupSource),
+		TalkDuckVolume:          in.Settings.TalkDuckVolume,
+		SoundDuckVolume:         in.Settings.SoundDuckVolume,
+		AloneMode:               in.Settings.AloneMode,
+		FollowUID:               in.Settings.FollowUID,
+		RememberChannel:         in.Settings.RememberChannel,
+		ReturnAfterKick:         in.Settings.ReturnAfterKick,
 		Status:                  st,
 		Permissions:             c.on(in).List(),
 	}
@@ -104,6 +124,13 @@ type instanceEdit struct {
 
 	IdleSource    optionalSource `json:"idleSource"`
 	StartupSource optionalSource `json:"startupSource"`
+
+	TalkDuckVolume  *int             `json:"talkDuckVolume"`
+	SoundDuckVolume *int             `json:"soundDuckVolume"`
+	AloneMode       *store.AloneMode `json:"aloneMode"`
+	FollowUID       *string          `json:"followUid"`
+	RememberChannel *bool            `json:"rememberChannel"`
+	ReturnAfterKick *bool            `json:"returnAfterKick"`
 }
 
 func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
@@ -119,16 +146,33 @@ func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
 		{e.ChannelID, &set.ChannelID},
 		{e.ChannelPassword, &set.ChannelPassword},
 		{e.CommandPrefix, &set.CommandPrefix},
+		{e.FollowUID, &set.FollowUID},
 	} {
 		if f.src != nil {
 			*f.dst = *f.src
 		}
 	}
-	if e.NowPlayingInChat != nil {
-		set.NowPlayingInChat = *e.NowPlayingInChat
+	for _, f := range []struct {
+		src *bool
+		dst *bool
+	}{
+		{e.NowPlayingInChat, &set.NowPlayingInChat},
+		{e.NowPlayingInDescription, &set.NowPlayingInDescription},
+		{e.RememberChannel, &set.RememberChannel},
+		{e.ReturnAfterKick, &set.ReturnAfterKick},
+	} {
+		if f.src != nil {
+			*f.dst = *f.src
+		}
 	}
-	if e.NowPlayingInDescription != nil {
-		set.NowPlayingInDescription = *e.NowPlayingInDescription
+	if e.TalkDuckVolume != nil {
+		set.TalkDuckVolume = *e.TalkDuckVolume
+	}
+	if e.SoundDuckVolume != nil {
+		set.SoundDuckVolume = *e.SoundDuckVolume
+	}
+	if e.AloneMode != nil {
+		set.AloneMode = *e.AloneMode
 	}
 	if e.IdleSource.set {
 		set.IdleSource = e.IdleSource.src
@@ -141,7 +185,17 @@ func (e instanceEdit) apply(set store.InstanceSettings) store.InstanceSettings {
 	set.ServerAddress = strings.TrimSpace(set.ServerAddress)
 	set.Channel = strings.Trim(strings.TrimSpace(set.Channel), "/")
 	set.ChannelID = strings.TrimSpace(set.ChannelID)
+	set.FollowUID = strings.TrimSpace(set.FollowUID)
 	return set
+}
+
+// newInstanceSettings are a new Instance's settings before the request's.
+var newInstanceSettings = store.InstanceSettings{
+	CommandPrefix:   DefaultCommandPrefix,
+	TalkDuckVolume:  store.DefaultTalkDuckVolume,
+	SoundDuckVolume: store.DefaultSoundDuckVolume,
+	AloneMode:       store.AloneOff,
+	ReturnAfterKick: true,
 }
 
 // DefaultCommandPrefix starts chat commands on a new Instance.
@@ -171,6 +225,12 @@ func validateInstance(set store.InstanceSettings) string {
 		return fmt.Sprintf("A command prefix is 1 to %d characters, without spaces.", maxPrefixLen)
 	case len(set.Channel) > 255 || len(set.ServerPassword) > 255 || len(set.ChannelPassword) > 255:
 		return "A channel or password is at most 255 bytes."
+	case set.TalkDuckVolume < 0 || set.TalkDuckVolume > 100 || set.SoundDuckVolume < 0 || set.SoundDuckVolume > 100:
+		return "A duck volume is 0 to 100."
+	case !set.AloneMode.Valid():
+		return `Alone mode is "off", "mute" or "stop".`
+	case len(set.FollowUID) > 255:
+		return "The Voice identity to follow is at most 255 bytes."
 	}
 	return ""
 }
@@ -303,7 +363,7 @@ func (a *api) createInstance(w http.ResponseWriter, r *http.Request, c *caller) 
 	if !ok {
 		return
 	}
-	set := e.apply(store.InstanceSettings{CommandPrefix: DefaultCommandPrefix})
+	set := e.apply(newInstanceSettings)
 	if msg := validateInstance(set); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
@@ -356,6 +416,7 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	in.Settings = set
 	a.o.Instances.Reconfigure(in.ID, instance.Config(in))
+	a.o.Instances.SetBehaviour(in.ID, instance.BehaviourOf(in.Settings))
 	a.o.Instances.Changed(in.ID)
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }

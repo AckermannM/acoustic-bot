@@ -104,7 +104,7 @@
     e.preventDefault();
     const m = moving;
     if (!m || creatingIn !== null) return;
-    if (await move({ folderIds: m.folderIds, trackIds: m.trackIds, target: parentOf(m.to) })) moving = null;
+    if (await move({ folderIds: m.folderIds, trackIds: m.trackIds, stationIds: m.stationIds, target: parentOf(m.to) })) moving = null;
   }
 </script>
 

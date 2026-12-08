@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Confirming every delete in the Library, of one Track or folder or of a
-  // selection: the Host's dry run says how much goes, names some of it, and
-  // names the Tracks the User may not delete, which keep Delete disabled.
+  // Confirming every delete in the Library, of one Track, Station or folder
+  // or of a selection: the Host's dry run says how much goes, names some of
+  // it, and names the Tracks and Stations the User may not delete, which
+  // keep Delete disabled.
   import { deleteItems, listPlaylists, previewDelete, type DeletionSummary, type LibraryItems, type Playlist } from "$lib/api";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
@@ -13,7 +14,7 @@
     onDeleted: (deleted: LibraryItems) => void;
   } = $props();
 
-  type Pending = LibraryItems & {
+  type Pending = Required<LibraryItems> & {
     summary: DeletionSummary | null;
     /** The Playlists a single Track leaves. */
     playlists: Playlist[];
@@ -27,16 +28,17 @@
   /** Counts the dialogs opened, so an answer for one closed since is dropped. */
   let opened = 0;
 
-  /** Opens the dialog for folders and Tracks, asking the Host what would go. */
-  export async function start({ folderIds, trackIds }: LibraryItems) {
+  /** Opens the dialog for folders, Tracks and Stations, asking the Host what would go. */
+  export async function start({ folderIds, trackIds, stationIds = [] }: LibraryItems) {
     // pending holds a proxy of what it is given, never the same object, so
     // the dialog is told apart by its number.
     const run = ++opened;
-    pending = { folderIds, trackIds, summary: null, playlists: [], error: null, busy: false };
+    pending = { folderIds, trackIds, stationIds, summary: null, playlists: [], error: null, busy: false };
     try {
+      const single = folderIds.length === 0 && stationIds.length === 0 && trackIds.length === 1;
       const [summary, playlists] = await Promise.all([
-        previewDelete({ folderIds, trackIds }),
-        folderIds.length === 0 && trackIds.length === 1 ? listPlaylists(trackIds[0]) : Promise.resolve([]),
+        previewDelete({ folderIds, trackIds, stationIds }),
+        single ? listPlaylists(trackIds[0]) : Promise.resolve([]),
       ]);
       if (run === opened && pending) [pending.summary, pending.playlists] = [summary, playlists];
     } catch (e) {
@@ -46,10 +48,14 @@
 
   const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
-  /** What would go, as words: "2 folders and 14 Tracks". */
+  /** What would go, as words: "2 folders, 14 Tracks and 1 Station". */
   function amount(s: DeletionSummary) {
-    const parts = [s.folders > 0 && count(s.folders, "folder", "folders"), (s.tracks > 0 || s.folders === 0) && count(s.tracks, "Track", "Tracks")];
-    return parts.filter(Boolean).join(" and ");
+    const parts = [
+      s.folders > 0 && count(s.folders, "folder", "folders"),
+      (s.tracks > 0 || s.folders + s.stations === 0) && count(s.tracks, "Track", "Tracks"),
+      s.stations > 0 && count(s.stations, "Station", "Stations"),
+    ].filter(Boolean);
+    return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join("");
   }
 
   async function confirm() {
@@ -59,14 +65,14 @@
     try {
       await deleteItems(p);
       pending = null;
-      onDeleted({ folderIds: p.folderIds, trackIds: p.trackIds });
+      onDeleted({ folderIds: p.folderIds, trackIds: p.trackIds, stationIds: p.stationIds });
     } catch (e) {
       p.error = message(e);
       p.busy = false;
     }
   }
 
-  const listed = $derived(pending ? pending.folderIds.length + pending.trackIds.length : 0);
+  const listed = $derived(pending ? pending.folderIds.length + pending.trackIds.length + pending.stationIds.length : 0);
 </script>
 
 <Dialog.Root open={pending !== null} onOpenChange={(o) => !o && (pending = null)}>
@@ -77,8 +83,8 @@
           {pending.summary ? `Delete ${amount(pending.summary)}?` : "Delete…"}
         </Dialog.Title>
         <Dialog.Description>
-          This can't be undone. Folders go with everything inside them, and deleted Tracks leave every Queue and
-          Playlist.
+          This can't be undone. Folders go with everything inside them, deleted Tracks leave every Queue and
+          Playlist, and deleted Stations leave every Queue.
         </Dialog.Description>
       </Dialog.Header>
 
@@ -101,11 +107,11 @@
         {#if s.blockers.length > 0}
           <div class="grid gap-1 rounded-md border border-destructive/50 px-3 py-2 text-sm" role="alert">
             <p>
-              You may delete only Tracks you added. Nothing is deleted while
-              {s.blockers.length === 1 ? "this Track is" : `these ${s.blockers.length} Tracks are`} in it:
+              You may delete only Tracks and Stations you added. Nothing is deleted while
+              {s.blockers.length === 1 ? "this one is" : `these ${s.blockers.length} are`} in it:
             </p>
             <ul class="text-muted-foreground">
-              {#each s.blockers.slice(0, 10) as b (b.id)}
+              {#each s.blockers.slice(0, 10) as b (`${b.station ? "s" : "t"}${b.id}`)}
                 <li class="truncate">{b.title}</li>
               {/each}
               {#if s.blockers.length > 10}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -97,6 +98,11 @@ func (a *api) editUser(w http.ResponseWriter, r *http.Request, c *caller) {
 		}
 		u.Owner = *e.Owner
 		slog.InfoContext(r.Context(), "Owner changed", "user_id", u.ID, "owner", u.Owner, "by", c.user.ID)
+		action := activity.OwnerUnmade
+		if u.Owner {
+			action = activity.OwnerMade
+		}
+		a.record(r, c.user, action, u.Username, "")
 	}
 	writeJSON(w, http.StatusOK, newUserInfo(u))
 }

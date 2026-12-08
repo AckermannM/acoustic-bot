@@ -11,18 +11,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
 // maxUploadBytes bounds one upload request, all its files together.
 const maxUploadBytes = 2 << 30
-
-// maxTagRunes bounds a title, artist or album taken from a file.
-const maxTagRunes = 255
 
 // trackInfo is a Track as the API shows it: metadata only. No route
 // returns a Track's audio (PRD 3.1).
@@ -137,6 +135,7 @@ func (a *api) uploadTracks(w http.ResponseWriter, r *http.Request, c *caller) {
 		}
 		if !duplicate {
 			status = http.StatusCreated
+			a.record(r, c.user, activity.TrackAdded, trackName(t), "")
 		}
 		out = append(out, uploaded{trackInfo: newTrackInfo(t), Duplicate: duplicate})
 	}
@@ -169,14 +168,14 @@ func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, folder
 		return store.Track{}, false, false
 	}
 	meta := store.TrackMeta{
-		Title:    tag(info.Title),
-		Artist:   tag(info.Artist),
-		Album:    tag(info.Album),
+		Title:    store.CleanTag(info.Title),
+		Artist:   store.CleanTag(info.Artist),
+		Album:    store.CleanTag(info.Album),
 		Duration: info.Duration,
 		HasCover: info.HasCover,
 	}
 	if meta.Title == "" {
-		meta.Title = tag(strings.TrimSuffix(name, filepath.Ext(name)))
+		meta.Title = store.CleanTag(strings.TrimSuffix(name, filepath.Ext(name)))
 	}
 	if meta.Title == "" {
 		meta.Title = "Untitled"
@@ -184,8 +183,8 @@ func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, folder
 	// A delete mustn't remove the blob between its commit and the
 	// Track that uses it, and two uploads of one file into one folder
 	// mustn't both find no duplicate.
-	a.blobMu.Lock()
-	defer a.blobMu.Unlock()
+	a.o.Blobs.Lock()
+	defer a.o.Blobs.Unlock()
 	t, err = a.o.Store.TrackOnBlobIn(r.Context(), staged.Hash, folder)
 	if err == nil {
 		staged.Discard()
@@ -222,16 +221,6 @@ func baseName(name string) string {
 	return name
 }
 
-// tag cleans up a piece of metadata from a file: valid UTF-8, trimmed and
-// not overly long.
-func tag(s string) string {
-	s = strings.TrimSpace(strings.ToValidUTF8(s, "�"))
-	if utf8.RuneCountInString(s) > maxTagRunes {
-		s = string([]rune(s)[:maxTagRunes])
-	}
-	return s
-}
-
 func uploadError(w http.ResponseWriter, r *http.Request, err error) {
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("An upload is at most %d GiB.", maxUploadBytes>>30))
@@ -261,12 +250,6 @@ func (a *api) trackFromPath(w http.ResponseWriter, r *http.Request) (store.Track
 	return t, true
 }
 
-// mayChange reports whether the caller may change t with the "own" or the
-// "any" Permission.
-func mayChange(c *caller, t store.Track, own, anyTrack access.Permission) bool {
-	return c.perms.Has(anyTrack) || (c.perms.Has(own) && t.AddedBy != 0 && t.AddedBy == c.user.ID)
-}
-
 type trackEdit struct {
 	Title    *string    `json:"title"`
 	Artist   *string    `json:"artist"`
@@ -287,7 +270,7 @@ func (a *api) editTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	retag := e.Title != nil || e.Artist != nil || e.Album != nil
-	if retag && !mayChange(c, t, access.LibraryEditOwn, access.LibraryEditAny) {
+	if retag && !c.mayChange(access.LibraryEditOwn, access.LibraryEditAny, t.AddedBy) {
 		writeError(w, http.StatusForbidden, "You may edit only Tracks you added.")
 		return
 	}
@@ -343,6 +326,7 @@ func (a *api) editTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "Track edited", "track_id", t.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.TrackEdited, trackName(t), "")
 	writeJSON(w, http.StatusOK, newTrackInfo(t))
 }
 
@@ -353,12 +337,16 @@ func (a *api) deleteTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
-	if !mayChange(c, t, access.LibraryDeleteOwn, access.LibraryDeleteAny) {
+	if !c.mayChange(access.LibraryDeleteOwn, access.LibraryDeleteAny, t.AddedBy) {
 		writeError(w, http.StatusForbidden, "You may delete only Tracks you added.")
 		return
 	}
 	a.deleteLibraryItems(w, r, c, store.Items{Tracks: []int64{t.ID}}, false, "No such Track.")
 }
+
+// trackName names t as chat and the activity log do: "Artist – Title", or
+// the title alone.
+func trackName(t store.Track) string { return instance.NewTrack(t, "").Name() }
 
 // trackGone answers for an error changing a Track: 404 when it is gone.
 func trackGone(w http.ResponseWriter, r *http.Request, err error) {

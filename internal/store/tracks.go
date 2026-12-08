@@ -4,8 +4,24 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+// MaxTagRunes bounds a title, artist or album, and a folder name, taken
+// from a file or a link.
+const MaxTagRunes = 255
+
+// CleanTag cleans up a piece of metadata from a file or a link: valid
+// UTF-8, trimmed and not overly long.
+func CleanTag(s string) string {
+	s = strings.TrimSpace(strings.ToValidUTF8(s, "\uFFFD"))
+	if utf8.RuneCountInString(s) > MaxTagRunes {
+		s = string([]rune(s)[:MaxTagRunes])
+	}
+	return s
+}
 
 // TrackMeta is a Track's metadata.
 type TrackMeta struct {
@@ -15,6 +31,9 @@ type TrackMeta struct {
 	Duration time.Duration
 	// HasCover reports whether the blob has cover art.
 	HasCover bool
+	// SourceURL is the link the Track was downloaded from with yt-dlp,
+	// "" for one uploaded or imported.
+	SourceURL string
 }
 
 // Track is one playable piece of music in the Library.
@@ -38,7 +57,7 @@ type Track struct {
 // selectTracks selects Tracks with their adder's username, as scanTrack
 // reads them; t is the Track.
 const selectTracks = `SELECT t.id, t.blob, t.title, t.artist, t.album, t.duration_ms, t.has_cover,
-	ifnull(t.folder_id, 0), t.added_by, ifnull(u.username, ''), t.created_at, t.play_count
+	ifnull(t.folder_id, 0), t.added_by, ifnull(u.username, ''), t.created_at, t.play_count, ifnull(t.source_url, '')
 	FROM tracks t LEFT JOIN users u ON u.id = t.added_by`
 
 // CreateTrack adds a Track on the blob with that hash, in folder, or at
@@ -46,10 +65,10 @@ const selectTracks = `SELECT t.id, t.blob, t.title, t.artist, t.album, t.duratio
 // ErrNotFound.
 func (s *Store) CreateTrack(ctx context.Context, blob string, folder int64, meta TrackMeta, addedBy int64, now time.Time) (Track, error) {
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO tracks (blob, folder_id, title, artist, album, duration_ms, has_cover, added_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO tracks (blob, folder_id, title, artist, album, duration_ms, has_cover, added_by, created_at, source_url)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''))`,
 		blob, nullID(folder), meta.Title, meta.Artist, meta.Album, meta.Duration.Milliseconds(), meta.HasCover,
-		addedBy, now.Unix())
+		nullID(addedBy), now.Unix(), meta.SourceURL)
 	if err != nil {
 		return Track{}, fkErr(err)
 	}
@@ -124,6 +143,16 @@ func (s *Store) TrackOnBlobIn(ctx context.Context, blob string, folder int64) (T
 	return t, err
 }
 
+// TrackBySourceURL returns the oldest Track downloaded from link;
+// ErrNotFound if there is none.
+func (s *Store) TrackBySourceURL(ctx context.Context, link string) (Track, error) {
+	t, err := scanTrack(s.db.QueryRowContext(ctx, selectTracks+` WHERE t.source_url = ? ORDER BY t.id LIMIT 1`, link))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Track{}, ErrNotFound
+	}
+	return t, err
+}
+
 // CountPlay counts one more play of the Track.
 func (s *Store) CountPlay(ctx context.Context, id int64) error {
 	if err := one(s.db.ExecContext(ctx, `UPDATE tracks SET play_count = play_count + 1 WHERE id = ?`, id)); err != nil {
@@ -160,7 +189,7 @@ func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 	var durationMs, created int64
 	var addedBy sql.NullInt64
 	err := row.Scan(&t.ID, &t.Blob, &t.Title, &t.Artist, &t.Album, &durationMs, &t.HasCover,
-		&t.Folder, &addedBy, &t.AddedByName, &created, &t.PlayCount)
+		&t.Folder, &addedBy, &t.AddedByName, &created, &t.PlayCount, &t.SourceURL)
 	if err != nil {
 		return Track{}, err
 	}

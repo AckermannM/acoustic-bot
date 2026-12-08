@@ -28,6 +28,19 @@ Configuration comes from environment variables. You can also set any of them as 
 | `ACOUSTIC_BOT_LISTEN` | `:8080` | Address the HTTP server listens on. |
 | `ACOUSTIC_BOT_DATA_DIR` | `/data` | The data volume. All state lives here. |
 | `ACOUSTIC_BOT_SOURCE_URL` | `https://github.com/AckermannM/acoustic-bot` | The source-code link shown in the web UI. AGPL-3.0 §13: **if you run modified code, point this at your modified source.** |
+| `ACOUSTIC_BOT_PUBLIC_URL` | none | The web UI's address, such as `https://music.example.org`. Links sent by email and by `!reset` in chat start with it; without it, email and those links are off. |
+| `ACOUSTIC_BOT_SMTP_HOST` | none | Pre-fills the SMTP settings (below). |
+| `ACOUSTIC_BOT_SMTP_PORT` | `587`, or `465` for `tls` | |
+| `ACOUSTIC_BOT_SMTP_SECURITY` | `starttls` | `starttls` or `tls` (implicit TLS). There is no plaintext option. |
+| `ACOUSTIC_BOT_SMTP_USERNAME` | none | |
+| `ACOUSTIC_BOT_SMTP_PASSWORD` | none | Best set as `ACOUSTIC_BOT_SMTP_PASSWORD_FILE`. |
+| `ACOUSTIC_BOT_SMTP_FROM` | none | The sender, such as `acoustic-bot <bot@example.org>`. |
+
+## Email
+
+acoustic-bot sends email for invites, to confirm a User's address, and for password resets. An Owner sets up SMTP under **Host settings** in the web UI and can send a test mail from there. The `ACOUSTIC_BOT_SMTP_*` variables pre-fill those settings: they apply until an Owner saves their own, and again after an Owner removes them. The SMTP password an Owner saves is kept in the database, so encrypt the disk and backups (below).
+
+Without SMTP, or without `ACOUSTIC_BOT_PUBLIC_URL`, the web UI hides its email features. Invites by link, reset links issued by a User manager and `!reset` in chat (which needs `ACOUSTIC_BOT_PUBLIC_URL`) work without email.
 
 ## State and backups
 
@@ -35,11 +48,111 @@ All state lives on the one data volume mounted at `/data`:
 
 - `acoustic-bot.db`, an SQLite database in WAL mode, plus its `-wal` and `-shm` files. Migrations run on every start, and acoustic-bot refuses to start on a database written by a newer release. To roll back, restore a backup.
 - `blobs/`, the Library's audio: opaque files named by the SHA-256 of their content, with no extension, titles or folders ([ADR-0002](adr/0002-third-party-terms-stance.md)). Titles and every other piece of metadata are in the database, so back up both together.
-- `staging/`, uploads in progress. acoustic-bot empties it on start; it needn't be backed up.
+- `staging/`, uploads in progress, and `downloads/`, links being saved to the Library. acoustic-bot empties both on start; they needn't be backed up.
+- `stream-cache/`, the audio of links played as Streams, kept a while outside the Library. It needn't be backed up.
+- `cookies/`, the YouTube cookies an Owner may set (below), if any. They are kept out of the database so that its backups and exports never hold them.
 
 Back up the whole volume, either with the container stopped or after `sqlite3 /data/acoustic-bot.db ".backup /backup/acoustic-bot.db"`. Only one acoustic-bot may use a volume at a time.
 
 **Encrypt the disk and the backups.** acoustic-bot doesn't encrypt its data at rest ([ADR-0002](adr/0002-third-party-terms-stance.md)), so use disk or volume encryption on the machine that runs acoustic-bot (e.g. LUKS) and an encrypting backup tool (e.g. restic or Borg).
+
+## Exporting everything
+
+To keep a copy you can read without acoustic-bot, or to leave it, an Owner exports the Host from its command line. It is the only way audio leaves acoustic-bot other than into a voice channel: the web UI and the API have no downloads ([ADR-0002](adr/0002-third-party-terms-stance.md)).
+
+```sh
+mkdir -p /srv/acoustic-bot-export && chown 10001:10001 /srv/acoustic-bot-export
+docker compose run --rm -v /srv/acoustic-bot-export:/export acoustic-bot \
+  export --out /export/2026-12-08
+```
+
+The folder named by `--out` must not exist yet or be empty. The export can run while the Host runs. It writes:
+
+- `library/`, every Track as an ordinary audio file named `Artist - Title.ext` (or `Title.ext` without an artist) in the Library's folders. The extension comes from the file's content. Characters that some file systems refuse become `_`, and a name taken twice in a folder gets ` (2)`, ` (3)`...
+- `sounds/`, every Sound, named after it.
+- `manifest.json`, listing the folders, Tracks, Sounds, Stations and Playlists with their metadata, each Track and Sound with its file and SHA-256. Playlists list their Tracks by ID, in order. A Track or Sound whose audio is missing from `blobs/` is listed with `"missing": true` and no file, and the command names it.
+- `acoustic-bot.db`, a copy of the database, which any SQLite tool opens. It holds no secrets: no passwords or password hashes, no sign-in, invite, reset or pairing tokens, no Egress credentials, no SMTP password, and no Voice server or channel passwords or Instance identities. So it is no backup to restore: nobody could sign in to it. To back up the Host, back up the volume (above).
+
+YouTube cookies are never exported. The export holds the Library's audio in the clear: keep it on an encrypted disk too.
+
+## Moving from SinusBot
+
+acoustic-bot can import a SinusBot Library (folders, Tracks, URL entries, Playlists, SFX Tracks and the external music folder) from a **copy** of SinusBot's data directory. It never writes to that copy, and it reads only SinusBot's SQLite backend.
+
+### Make a copy
+
+A copy made with `sqlite3 .backup` is safe while SinusBot runs: it is a consistent snapshot of each database even if SinusBot writes during the copy. Copy the rest of the data directory as it is; audio blobs never change once written. With SinusBot's data in `/opt/sinusbot/data`:
+
+```sh
+mkdir -p /srv/sinusbot-copy/data/db
+for db in /opt/sinusbot/data/db/*.sqlite; do
+  sqlite3 "$db" ".backup /srv/sinusbot-copy/data/db/$(basename "$db")"
+done
+cp -a /opt/sinusbot/data/store /opt/sinusbot/data/cache /srv/sinusbot-copy/data/
+cp /opt/sinusbot/config.ini /srv/sinusbot-copy/
+```
+
+If SinusBot has an external music folder (`ExternalFileBase` in `config.ini`), copy it too, e.g. `cp -a /opt/sinusbot/external /srv/sinusbot-copy/`, and pass it with `--external /sinusbot/external` below.
+
+Don't copy the `.sqlite` files with `cp` while SinusBot runs: a database caught mid-write can be inconsistent.
+
+### Check the copy
+
+`--check` tells you whether the copy's database matches the schema acoustic-bot's importer was built against (SinusBot 1.1f, database version 8), without changing anything:
+
+```sh
+docker compose run --rm -v /srv/sinusbot-copy:/sinusbot:ro acoustic-bot \
+  import sinusbot --check --data /sinusbot/data --config /sinusbot/config.ini
+```
+
+It prints the backend, the database's `user_version`, every table with its row count, and any drift from the observed schema: missing or extra tables and columns, changed column types, another `user_version`, rows in the legacy `files` table, or database settings in `config.ini` that suggest a MySQL backend. It exits with status 1 when it found drift. If it reports drift, please open an issue with its output before importing.
+
+### Import
+
+Set up the Host's first Owner in the web UI first: everything the import adds belongs to the Owner who runs it. Then stop the Host, import, and start it again (the running Host would not see the new Tracks in search until it restarts):
+
+```sh
+docker compose stop acoustic-bot
+docker compose run --rm -v /srv/sinusbot-copy:/sinusbot:ro acoustic-bot \
+  import sinusbot --data /sinusbot/data --config /sinusbot/config.ini --dry-run
+docker compose run --rm -v /srv/sinusbot-copy:/sinusbot:ro acoustic-bot \
+  import sinusbot --data /sinusbot/data --config /sinusbot/config.ini
+docker compose start acoustic-bot
+```
+
+- `--dry-run` reports everything the import would do and changes nothing.
+- `--owner <username>` names the Owner who imports, if the Host has several.
+- `--external <path>` is the copy of SinusBot's external music folder. Its folders and files are copied in as ordinary folders and Tracks (acoustic-bot has no external folder). Without it they are skipped and reported.
+- It imports the folders and Tracks. Each field of a Track's metadata comes from SinusBot's database when it has a value there, else from the file's own tags (this recovers the tags of Ogg Vorbis and Opus files, which SinusBot never read). Play counts carry over. Two SinusBot Tracks on the same file stay two Tracks sharing one stored file.
+- Every file is re-hashed: a file whose SHA-256 isn't its name in SinusBot's `store/` is reported and its Track skipped.
+- URL entries become **Stations**, except YouTube links: acoustic-bot plays those as Streams, so the report lists them for you to save to the Library later.
+- **Playlists** keep their order and repeated Tracks. Playlists here hold only Tracks, so entries that are Stations, YouTube links or SFX Tracks are left out, as are dangling references to entries SinusBot no longer has; the report lists each one.
+- **SFX Tracks** become **Sounds** with their volume. They become playable with the soundboard.
+
+**Re-run it right before you switch over** to catch up with what was added to SinusBot meanwhile. A re-run adds what is new and updates what changed in SinusBot, unless someone edited it in acoustic-bot since the last import. It never deletes anything, and it doesn't bring back what was deleted in acoustic-bot.
+
+Every run, dry runs included, prints a summary and saves a full report as Markdown and JSON in `import-reports/` on the data volume. Owners can see the last one in the web UI under *Administration → SinusBot import*. The activity log lists every folder, Track, Station, Sound and Playlist an import added or updated, as imported from SinusBot by the importing Owner.
+
+### The new bot has a new TeamSpeak identity
+
+acoustic-bot doesn't import SinusBot's Instances or their TeamSpeak identities: every Instance gets a fresh identity, so **the new bot has a new TS UID**. The server groups, channel permissions and other rights your SinusBot had on the TeamSpeak server don't carry over; grant them to the new bot by hand on the TeamSpeak server.
+
+## Residential Egress
+
+yt-dlp traffic leaves through an Egress on a home network, which dials in over the same HTTPS address; the Host needs no extra port. See [Running an Egress](egress.md).
+
+## yt-dlp updates
+
+The image pins a yt-dlp version, but YouTube changes faster than images are rebuilt. Once a day (first a few minutes after start) the Host installs the latest yt-dlp from PyPI into a new venv in `yt-dlp/` on the data volume, checks it with a short extraction and only then switches to it; if the check fails, the previous version stays in use. The version in use and the one before are kept; until the first update, the image's yt-dlp is in use.
+
+Owners set it under *Administration → Host settings → yt-dlp updates*, which also shows the version in use and how the last update went:
+
+- **Channel:** `stable` by default; `nightly` gets fixes sooner but is less tested.
+- **Check through:** the Egress the check runs through. On a Host with no Egress paired it runs direct. With Egresses paired but none picked, or with the picked one offline or paused, the update is skipped and shown as *not tested*, and is tried again an hour later.
+
+## YouTube cookies
+
+yt-dlp can send YouTube cookies with every download, which gets past some of YouTube's checks. They are optional and off by default. Owners paste them, in the Netscape `cookies.txt` format, under *Administration → Host settings → YouTube cookies*; once saved they are never shown again, only replaced or removed. **Use a throwaway account only: it can be banned.** acoustic-bot never asks for anyone's own Google login. How to export cookies, and about PO tokens, is in yt-dlp's wiki: [passing cookies](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp), [exporting YouTube cookies](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) and [the PO token guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide). acoustic-bot ships no cookies or tokens of its own.
 
 ## Third-party terms
 

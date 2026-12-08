@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,6 +123,67 @@ func TestDecodingStartsAtTheGivenPosition(t *testing.T) {
 		if d := got - c.want; d < -40*time.Millisecond || d > 40*time.Millisecond {
 			t.Errorf("decoding from %v gave %v of audio, want %v", c.from, got, c.want)
 		}
+	}
+}
+
+func TestAudioIsDecodedAsItIsRead(t *testing.T) {
+	needFFmpeg(t)
+	f, err := os.Open(clip(t, 2, "tone.webm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// Not an *os.File, as yt-dlp's output isn't either.
+	src, err := audio.DecodeReader(io.MultiReader(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, err := io.ReadAll(src)
+	src.Close()
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	got := time.Duration(len(pcm)/audio.FrameBytes) * audio.FrameDuration
+	if d := got - 2*time.Second; d < -100*time.Millisecond || d > 100*time.Millisecond {
+		t.Errorf("decoding gave %v of audio, want 2s", got)
+	}
+}
+
+func TestAStreamIsDecodedFromItsLink(t *testing.T) {
+	needFFmpeg(t)
+	path := clip(t, 2, "tone.flac")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/flac")
+		http.ServeFile(w, r, path)
+	}))
+	defer srv.Close()
+
+	src, err := audio.Stream(srv.URL + "/live.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, err := io.ReadAll(src)
+	src.Close()
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	got := time.Duration(len(pcm)/audio.FrameBytes) * audio.FrameDuration
+	if d := got - 2*time.Second; d < -100*time.Millisecond || d > 100*time.Millisecond {
+		t.Errorf("streaming gave %v of audio, want 2s", got)
+	}
+}
+
+func TestAStreamOpensOnlyNetworkLinks(t *testing.T) {
+	needFFmpeg(t)
+	path := clip(t, 1, "tone.flac")
+	src, err := audio.Stream("file:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, err := io.ReadAll(src)
+	src.Close()
+	if err == nil || len(pcm) > 0 {
+		t.Errorf("streaming a local file gave %d bytes and error %v, want it refused", len(pcm), err)
 	}
 }
 

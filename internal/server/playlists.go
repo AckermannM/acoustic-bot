@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -28,6 +29,9 @@ type playlistInfo struct {
 	// Length is how many Tracks it has; DurationMs how long they last.
 	Length     int   `json:"length"`
 	DurationMs int64 `json:"durationMs"`
+	// SourceURL is the playlist link it was downloaded from, which its
+	// refresh fetches new items from; null for one made by hand.
+	SourceURL *string `json:"sourceUrl"`
 }
 
 // playlistDetail is a Playlist with its Tracks, in order.
@@ -44,6 +48,9 @@ func newPlaylistInfo(p store.Playlist) playlistInfo {
 		CreatedAt:  p.CreatedAt,
 		Length:     p.Length,
 		DurationMs: p.Duration.Milliseconds(),
+	}
+	if p.SourceURL != "" {
+		info.SourceURL = &p.SourceURL
 	}
 	if p.CreatedBy != 0 {
 		info.CreatedBy = &userRef{ID: p.CreatedBy, Username: p.CreatedByName}
@@ -149,6 +156,7 @@ func (a *api) createPlaylist(w http.ResponseWriter, r *http.Request, c *caller) 
 		return
 	}
 	slog.InfoContext(r.Context(), "Playlist created", "playlist_id", p.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.PlaylistCreated, p.Name, "")
 	a.writePlaylist(w, r, p, http.StatusCreated)
 }
 
@@ -191,12 +199,6 @@ func (a *api) writePlaylist(w http.ResponseWriter, r *http.Request, p store.Play
 	writeJSON(w, status, out)
 }
 
-// mayChangePlaylist reports whether the caller may change p with the
-// "own" or the "any" Permission.
-func mayChangePlaylist(c *caller, p store.Playlist, own, anyPlaylist access.Permission) bool {
-	return c.perms.Has(anyPlaylist) || (c.perms.Has(own) && p.CreatedBy != 0 && p.CreatedBy == c.user.ID)
-}
-
 // editablePlaylist returns the Playlist the path names if the caller may
 // edit it, or answers with why not.
 func (a *api) editablePlaylist(w http.ResponseWriter, r *http.Request, c *caller) (store.Playlist, bool) {
@@ -204,7 +206,7 @@ func (a *api) editablePlaylist(w http.ResponseWriter, r *http.Request, c *caller
 	if !ok {
 		return p, false
 	}
-	if !mayChangePlaylist(c, p, access.PlaylistsEditOwn, access.PlaylistsEditAny) {
+	if !c.mayChange(access.PlaylistsEditOwn, access.PlaylistsEditAny, p.CreatedBy) {
 		writeError(w, http.StatusForbidden, "You may edit only Playlists you created.")
 		return p, false
 	}
@@ -280,6 +282,7 @@ func (a *api) reloadPlaylist(w http.ResponseWriter, r *http.Request, c *caller, 
 		return
 	}
 	slog.InfoContext(r.Context(), msg, "playlist_id", id, "by", c.user.ID)
+	a.record(r, c.user, activity.PlaylistEdited, p.Name, "")
 	a.writePlaylist(w, r, p, http.StatusOK)
 }
 
@@ -288,7 +291,7 @@ func (a *api) deletePlaylist(w http.ResponseWriter, r *http.Request, c *caller) 
 	if !ok {
 		return
 	}
-	if !mayChangePlaylist(c, p, access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny) {
+	if !c.mayChange(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny, p.CreatedBy) {
 		writeError(w, http.StatusForbidden, "You may delete only Playlists you created.")
 		return
 	}
@@ -297,6 +300,7 @@ func (a *api) deletePlaylist(w http.ResponseWriter, r *http.Request, c *caller) 
 		return
 	}
 	slog.InfoContext(r.Context(), "Playlist deleted", "playlist_id", p.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.PlaylistDeleted, p.Name, "")
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -8,13 +8,16 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
+	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/egress/wire"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -40,6 +43,26 @@ type Store interface {
 	UserVoiceIdentities(ctx context.Context, userID int64) ([]store.VoiceIdentity, error)
 	LinkVoiceIdentity(ctx context.Context, userID int64, uid string, now time.Time) (store.VoiceIdentity, error)
 	UnlinkVoiceIdentity(ctx context.Context, userID, id int64) error
+
+	CreateInvite(ctx context.Context, email string, by int64, now, expires time.Time) (store.Invite, string, error)
+	Invites(ctx context.Context, now time.Time) ([]store.Invite, error)
+	DeleteInvite(ctx context.Context, id int64) error
+	AcceptInvite(ctx context.Context, token, username, passwordHash string, now time.Time) (store.User, error)
+
+	UserEmail(ctx context.Context, userID int64, now time.Time) (store.Email, error)
+	UserByEmail(ctx context.Context, email string) (store.User, error)
+	StartEmailChange(ctx context.Context, userID int64, email string, now, expires time.Time) (string, error)
+	ConfirmEmail(ctx context.Context, token string, now time.Time) (store.User, error)
+	RemoveEmail(ctx context.Context, userID int64) error
+
+	CreatePasswordReset(ctx context.Context, userID int64, now, expires time.Time) (string, error)
+	ResetPassword(ctx context.Context, token, passwordHash string, now time.Time) (store.User, error)
+
+	// Setting reads a Host setting into v, reporting false if it was
+	// never saved.
+	Setting(ctx context.Context, key store.SettingKey, v any) (bool, error)
+	SetSetting(ctx context.Context, key store.SettingKey, v any) error
+	DeleteSetting(ctx context.Context, key store.SettingKey) error
 
 	Roles(ctx context.Context) ([]access.Role, error)
 	CreateRole(ctx context.Context, name string, perms []access.Permission, now time.Time) (access.Role, error)
@@ -81,6 +104,10 @@ type Store interface {
 	CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (store.Folder, error)
 	RenameFolder(ctx context.Context, id int64, name string) error
 	MoveFolder(ctx context.Context, id, parent int64) error
+	CreateStation(ctx context.Context, name, url string, folder, addedBy int64, now time.Time) (store.Station, error)
+	Station(ctx context.Context, id int64) (store.Station, error)
+	SetStation(ctx context.Context, id int64, name, url string) error
+
 	// FolderContents returns a folder, the folders it is in and what it
 	// holds, or the top of the Library's for 0.
 	FolderContents(ctx context.Context, id int64) (store.FolderContents, error)
@@ -102,6 +129,35 @@ type Store interface {
 	SetPlaylistTracks(ctx context.Context, id int64, trackIDs []int64) error
 	AppendToPlaylist(ctx context.Context, id int64, trackIDs []int64) error
 	DeletePlaylist(ctx context.Context, id int64) error
+
+	activity.Recorder
+	// Activity returns up to limit entries of the activity log, newest
+	// first, older than the entry with ID before unless that is 0.
+	Activity(ctx context.Context, before int64, limit int) ([]activity.Entry, error)
+	ActivityRetention(ctx context.Context) (days int, err error)
+	SetActivityRetention(ctx context.Context, days int) error
+	StreamCacheLimits(ctx context.Context) (store.StreamCacheLimits, error)
+	SetStreamCacheLimits(ctx context.Context, l store.StreamCacheLimits) error
+	LinkPlaylistMax(ctx context.Context) (int, error)
+	SetLinkPlaylistMax(ctx context.Context, n int) error
+	PruneActivity(ctx context.Context, now time.Time) error
+
+	CreateEgressPairing(ctx context.Context, userID int64, name string, now time.Time) (string, time.Time, error)
+	PairEgress(ctx context.Context, token string, now time.Time) (store.Egress, string, error)
+	EgressByCredential(ctx context.Context, cred string) (store.Egress, error)
+	Egress(ctx context.Context, id int64) (store.Egress, error)
+	Egresses(ctx context.Context) ([]store.Egress, error)
+	DeleteEgress(ctx context.Context, id int64) error
+	EgressSeen(ctx context.Context, id int64, now time.Time) error
+	AddEgressTraffic(ctx context.Context, id, up, down int64, now time.Time) error
+	SetEgressPaused(ctx context.Context, id int64, paused bool) error
+	ShareEgress(ctx context.Context, sh store.EgressShare) error
+	UnshareEgress(ctx context.Context, egressID, userID int64) error
+	EgressShares(ctx context.Context, egressID int64) ([]store.EgressShare, error)
+	// UsableEgresses returns the Egresses a User paired or that are shared
+	// with them, with their use since a time.
+	UsableEgresses(ctx context.Context, userID int64, since time.Time) ([]store.EgressAccess, error)
+	EgressUses(ctx context.Context, egressID int64) ([]store.EgressUse, error)
 }
 
 // Options configures the handler.
@@ -118,12 +174,43 @@ type Options struct {
 	// Cover reads the cover art in a Track's audio file; audio.Cover in
 	// production.
 	Cover func(ctx context.Context, path string) ([]byte, error)
+	// Egresses holds the paired Egresses' tunnels and the proxy through
+	// them. Its Traffic should go to Store.AddEgressTraffic.
+	Egresses *egress.Hub
+	// Routes picks the way out of yt-dlp jobs the API runs itself: the
+	// Egress Test button's check.
+	Routes egress.Routes
+	// EgressCheck runs the Egress Test button's short yt-dlp check
+	// through proxyURL, and says what it found; egress.Check in
+	// production.
+	EgressCheck func(ctx context.Context, proxyURL string) (string, error)
+	// Links turns links into Streams for the web UI's Play; nil means the
+	// Host plays no links.
+	Links Links
+	// Downloads saves links to the Library for the web UI's Play & save,
+	// save to Library and refresh; nil means the Host saves no links.
+	Downloads Downloads
+	// Cookies keeps the YouTube cookies Owners may give yt-dlp; nil means
+	// the Host keeps none.
+	Cookies CookieJar
 	// UI holds the built web UI, with index.html at its root.
 	UI fs.FS
 	// Version is the running release.
 	Version string
 	// SourceURL is the source-code link (AGPL-3.0 §13).
 	SourceURL string
+	// PublicURL is where people reach the web UI, without a trailing
+	// slash. Links sent by email start with it; "" turns email off.
+	PublicURL string
+	// SMTP pre-fills the SMTP settings until an Owner saves their own.
+	SMTP mail.Config
+	// Mail sends email; nil turns email off.
+	Mail mail.Sender
+	// ImportReports is the directory the SinusBot importer saves its
+	// reports in; empty means there are none.
+	ImportReports string
+	// YtDlp keeps yt-dlp current; Owners see and set it.
+	YtDlp YtDlp
 }
 
 // New returns the root handler.
@@ -132,7 +219,11 @@ func New(o Options) http.Handler {
 }
 
 func newHandler(o Options, extra ...route) http.Handler {
-	a := &api{o: o}
+	a := &api{
+		o:               o,
+		resetsPerClient: newRateLimit(20, time.Hour),
+		resetsPerUser:   newRateLimit(3, time.Hour),
+	}
 	mux := http.NewServeMux()
 	for _, rt := range append(a.routes(), extra...) {
 		mux.Handle(rt.pattern, a.guard(rt))
@@ -147,15 +238,16 @@ func newHandler(o Options, extra ...route) http.Handler {
 // api holds the /api/v1 endpoints.
 type api struct {
 	o Options
-	// blobMu keeps a delete from removing a blob that an upload is
-	// about to give a new Track.
-	blobMu sync.Mutex
+	// resetsPerClient and resetsPerUser limit password reset emails by
+	// the client asking and by the User they go to.
+	resetsPerClient *rateLimit
+	resetsPerUser   *rateLimit
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
 // There is no other way to add one, so none can skip the check.
 func (a *api) routes() []route {
-	return []route{
+	return append([]route{
 		{"GET /api/v1/health", public, a.health},
 		{"GET /api/v1/about", public, a.about},
 		{"GET /api/v1/setup", public, a.setupStatus},
@@ -166,6 +258,12 @@ func (a *api) routes() []route {
 		{"POST /api/v1/session/link-code", signedIn, a.createLinkCode},
 		{"GET /api/v1/session/voice-identities", signedIn, a.listOwnVoiceIdentities},
 		{"DELETE /api/v1/session/voice-identities/{vid}", signedIn, a.unlinkOwnVoiceIdentity},
+		{"PUT /api/v1/session/email", signedIn, a.setEmail},
+		{"DELETE /api/v1/session/email", signedIn, a.removeEmail},
+		{"POST /api/v1/email/confirm", public, a.confirmEmail},
+		{"POST /api/v1/invites/accept", public, a.acceptInvite},
+		{"POST /api/v1/password-reset", public, a.resetPassword},
+		{"POST /api/v1/password-reset/email", public, a.emailPasswordReset},
 
 		{"GET /api/v1/instances", signedIn, a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
@@ -185,6 +283,12 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/resume", onInstance(access.PlaybackControl), a.resume},
 		{"POST /api/v1/instances/{id}/seek", onInstance(access.PlaybackControl), a.seek},
 		{"POST /api/v1/instances/{id}/playlist", onInstance(access.PlaybackControl), a.playPlaylist},
+		// Playing a link starts playback, which needs control; going
+		// through an Egress needs Stream from links.
+		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl), a.streamLink},
+		// Play & save starts playback too.
+		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl), a.downloadLink},
+		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary), a.saveNowPlaying},
 		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
 		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.enqueue},
@@ -200,6 +304,9 @@ func (a *api) routes() []route {
 		{"PATCH /api/v1/tracks/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editTrack},
 		{"DELETE /api/v1/tracks/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteTrack},
 		{"GET /api/v1/tracks/{id}/cover", requires(access.LibraryView), a.trackCover},
+		{"POST /api/v1/stations", requires(access.LibraryAdd), a.createStation},
+		{"PATCH /api/v1/stations/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editStation},
+		{"DELETE /api/v1/stations/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteStation},
 		{"GET /api/v1/library", requires(access.LibraryView), a.folderContents},
 		{"GET /api/v1/folders", requires(access.LibraryView), a.listFolders},
 		{"POST /api/v1/folders", requires(access.LibraryFolders), a.createFolder},
@@ -212,7 +319,18 @@ func (a *api) routes() []route {
 		{"GET /api/v1/playlists/{id}", requires(access.LibraryView), a.getPlaylist},
 		{"PATCH /api/v1/playlists/{id}", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.editPlaylist},
 		{"POST /api/v1/playlists/{id}/tracks", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.addToPlaylist},
+		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary), a.refreshPlaylist},
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
+
+		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
+		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},
+		{"DELETE /api/v1/settings/smtp", ownerOnly, a.deleteSMTP},
+		{"POST /api/v1/settings/smtp/test", ownerOnly, a.testSMTP},
+		{"GET /api/v1/settings/ytdlp", ownerOnly, a.getYtDlp},
+		{"PUT /api/v1/settings/ytdlp", ownerOnly, a.putYtDlp},
+		{"GET /api/v1/settings/ytdlp/cookies", ownerOnly, a.getCookies},
+		{"PUT /api/v1/settings/ytdlp/cookies", ownerOnly, a.putCookies},
+		{"DELETE /api/v1/settings/ytdlp/cookies", ownerOnly, a.deleteCookies},
 
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},
@@ -221,6 +339,10 @@ func (a *api) routes() []route {
 		{"DELETE /api/v1/users/{id}", requires(access.ManageUsers), a.deleteUser},
 		{"POST /api/v1/users/{id}/voice-identities", requires(access.ManageUsers), a.linkVoiceIdentity},
 		{"DELETE /api/v1/users/{id}/voice-identities/{vid}", requires(access.ManageUsers), a.unlinkVoiceIdentity},
+		{"POST /api/v1/users/{id}/password-reset", requires(access.ManageUsers), a.issuePasswordReset},
+		{"GET /api/v1/invites", requires(access.ManageUsers), a.listInvites},
+		{"POST /api/v1/invites", requires(access.ManageUsers), a.createInvite},
+		{"DELETE /api/v1/invites/{id}", requires(access.ManageUsers), a.deleteInvite},
 		{"GET /api/v1/roles", requires(access.ManageRoles), a.listRoles},
 		{"POST /api/v1/roles", requires(access.ManageRoles), a.createRole},
 		{"PATCH /api/v1/roles/{id}", requires(access.ManageRoles), a.editRole},
@@ -228,7 +350,23 @@ func (a *api) routes() []route {
 		{"GET /api/v1/grants", requires(access.ManageRoles), a.listGrants},
 		{"POST /api/v1/grants", requires(access.ManageRoles), a.createGrant},
 		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
-	}
+		{"GET /api/v1/activity", requires(access.ManageUsers), a.listActivity},
+
+		{"GET /api/v1/egresses", signedIn, a.listEgresses},
+		{"POST /api/v1/egresses/pairings", requires(access.PairEgress), a.createEgressPairing},
+		{"PATCH /api/v1/egresses/{id}", signedIn, a.editEgress},
+		{"DELETE /api/v1/egresses/{id}", signedIn, a.revokeEgress},
+		{"GET /api/v1/egresses/{id}/shares", signedIn, a.listEgressShares},
+		{"POST /api/v1/egresses/{id}/shares", signedIn, a.shareEgress},
+		{"DELETE /api/v1/egresses/{id}/shares/{user}", signedIn, a.unshareEgress},
+		{"GET /api/v1/egresses/{id}/uses", signedIn, a.listEgressUses},
+		{"POST /api/v1/egresses/{id}/test", signedIn, a.testEgress},
+		// Called by an Egress, which proves itself with its pairing token
+		// or its credential instead of a session.
+		{"POST " + wire.PairPath, public, a.pairEgress},
+		{"GET " + wire.TunnelPath, byEgress, a.egressTunnel},
+		{"GET /api/v1/imports/sinusbot/last", signedIn, a.lastImportReport},
+	}, a.hostSettings()...)
 }
 
 func (a *api) health(w http.ResponseWriter, r *http.Request, _ *caller) {
@@ -240,12 +378,17 @@ func (a *api) health(w http.ResponseWriter, r *http.Request, _ *caller) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (a *api) about(w http.ResponseWriter, _ *http.Request, _ *caller) {
+func (a *api) about(w http.ResponseWriter, r *http.Request, _ *caller) {
+	email, err := a.emailEnabled(r.Context())
+	if err != nil {
+		slog.WarnContext(r.Context(), "read SMTP settings", "err", err)
+	}
 	writeJSON(w, http.StatusOK, about{
-		Name:      "acoustic-bot",
-		Version:   a.o.Version,
-		Licence:   "AGPL-3.0-or-later",
-		SourceURL: a.o.SourceURL,
+		Name:         "acoustic-bot",
+		Version:      a.o.Version,
+		Licence:      "AGPL-3.0-or-later",
+		SourceURL:    a.o.SourceURL,
+		EmailEnabled: email,
 	})
 }
 
@@ -289,6 +432,8 @@ type about struct {
 	Version   string `json:"version"`
 	Licence   string `json:"licence"`
 	SourceURL string `json:"sourceUrl"`
+	// EmailEnabled tells the web UI whether to offer its email features.
+	EmailEnabled bool `json:"emailEnabled"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

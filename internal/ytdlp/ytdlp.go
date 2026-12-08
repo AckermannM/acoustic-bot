@@ -1,0 +1,406 @@
+// Package ytdlp keeps yt-dlp current without rebuilding the image (PRD
+// 3.5): once a day an Updater installs the latest release of the Owner's
+// channel into a new venv on the data volume, checks it with a short
+// extraction through the Egress an Owner picked, and only then makes it
+// the yt-dlp every job runs. One that fails the check is thrown away, so
+// the previous version stays in use.
+//
+// Until the first update the image's pinned yt-dlp is the one in use.
+package ytdlp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/store"
+)
+
+// Why Configure refuses settings.
+var (
+	ErrUnknownChannel = errors.New(`the channel must be "stable" or "nightly"`)
+	ErrUnknownEgress  = errors.New("there is no such Egress")
+	ErrEgressNotYours = errors.New("you may pick only an Egress you paired or that is shared with you")
+)
+
+// Purpose names the check in the picked Egress's usage log.
+const Purpose = "yt-dlp update"
+
+// Channel is the release channel updates come from.
+type Channel string
+
+// The Channels: yt-dlp's stable releases, and its nightly builds, which an
+// Owner opts into.
+const (
+	Stable  Channel = "stable"
+	Nightly Channel = "nightly"
+)
+
+// Settings are what an Owner sets in Host settings.
+type Settings struct {
+	Channel Channel `json:"channel"`
+	// Egress is the Egress the check runs through, 0 if none is picked.
+	Egress int64 `json:"egress"`
+	// PickedBy is the Owner who picked it: the check uses the Egress as
+	// theirs, so only while they paired it or it is shared with them.
+	PickedBy int64 `json:"pickedBy,omitempty"`
+}
+
+// Outcome is how an update ended. Its value is a stable name used in the
+// API and the database.
+type Outcome string
+
+// The Outcomes.
+const (
+	// Updated: a newer yt-dlp passed the check and is now in use.
+	Updated Outcome = "updated"
+	// UpToDate: the channel had nothing newer than the yt-dlp in use.
+	UpToDate Outcome = "up_to_date"
+	// RolledBack: the new yt-dlp failed the check, so the previous one
+	// stays in use.
+	RolledBack Outcome = "rolled_back"
+	// NotTested: the check couldn't run, as the picked Egress is offline,
+	// so the update was skipped.
+	NotTested Outcome = "not_tested"
+	// Failed: the update itself failed, such as pip not reaching PyPI.
+	Failed Outcome = "failed"
+)
+
+// Result is what one update did.
+type Result struct {
+	At      time.Time `json:"at"`
+	Channel Channel   `json:"channel"`
+	Outcome Outcome   `json:"outcome"`
+	// From is the version in use before; To the version installed, which
+	// is in use now only if the Outcome is Updated.
+	From string `json:"from"`
+	To   string `json:"to,omitempty"`
+	// Message says what happened, fit to show an Owner.
+	Message string `json:"message"`
+}
+
+// Status is what Owners see.
+type Status struct {
+	// Version is the yt-dlp in use.
+	Version  string
+	Settings Settings
+	// Last is the last update's result, nil before the first.
+	Last *Result
+}
+
+// Env is what touches Python, pip and yt-dlp; Python in production.
+type Env interface {
+	// Install creates a venv at venv and installs the latest yt-dlp of
+	// ch into it, as venv/bin/yt-dlp.
+	Install(ctx context.Context, venv string, ch Channel) error
+	// Version returns the version of the yt-dlp program bin.
+	Version(ctx context.Context, bin string) (string, error)
+	// Extract runs a short extraction with bin through proxy ("" for
+	// direct) and says what it found.
+	Extract(ctx context.Context, bin, proxy string) (string, error)
+}
+
+// Store is what an Updater needs from the database; *store.Store is one.
+type Store interface {
+	Setting(ctx context.Context, key store.SettingKey, v any) (bool, error)
+	SetSetting(ctx context.Context, key store.SettingKey, v any) error
+	AnyEgress(ctx context.Context) (bool, error)
+	Egress(ctx context.Context, id int64) (store.Egress, error)
+	UsableEgresses(ctx context.Context, userID int64, since time.Time) ([]store.EgressAccess, error)
+}
+
+// Options configures an Updater.
+type Options struct {
+	// Dir is the writable directory the venvs go in, on the data volume.
+	Dir    string
+	Env    Env
+	Store  Store
+	Router egress.Routes
+	// Image is the program name of the image's yt-dlp, found on the
+	// PATH; "yt-dlp" if empty.
+	Image string
+	// Now returns the time; time.Now if nil.
+	Now func() time.Time
+	// Log reports updates; slog.Default() if nil.
+	Log *slog.Logger
+	// FirstCheck is how long Run waits after starting before it looks
+	// whether an update is due, so the picked Egress can reconnect after
+	// a restart; DefaultFirstCheck if 0.
+	FirstCheck time.Duration
+	// Every is how often Run looks again; DefaultEvery if 0.
+	Every time.Duration
+}
+
+// Defaults for Options, and how often yt-dlp is updated.
+const (
+	DefaultFirstCheck = 5 * time.Minute
+	DefaultEvery      = time.Hour
+	// Interval is the time between updates, a failed one included.
+	Interval = 24 * time.Hour
+	// RetryNotTested is when an update that couldn't be tested, as the
+	// picked Egress was offline, is tried again.
+	RetryNotTested = time.Hour
+	// updateTimeout bounds one update: making the venv, pip and the check.
+	updateTimeout = 10 * time.Minute
+)
+
+// Updater updates yt-dlp.
+type Updater struct {
+	o Options
+	// mu serialises updates.
+	mu sync.Mutex
+}
+
+// NewUpdater returns an Updater as o says.
+func NewUpdater(o Options) *Updater {
+	// It goes on the PATH, so it must not depend on the working directory.
+	if abs, err := filepath.Abs(o.Dir); err == nil {
+		o.Dir = abs
+	}
+	if o.Image == "" {
+		o.Image = "yt-dlp"
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.FirstCheck == 0 {
+		o.FirstCheck = DefaultFirstCheck
+	}
+	if o.Every == 0 {
+		o.Every = DefaultEvery
+	}
+	return &Updater{o: o}
+}
+
+// Run updates yt-dlp whenever an update is due, until ctx ends.
+func (u *Updater) Run(ctx context.Context) {
+	t := time.NewTimer(u.o.FirstCheck)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		due, err := u.due(ctx)
+		if err != nil && ctx.Err() == nil {
+			u.o.Log.ErrorContext(ctx, "read the last yt-dlp update", "err", err)
+		}
+		if due {
+			u.Update(ctx)
+		}
+		t.Reset(u.o.Every)
+	}
+}
+
+// due reports whether an update is due: none ran yet, or the last is an
+// Interval ago, or RetryNotTested if it wasn't tested.
+func (u *Updater) due(ctx context.Context) (bool, error) {
+	var last Result
+	ok, err := u.o.Store.Setting(ctx, store.SettingYtDlpLast, &last)
+	if err != nil || !ok {
+		return err == nil, err
+	}
+	wait := Interval
+	if last.Outcome == NotTested {
+		wait = RetryNotTested
+	}
+	return u.o.Now().Sub(last.At) >= wait, nil
+}
+
+// BinDir is the directory with the yt-dlp in use once an update put one
+// there. Put it first on the PATH, so jobs that run "yt-dlp" run it; until
+// it exists they run the image's.
+func (u *Updater) BinDir() string {
+	return filepath.Join(u.current(), "bin")
+}
+
+// Bin returns the yt-dlp program in use.
+func (u *Updater) Bin() string {
+	bin := filepath.Join(u.BinDir(), "yt-dlp")
+	if _, err := os.Stat(bin); err == nil {
+		return bin
+	}
+	return u.o.Image
+}
+
+func (u *Updater) current() string { return filepath.Join(u.o.Dir, "current") }
+func (u *Updater) venvs() string   { return filepath.Join(u.o.Dir, "venvs") }
+
+// Status returns the yt-dlp in use, the settings and the last update.
+func (u *Updater) Status(ctx context.Context) (Status, error) {
+	s, err := u.settings(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	st := Status{Settings: s}
+	var last Result
+	ok, err := u.o.Store.Setting(ctx, store.SettingYtDlpLast, &last)
+	if err != nil {
+		return Status{}, err
+	}
+	if ok {
+		st.Last = &last
+	}
+	// A yt-dlp that doesn't run has no version to show; the settings and
+	// the last update are still worth seeing.
+	if st.Version, err = u.o.Env.Version(ctx, u.Bin()); err != nil {
+		u.o.Log.WarnContext(ctx, "yt-dlp version", "bin", u.Bin(), "err", err)
+	}
+	return st, nil
+}
+
+func (u *Updater) settings(ctx context.Context) (Settings, error) {
+	s := Settings{Channel: Stable}
+	if _, err := u.o.Store.Setting(ctx, store.SettingYtDlp, &s); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
+}
+
+// Configure saves an Owner's settings; the next update uses them. The
+// Egress must be one s.PickedBy paired or that is shared with them.
+func (u *Updater) Configure(ctx context.Context, s Settings) error {
+	if s.Channel != Stable && s.Channel != Nightly {
+		return ErrUnknownChannel
+	}
+	if s.Egress == 0 {
+		s.PickedBy = 0
+		return u.o.Store.SetSetting(ctx, store.SettingYtDlp, s)
+	}
+	if _, err := u.o.Store.Egress(ctx, s.Egress); errors.Is(err, store.ErrNotFound) {
+		return ErrUnknownEgress
+	} else if err != nil {
+		return err
+	}
+	usable, err := u.o.Store.UsableEgresses(ctx, s.PickedBy, u.o.Now())
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(usable, func(a store.EgressAccess) bool { return a.ID == s.Egress }) {
+		return ErrEgressNotYours
+	}
+	return u.o.Store.SetSetting(ctx, store.SettingYtDlp, s)
+}
+
+// Update installs the latest yt-dlp of the Owner's channel, checks it and
+// makes it the one in use if it passes, and records the result.
+func (u *Updater) Update(ctx context.Context) Result {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	updateCtx, cancel := context.WithTimeout(ctx, updateTimeout)
+	r := u.update(updateCtx)
+	cancel()
+	u.o.Log.InfoContext(ctx, "yt-dlp update", "outcome", r.Outcome, "from", r.From, "to", r.To, "message", r.Message)
+	if err := u.o.Store.SetSetting(ctx, store.SettingYtDlpLast, r); err != nil {
+		u.o.Log.ErrorContext(ctx, "record the yt-dlp update", "err", err)
+	}
+	return r
+}
+
+func (u *Updater) update(ctx context.Context) Result {
+	r := Result{At: u.o.Now(), Channel: Stable}
+	end := func(o Outcome, msg string) Result {
+		r.Outcome, r.Message = o, msg
+		return r
+	}
+	s, err := u.settings(ctx)
+	if err != nil {
+		return end(Failed, "Couldn't read the settings: "+err.Error())
+	}
+	r.Channel = s.Channel
+	if r.From, err = u.o.Env.Version(ctx, u.Bin()); err != nil {
+		return end(Failed, "Couldn't run the yt-dlp in use: "+err.Error())
+	}
+	// The way out is settled first: without one the update is skipped.
+	proxy := ""
+	if s.Egress != 0 {
+		route, err := u.o.Router.Route(ctx, egress.Job{User: s.PickedBy, Egress: s.Egress, Purpose: Purpose, URL: egress.CheckURL})
+		switch {
+		case errors.Is(err, egress.ErrOffline):
+			return end(NotTested, "The Egress picked for the check is offline, so the update was skipped.")
+		case errors.Is(err, egress.ErrPaused):
+			return end(NotTested, "The Egress picked for the check is paused, so the update was skipped.")
+		case errors.Is(err, egress.ErrQuotaUsed):
+			return end(NotTested, "The daily quota on the Egress picked for the check is used up, so the update was skipped.")
+		case errors.Is(err, egress.ErrNoEgress), errors.Is(err, egress.ErrNotAUser):
+			return end(NotTested, "The Egress picked for the check no longer exists or is no longer shared with whoever picked it; pick another in Host settings.")
+		case err != nil:
+			return end(Failed, "Couldn't reach the Egress picked for the check: "+err.Error())
+		}
+		defer route.Done(context.WithoutCancel(ctx))
+		proxy = route.Proxy()
+	} else if paired, err := u.o.Store.AnyEgress(ctx); err != nil {
+		return end(Failed, "Couldn't look for Egresses: "+err.Error())
+	} else if paired {
+		return end(NotTested, "No Egress is picked for the check in Host settings, so the update was skipped.")
+	}
+
+	if err := os.MkdirAll(u.venvs(), 0o755); err != nil {
+		return end(Failed, err.Error())
+	}
+	venv, err := os.MkdirTemp(u.venvs(), "venv-")
+	if err != nil {
+		return end(Failed, err.Error())
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(venv)
+		}
+	}()
+	if err := u.o.Env.Install(ctx, venv, s.Channel); err != nil {
+		return end(Failed, "Couldn't install yt-dlp: "+err.Error())
+	}
+	bin := filepath.Join(venv, "bin", "yt-dlp")
+	if r.To, err = u.o.Env.Version(ctx, bin); err != nil {
+		return end(Failed, "Couldn't run the new yt-dlp: "+err.Error())
+	}
+	if r.To == r.From {
+		r.To = ""
+		return end(UpToDate, fmt.Sprintf("yt-dlp %s is the latest on %s.", r.From, s.Channel))
+	}
+	found, err := u.o.Env.Extract(ctx, bin, proxy)
+	if err != nil {
+		return end(RolledBack, fmt.Sprintf("yt-dlp %s failed the check (%v), so %s stays in use.", r.To, err, r.From))
+	}
+	if err := u.use(venv); err != nil {
+		return end(Failed, "Couldn't switch to the new yt-dlp: "+err.Error())
+	}
+	keep = true
+	return end(Updated, fmt.Sprintf("yt-dlp %s passed the check (it extracted %q) and is now in use.", r.To, found))
+}
+
+// use makes the yt-dlp in venv the one in use, and removes all but it and
+// the one it replaces, which jobs that started before may still run.
+func (u *Updater) use(venv string) error {
+	prev, _ := os.Readlink(u.current())
+	tmp := u.current() + ".new"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(filepath.Join("venvs", filepath.Base(venv)), tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, u.current()); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(u.venvs())
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if e.Name() != filepath.Base(venv) && e.Name() != filepath.Base(prev) {
+			_ = os.RemoveAll(filepath.Join(u.venvs(), e.Name()))
+		}
+	}
+	return nil
+}

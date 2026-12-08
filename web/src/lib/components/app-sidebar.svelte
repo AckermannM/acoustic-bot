@@ -1,13 +1,14 @@
 <script lang="ts">
   // The collapsible sidebar: the Instance switcher, the pages the User may
-  // open, the source code (AGPL-3.0 §13), and the User's own menu.
+  // open, About, the source code (AGPL-3.0 §13), and the User's own menu.
   import CodeIcon from "@lucide/svelte/icons/code";
+  import InfoIcon from "@lucide/svelte/icons/info";
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import InstanceSwitcher from "$lib/components/instance-switcher.svelte";
   import NavUser from "$lib/components/nav-user.svelte";
   import type { About, Session } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
-  import { pages, type Page } from "$lib/pages";
+  import { mayOpen, pages, type Page } from "$lib/pages";
   import { follow } from "$lib/navigation.svelte";
 
   let {
@@ -38,9 +39,7 @@
     ["Music", "Administration"]
       .map((section) => ({
         section,
-        items: pages.filter(
-          (p) => p.section === section && (!p.needs || session.permissions.includes(p.needs)),
-        ),
+        items: pages.filter((p) => p.section === section && mayOpen(p, session)),
       }))
       .filter((s) => s.items.length > 0),
   );
@@ -81,6 +80,16 @@
   </Sidebar.Content>
   <Sidebar.Footer>
     <Sidebar.Menu>
+      <Sidebar.MenuItem>
+        <Sidebar.MenuButton size="sm" isActive={current === "about"} tooltipContent="About" class="text-muted-foreground">
+          {#snippet child({ props })}
+            <a {...props} href={href("about")} onclick={(e) => follow(e, () => onOpen("about"))}>
+              <InfoIcon />
+              <span>About</span>
+            </a>
+          {/snippet}
+        </Sidebar.MenuButton>
+      </Sidebar.MenuItem>
       <Sidebar.MenuItem>
         <Sidebar.MenuButton size="sm" tooltipContent={version} class="text-muted-foreground">
           {#snippet child({ props })}

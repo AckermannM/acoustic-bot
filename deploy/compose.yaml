@@ -14,6 +14,14 @@ services:
     environment:
       # AGPL-3.0 §13: if you run modified code, point this at your source.
       ACOUSTIC_BOT_SOURCE_URL: https://github.com/AckermannM/acoustic-bot
+      # Where people reach the web UI: links in email and chat start with it.
+      ACOUSTIC_BOT_PUBLIC_URL: https://${ACOUSTIC_BOT_HOSTNAME:?set ACOUSTIC_BOT_HOSTNAME}
+      # SMTP can be set up in the web UI, or pre-filled here:
+      #   ACOUSTIC_BOT_SMTP_HOST: smtp.example.org
+      #   ACOUSTIC_BOT_SMTP_SECURITY: starttls   # or tls
+      #   ACOUSTIC_BOT_SMTP_USERNAME: bot@example.org
+      #   ACOUSTIC_BOT_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      #   ACOUSTIC_BOT_SMTP_FROM: acoustic-bot <bot@example.org>
       # Any ACOUSTIC_BOT_* setting can come from a secret instead: set
       # ACOUSTIC_BOT_<NAME>_FILE to the mounted path, e.g.
       #   ACOUSTIC_BOT_SOURCE_URL_FILE: /run/secrets/source_url
@@ -27,7 +35,8 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: traefik
-      # The web UI and /api/v1 share one router.
+      # The web UI and /api/v1 share one router, including the Egress
+      # tunnel (a WebSocket on /api/v1/egress/tunnel): no extra port.
       traefik.http.routers.acoustic-bot.rule: Host(`${ACOUSTIC_BOT_HOSTNAME:?set ACOUSTIC_BOT_HOSTNAME}`)
       traefik.http.routers.acoustic-bot.entrypoints: websecure
       traefik.http.routers.acoustic-bot.tls.certresolver: production

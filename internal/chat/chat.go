@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -26,6 +27,7 @@ type Store interface {
 	Policy(ctx context.Context) (access.Policy, error)
 	UserByVoiceIdentity(ctx context.Context, uid string) (store.User, error)
 	RedeemLinkCode(ctx context.Context, code, uid string, now time.Time) (store.User, error)
+	CreatePasswordReset(ctx context.Context, userID int64, now, expires time.Time) (string, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
 	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
@@ -34,6 +36,8 @@ type Store interface {
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	Playlist(ctx context.Context, id int64) (store.Playlist, error)
 	PlaylistTracks(ctx context.Context, id int64) ([]store.Track, error)
+	Stations(ctx context.Context) ([]store.Station, error)
+	activity.Recorder
 }
 
 // Options configures a Router.
@@ -41,11 +45,33 @@ type Options struct {
 	Store Store
 	// SourceURL is the source-code link (AGPL-3.0 §13).
 	SourceURL string
+	// PublicURL is where people reach the web UI, without a trailing
+	// slash; the reset command's links start with it. "" means the Host
+	// can't build them.
+	PublicURL string
 	// Player, if set, adds the playback commands, which play on it.
 	Player Player
 	// TrackPath returns the file a Track's blob is in; the playback
 	// commands need it.
 	TrackPath func(blob string) (string, error)
+	// Links, if set with Player, adds the commands that play links as
+	// Streams.
+	Links Links
+	// Downloads, if set with Player, adds the commands that save links
+	// to the Library and play them.
+	Downloads Downloads
+	// Later, if set, sends an answer to the chat message m on the
+	// Instance with that ID after its command returned, for link
+	// commands that take longer than LinkWait. Without it they wait.
+	Later func(ctx context.Context, instanceID int64, m voice.Message, text string)
+	// Whisper, if set, sends text privately to the sender to on the
+	// Instance with that ID, whatever the sender wrote in: !reset in the
+	// channel sends its link this way. Without it, !reset works only in
+	// a private message.
+	Whisper func(ctx context.Context, instanceID int64, to voice.Speaker, text string) error
+	// LinkWait is how long a link command waits for its answer before
+	// it says that the answer comes later; DefaultLinkWait if 0.
+	LinkWait time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	Log *slog.Logger
@@ -62,6 +88,9 @@ type Command struct {
 	// Needs lists Permissions on the Instance, any of which allows the
 	// command; none means everyone may use it.
 	Needs []access.Permission
+	// NeedsAll lists Permissions on the Instance the command needs, on
+	// top of Needs, every one of them.
+	NeedsAll []access.Permission
 	// Run carries the command out and returns the answer.
 	Run func(Call) string
 }
@@ -96,6 +125,9 @@ func New(o Options, extra ...Command) *Router {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.LinkWait == 0 {
+		o.LinkWait = DefaultLinkWait
+	}
 	r := &Router{o: o, log: o.Log}
 	if r.log == nil {
 		r.log = slog.Default()
@@ -103,16 +135,35 @@ func New(o Options, extra ...Command) *Router {
 	r.commands = append([]Command{
 		{Name: "help", Summary: "list the commands you may use", Run: r.help},
 		{Name: "link", Args: "<code>", Summary: "link your Voice identity to your User, with the code from the web UI", Run: r.link},
+		{Name: "reset", Summary: "get a link, privately, to reset the password of the User this Voice identity is linked to", Run: r.reset},
 		{Name: "source", Summary: "print the link to acoustic-bot's source code", Run: r.source},
 	}, extra...)
 	if o.Player != nil {
 		r.commands = append(r.commands, r.playback()...)
 	}
+	if o.Player != nil && o.Links != nil {
+		r.commands = append(r.commands, r.links()...)
+	}
+	if o.Player != nil && o.Downloads != nil {
+		r.commands = append(r.commands, r.downloadCommands()...)
+	}
 	return r
 }
 
+// record adds to the activity log that the sender of c did action to
+// subject on c's Instance: their User if their Voice identity is linked,
+// else their nickname. The change has happened by then, so a failure to
+// log it is only logged.
+func (r *Router) record(c Call, action activity.Action, subject string) {
+	e := activity.Entry{At: r.o.Now(), Actor: c.Message.From.Nickname, Action: action, Subject: subject, Instance: c.Instance.Settings.Name}
+	if c.User != nil {
+		e.UserID, e.Actor = c.User.ID, c.User.Username
+	}
+	activity.Record(c.Ctx, r.o.Store, r.log, e)
+}
+
 // internalErrorReply is the answer when something went wrong on the Host.
-const internalErrorReply = "Something went wrong on the bot's side. Try again later."
+const internalErrorReply = "Something went wrong on the Host's side. Try again later."
 
 // Handle answers a chat message sent to the Instance with that ID, or
 // returns "" when there is nothing to say: the message isn't a command, or
@@ -193,7 +244,7 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 }
 
 func allowed(c Command, perms access.Set) bool {
-	return len(c.Needs) == 0 || slices.ContainsFunc(c.Needs, perms.Has)
+	return perms.HasAll(c.NeedsAll...) && (len(c.Needs) == 0 || perms.HasAny(c.Needs...))
 }
 
 // help lists the commands the caller may use.
@@ -240,5 +291,44 @@ func (r *Router) link(c Call) string {
 		return internalErrorReply
 	}
 	r.log.Info("Voice identity linked", "user_id", u.ID, "uid", c.Message.From.UID)
-	return fmt.Sprintf("Linked: the bot now knows you as %s.", u.Username)
+	return fmt.Sprintf("Linked: this Voice identity is now %s's.", u.Username)
+}
+
+// resetLinkLifetime is how long a reset link sent in chat works.
+const resetLinkLifetime = time.Hour
+
+// reset sends the User the sender's Voice identity is linked to a
+// one-time link to reset their password. The link signs in as the User,
+// so it is only ever sent privately: asked in the channel, it goes to the
+// sender in a private message.
+func (r *Router) reset(c Call) string {
+	prefix := c.Prefix()
+	if c.User == nil {
+		return fmt.Sprintf("This Voice identity isn't linked to a User. Link it first with %slink and a code from the web UI, or ask an Admin for a reset link.", prefix)
+	}
+	askPrivately := fmt.Sprintf("Send %sreset to me in a private message: a reset link must not be posted where others can read it.", prefix)
+	if !c.Message.Private && r.o.Whisper == nil {
+		return askPrivately
+	}
+	if r.o.PublicURL == "" {
+		return "This Host has no web address set, so it can't build a reset link. Ask an Admin for one."
+	}
+	now := r.o.Now()
+	token, err := r.o.Store.CreatePasswordReset(c.Ctx, c.User.ID, now, now.Add(resetLinkLifetime))
+	if err != nil {
+		r.log.Error("chat: issue password reset", "err", err)
+		return internalErrorReply
+	}
+	link := fmt.Sprintf("Open this link within an hour to choose a new password for %s: %s/reset-password#%s",
+		c.User.Username, r.o.PublicURL, token)
+	if c.Message.Private {
+		r.log.Info("password reset link sent in chat", "user_id", c.User.ID)
+		return link
+	}
+	if err := r.o.Whisper(c.Ctx, c.Instance.ID, c.Message.From, link); err != nil {
+		r.log.Warn("chat: send password reset link privately", "user_id", c.User.ID, "err", err)
+		return "I couldn't send you a private message. " + askPrivately
+	}
+	r.log.Info("password reset link sent in chat", "user_id", c.User.ID)
+	return "I've sent you the reset link in a private message."
 }

@@ -16,8 +16,9 @@ import (
 type queueItemBody struct {
 	ID    int64 `json:"id"`
 	Track struct {
-		ID    int64  `json:"id"`
-		Title string `json:"title"`
+		ID      int64  `json:"id"`
+		Title   string `json:"title"`
+		Station bool   `json:"station"`
 	} `json:"track"`
 	AddedBy int64  `json:"addedBy"`
 	By      string `json:"by"`

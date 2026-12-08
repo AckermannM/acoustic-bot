@@ -14,13 +14,26 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 )
 
 // Store is a directory of blobs.
 type Store struct {
 	dir     string
 	staging string
+	// mu is held by whoever adds a Track on a blob (from its commit until
+	// the Track exists) and by whoever deletes Tracks and the blobs they
+	// leave unused, so that no blob goes while a new Track takes it up.
+	mu sync.Mutex
 }
+
+// Lock holds back every other Lock until Unlock: hold it from committing
+// a blob until its Track exists, and while deleting Tracks and their
+// blobs.
+func (s *Store) Lock() { s.mu.Lock() }
+
+// Unlock lets the next Lock go ahead.
+func (s *Store) Unlock() { s.mu.Unlock() }
 
 // Open opens the store in dir, staging uploads in staging, which must be
 // on the same file system. It creates both if need be and removes uploads

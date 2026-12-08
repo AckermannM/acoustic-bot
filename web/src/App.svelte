@@ -8,8 +8,12 @@
   import Playlists from "$lib/components/playlists.svelte";
   import Users from "$lib/components/users.svelte";
   import Roles from "$lib/components/roles.svelte";
+  import Activity from "$lib/components/activity.svelte";
   import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
+  import Egresses from "$lib/components/egresses.svelte";
+  import ImportReport from "$lib/components/import-report.svelte";
+  import AboutPage from "$lib/components/about.svelte";
   import AppSidebar from "$lib/components/app-sidebar.svelte";
   import PlayerBar from "$lib/components/player-bar.svelte";
   import { Toaster } from "$lib/components/ui/sonner/index.js";
@@ -17,7 +21,10 @@
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import { Separator } from "$lib/components/ui/separator/index.js";
   import { Instances as InstanceStore } from "$lib/instances.svelte";
-  import { pageInfo, type Page } from "$lib/pages";
+  import HostSettings from "$lib/components/host-settings.svelte";
+  import TokenPage from "$lib/components/token-page.svelte";
+  import { mayOpen, pageInfo, type Page } from "$lib/pages";
+  import { tokenLink, type TokenLink } from "$lib/token-links";
   import { Navigation, follow, pageView } from "$lib/navigation.svelte";
   import { defaultSort, type Sort } from "$lib/router";
   import { toast } from "svelte-sonner";
@@ -41,7 +48,9 @@
   let about = $state<About | null>(null);
   let error = $state<string | null>(null);
   const showError = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
-  getAbout().then((a) => (about = a), showError);
+  const loadAbout = () => getAbout().then((a) => (about = a), showError);
+  loadAbout();
+  const emailEnabled = $derived(about?.emailEnabled ?? false);
 
   // undefined while loading; null when signed out.
   let session = $state<Session | null | undefined>(undefined);
@@ -53,10 +62,17 @@
   const view = $derived(nav.route.view);
   /** The page shown; null for an unknown path. */
   const page = $derived<Page | null>(view.page === "notFound" ? null : view.page);
-  const may = (s: Session, p: Page) => {
-    const needs = pageInfo(p).needs;
-    return !needs || s.permissions.includes(needs);
-  };
+  const may = (s: Session, p: Page) => mayOpen(pageInfo(p), s);
+
+  // A link with a one-time token (an invite, a password reset, an email
+  // confirmation) shows its own page, signed in or not, until it's done.
+  let link = $state<TokenLink | null>(tokenLink(location.pathname, location.hash));
+  function leaveLink() {
+    link = null;
+    // Leaves the token's URL without a history entry, so Back can't
+    // return to a used link.
+    nav.go({ view: { page: "instance" }, instance: null }, "redirect");
+  }
   const info = $derived(page && pageInfo(page));
   const open = (p: Page) => nav.visit(pageView(p));
 
@@ -149,7 +165,7 @@
 <ModeWatcher />
 <Toaster position="top-center" />
 
-{#if session}
+{#if session && !link}
   <Sidebar.Provider>
     <AppSidebar
       {session}
@@ -204,15 +220,28 @@
               You don't have the Permission to open {info.title}.
             </p>
           {:else if view.page === "users"}
-            <Users {session} />
+            <Users {session} {emailEnabled} />
           {:else if view.page === "roles"}
             <Roles {session} onChanged={reloadSession} />
+          {:else if view.page === "activity"}
+            <Activity />
+          {:else if view.page === "settings"}
+            <HostSettings {session} onChanged={loadAbout} />
+          {:else if view.page === "import"}
+            <ImportReport />
           {:else if view.page === "account"}
-            <Account {session} onSignOut={doSignOut} />
+            <Account {session} {emailEnabled} onSignOut={doSignOut} onChanged={reloadSession} />
+          {:else if view.page === "egresses"}
+            <Egresses {session} />
           {:else if view.page === "voice"}
             <VoiceIdentities />
+          {:else if view.page === "about"}
+            <AboutPage {about} sourceUrl={upstreamSourceUrl} />
           {:else if view.page === "queue"}
-            <Queue {instances} />
+            <Queue
+              {instances}
+              onCreateInstance={session.permissions.includes("instances.manage") ? newInstance : undefined}
+            />
           {:else if view.page === "playlists"}
             <Playlists
               permissions={session.permissions}
@@ -259,8 +288,20 @@
     <main class="mx-auto w-full max-w-5xl px-4 py-6">
       {#if error}
         <p class="text-destructive" role="alert">The Host isn't answering: {error}</p>
+      {:else if link}
+        <TokenPage
+          {link}
+          onSignedIn={(s) => {
+            session = s;
+            leaveLink();
+          }}
+          onDone={() => {
+            leaveLink();
+            reloadSession();
+          }}
+        />
       {:else if session === null}
-        <SignInForm setup={setupRequired} onSignedIn={(s) => (session = s)} />
+        <SignInForm setup={setupRequired} {emailEnabled} onSignedIn={(s) => (session = s)} />
       {/if}
     </main>
     <footer class="flex flex-wrap items-center gap-2 px-4 py-3 text-sm text-muted-foreground">

@@ -1,0 +1,47 @@
+# acoustic-bot-egress as a plain binary under systemd. See docs/egress.md.
+#
+# Put the binary at /usr/local/bin/acoustic-bot-egress and the settings in
+# /etc/acoustic-bot-egress.env:
+#
+#   ACOUSTIC_URL=https://music.example.org
+#   ACOUSTIC_PAIRING_TOKEN=<token from Add egress>
+#
+# then: systemctl enable --now acoustic-bot-egress
+
+[Unit]
+Description=acoustic-bot residential Egress
+Documentation=https://github.com/AckermannM/acoustic-bot/blob/main/docs/egress.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/acoustic-bot-egress.env
+# The credential is kept in /var/lib/acoustic-bot-egress.
+Environment=ACOUSTIC_EGRESS_DATA_DIR=%S/acoustic-bot-egress
+StateDirectory=acoustic-bot-egress
+StateDirectoryMode=0700
+DynamicUser=yes
+ExecStart=/usr/local/bin/acoustic-bot-egress run
+Restart=on-failure
+# 3: revoked, or the pairing token was refused; it needs a new token.
+RestartPreventExitStatus=3
+RestartSec=10s
+
+# It only dials out and reads its own state.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
