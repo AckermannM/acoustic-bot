@@ -115,6 +115,15 @@ acoustic-bot doesn't import SinusBot's Instances or their TeamSpeak identities: 
 
 yt-dlp traffic leaves through an Egress on a home network, which dials in over the same HTTPS address; the Host needs no extra port. See [Running an Egress](egress.md).
 
+## yt-dlp updates
+
+The image pins a yt-dlp version, but YouTube changes faster than images are rebuilt. Once a day (first a few minutes after start) the Host installs the latest yt-dlp from PyPI into a new venv in `yt-dlp/` on the data volume, checks it with a short extraction and only then switches to it; if the check fails, the previous version stays in use. The version in use and the one before are kept; until the first update, the image's yt-dlp is in use.
+
+Owners set it under *Administration → Host settings → yt-dlp updates*, which also shows the version in use and how the last update went:
+
+- **Channel:** `stable` by default; `nightly` gets fixes sooner but is less tested.
+- **Check through:** the Egress the check runs through. On a Host with no Egress paired it runs direct. With Egresses paired but none picked, or with the picked one offline or paused, the update is skipped and shown as *not tested*, and is tried again an hour later.
+
 ## Third-party terms
 
 Some features sit against third-party terms (YouTube, Spotify, Deezer). acoustic-bot is self-hosted and non-commercial, and complying with those terms is the operator's responsibility. See [ADR-0002](adr/0002-third-party-terms-stance.md).

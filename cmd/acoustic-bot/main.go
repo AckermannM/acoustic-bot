@@ -27,6 +27,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ts3"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
+	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 	"github.com/AckermannM/acoustic-bot/web"
 )
 
@@ -141,6 +142,21 @@ func serve() error {
 	if err := egresses.ListenProxy(ctx, "127.0.0.1:0"); err != nil {
 		return err
 	}
+	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Log: log})
+
+	// yt-dlp updates itself into the data volume; the yt-dlp there comes
+	// first on the PATH, ahead of the image's.
+	ytdlpUpdater := ytdlp.NewUpdater(ytdlp.Options{
+		Dir:    filepath.Join(cfg.DataDir, "yt-dlp"),
+		Env:    ytdlp.Python{},
+		Store:  db,
+		Router: router,
+		Log:    log,
+	})
+	if err := os.Setenv("PATH", ytdlpUpdater.BinDir()+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
+		return err
+	}
+	go ytdlpUpdater.Run(ctx)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
@@ -160,6 +176,7 @@ func serve() error {
 			Mail:        mail.SMTP{},
 			// The SinusBot importer saves its reports there.
 			ImportReports: filepath.Join(cfg.DataDir, sinusbot.ReportsDir),
+			YtDlp:         ytdlpUpdater,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

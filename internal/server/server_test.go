@@ -73,6 +73,7 @@ func options(t *testing.T, db server.Store) server.Options {
 		SourceURL:   "https://git.example.org/fork",
 		PublicURL:   "https://music.example.org",
 		Mail:        &mailbox{},
+		YtDlp:       newYtDlp(t, db, hub),
 	}
 }
 
