@@ -19,6 +19,9 @@ type Player interface {
 	Enqueue(id int64, it instance.QueueItem, front bool) (int, error)
 	SetVolume(id int64, percent int)
 	Status(id int64) instance.Status
+	PlayPlaylist(id int64, p instance.Playlist) error
+	SetRepeat(id int64, mode store.RepeatMode)
+	SetShuffle(id int64, on bool)
 }
 
 // queueListMax is how many Queue items !queue lists.
@@ -44,6 +47,12 @@ func (r *Router) playback() []Command {
 		{Name: "vol", Args: "[0-100]", Summary: "show or set the volume",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.volume},
 		{Name: "playing", Summary: "show what is playing", Run: r.playing},
+		{Name: "playlist", Args: "[<playlist>]", Summary: "play a Playlist, by name or #ID, or list the Playlists",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.playlist},
+		{Name: "repeat", Args: "[off|playlist]", Summary: "set or cycle what repeats: nothing or the Playlist",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.repeat},
+		{Name: "shuffle", Args: "[on|off]", Summary: "shuffle the Playlist or play it in order; the Queue is never shuffled",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.shuffle},
 		{Name: "search", Args: "<words>", Summary: "find Tracks in the Library by title, artist or album",
 			Needs: []access.Permission{access.LibraryView, access.QueueAdd}, Run: r.search},
 	}
@@ -177,6 +186,9 @@ func (r *Router) playing(c Call) string {
 	if st.Playing != nil {
 		msg = "Now playing: " + st.Playing.Name() + "."
 	}
+	if st.Playlist != nil {
+		msg += fmt.Sprintf(" Playing from the Playlist %s (%d of %d).", st.Playlist.Name, st.Playlist.Position, st.Playlist.Length)
+	}
 	if n := len(st.Queue); n > 0 {
 		msg += fmt.Sprintf(" %d in the Queue.", n)
 	}
@@ -218,4 +230,124 @@ func (r *Router) playerError(what string, err error) string {
 	}
 	r.log.Error("chat: "+what, "err", err)
 	return internalErrorReply
+}
+
+// playlistListMax is how many Playlists !playlist lists.
+const playlistListMax = 10
+
+// playlist plays the Playlist the arguments name, "#3" or "3" by ID,
+// anything else by name: an exact match first, else the first name that
+// contains it. Without arguments it lists the Playlists.
+func (r *Router) playlist(c Call) string {
+	all, err := r.o.Store.Playlists(c.Ctx)
+	if err != nil {
+		r.log.Error("chat: list Playlists", "err", err)
+		return internalErrorReply
+	}
+	if c.Args == "" {
+		return listPlaylists(c, all)
+	}
+	var found *store.Playlist
+	if id, perr := strconv.ParseInt(strings.TrimPrefix(c.Args, "#"), 10, 64); perr == nil {
+		for i := range all {
+			if all[i].ID == id {
+				found = &all[i]
+			}
+		}
+	} else {
+		want := strings.ToLower(c.Args)
+		for i := range all {
+			name := strings.ToLower(all[i].Name)
+			if name == want {
+				found = &all[i]
+				break
+			}
+			if found == nil && strings.Contains(name, want) {
+				found = &all[i]
+			}
+		}
+	}
+	if found == nil {
+		return fmt.Sprintf("No Playlist matches %q. Send %splaylist for the list.", c.Args, c.Prefix())
+	}
+	lib := instance.Library{Store: r.o.Store, TrackPath: r.o.TrackPath}
+	p, err := lib.Playlist(c.Ctx, found.ID)
+	if err != nil {
+		r.log.Error("chat: load Playlist", "playlist", found.ID, "err", err)
+		return internalErrorReply
+	}
+	err = r.o.Player.PlayPlaylist(c.Instance.ID, p)
+	if errors.Is(err, instance.ErrEmptyPlaylist) {
+		return fmt.Sprintf("The Playlist %s has no Tracks.", p.Name)
+	}
+	if err != nil {
+		return r.playerError("play Playlist", err)
+	}
+	return fmt.Sprintf("Playing the Playlist %s, starting with %s.", p.Name, p.Tracks[0].Name())
+}
+
+func listPlaylists(c Call, all []store.Playlist) string {
+	if len(all) == 0 {
+		return "There are no Playlists yet."
+	}
+	var b strings.Builder
+	b.WriteString("Playlists:")
+	for _, p := range all[:min(len(all), playlistListMax)] {
+		n := "Tracks"
+		if p.Length == 1 {
+			n = "Track"
+		}
+		fmt.Fprintf(&b, "\n#%d %s (%d %s)", p.ID, p.Name, p.Length, n)
+	}
+	if len(all) > playlistListMax {
+		fmt.Fprintf(&b, "\n… and %d more.", len(all)-playlistListMax)
+	}
+	fmt.Fprintf(&b, "\nPlay one with %splaylist #ID.", c.Prefix())
+	return b.String()
+}
+
+// repeat sets the repeat mode the arguments name, or cycles it: off →
+// Playlist → off.
+func (r *Router) repeat(c Call) string {
+	mode := store.RepeatMode(strings.ToLower(c.Args))
+	switch {
+	case c.Args == "" && c.Instance.Repeat == store.RepeatPlaylist:
+		mode = store.RepeatOff
+	case c.Args == "":
+		mode = store.RepeatPlaylist
+	case mode != store.RepeatOff && mode != store.RepeatPlaylist:
+		return fmt.Sprintf("Send %srepeat off or %srepeat playlist, or %srepeat alone to switch.", c.Prefix(), c.Prefix(), c.Prefix())
+	}
+	if err := r.o.Store.SetInstanceRepeat(c.Ctx, c.Instance.ID, mode); err != nil {
+		r.log.Error("chat: set repeat", "err", err)
+		return internalErrorReply
+	}
+	r.o.Player.SetRepeat(c.Instance.ID, mode)
+	if mode == store.RepeatPlaylist {
+		return "Repeat: the Playlist starts over when it ends."
+	}
+	return "Repeat is off."
+}
+
+// shuffle turns shuffle on or off as the arguments say, or switches it.
+func (r *Router) shuffle(c Call) string {
+	var on bool
+	switch strings.ToLower(c.Args) {
+	case "":
+		on = !c.Instance.Shuffle
+	case "on":
+		on = true
+	case "off":
+	default:
+		return fmt.Sprintf("Send %sshuffle on or %sshuffle off, or %sshuffle alone to switch.", c.Prefix(), c.Prefix(), c.Prefix())
+	}
+	if err := r.o.Store.SetInstanceShuffle(c.Ctx, c.Instance.ID, on); err != nil {
+		r.log.Error("chat: set shuffle", "err", err)
+		return internalErrorReply
+	}
+	r.o.Player.SetShuffle(c.Instance.ID, on)
+	if on {
+		return "Shuffle is on: the Playlist plays in a random order."
+	}
+	return "Shuffle is off: the Playlist plays in order."
 }

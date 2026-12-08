@@ -112,6 +112,14 @@ export type Instance = {
   nowPlayingInChat: boolean;
   /** Whether the Track playing is shown in the Instance's TeamSpeak description. */
   nowPlayingInDescription: boolean;
+  /** What it repeats: nothing, or its Playlist when it ends. */
+  repeat: RepeatMode;
+  /** Whether it plays Playlists in a random order. */
+  shuffle: boolean;
+  /** What plays when it has nothing to play; null for nothing. */
+  idleSource: Source | null;
+  /** What plays when it connects; null for nothing (then the idle source plays). */
+  startupSource: Source | null;
   status: {
     state: InstanceState;
     channel: Channel | null;
@@ -131,9 +139,27 @@ export type Instance = {
     paused: boolean;
     /** How long the Track is, in ms; 0 when unknown or live. */
     duration: number;
+    /** The Playlist it plays whenever the Queue is empty, or null. */
+    playlist: PlaylistStatus | null;
+    repeat: RepeatMode;
+    shuffle: boolean;
   };
   /** What the signed-in User may do on this Instance. */
   permissions: string[];
+};
+
+export type RepeatMode = "off" | "playlist";
+
+/** An Instance's idle or startup source: a Track or a Playlist. */
+export type Source = { trackId: number } | { playlistId: number };
+
+/** The Playlist an Instance plays. */
+export type PlaylistStatus = {
+  id: number;
+  name: string;
+  /** Where in the Playlist the Track that played last from it is, from 1; 0 before the first. */
+  position: number;
+  length: number;
 };
 
 /** A Track as an Instance plays it. */
@@ -162,6 +188,8 @@ export type InstanceSettings = Partial<{
   commandPrefix: string;
   nowPlayingInChat: boolean;
   nowPlayingInDescription: boolean;
+  idleSource: Source | null;
+  startupSource: Source | null;
 }>;
 
 export const listInstances = () => call<Instance[]>("GET", "/instances");
@@ -204,6 +232,24 @@ export const enqueueFront = (id: number, trackId: number) =>
 
 export const removeFromQueue = (id: number, item: number) =>
   call<Instance>("DELETE", `/instances/${id}/queue/${item}`);
+
+/** Plays a folder's Tracks in tree order: the first now, the rest at the front of the Queue. */
+export const playFolderOnInstance = (id: number, folderId: number) =>
+  call<Instance>("POST", `/instances/${id}/play`, { folderId });
+
+/** Adds a folder's Tracks, in tree order, to the end of the Queue or from position 1. */
+export const enqueueFolder = (id: number, folderId: number, front = false) =>
+  call<Instance>("POST", `/instances/${id}/queue${front ? "/front" : ""}`, { folderId });
+
+/** Plays a Playlist from its start; the Queue still wins whenever a Track ends. */
+export const playPlaylist = (id: number, playlistId: number) =>
+  call<Instance>("POST", `/instances/${id}/playlist`, { playlistId });
+
+export const setRepeat = (id: number, mode: RepeatMode) =>
+  call<Instance>("PUT", `/instances/${id}/repeat`, { mode });
+
+export const setShuffle = (id: number, shuffle: boolean) =>
+  call<Instance>("PUT", `/instances/${id}/shuffle`, { shuffle });
 
 /** Moves a Queue item to a position, counted from 1. */
 export const moveInQueue = (id: number, item: number, position: number) =>
@@ -302,6 +348,43 @@ export const editFolder = (id: number, edit: Partial<{ name: string; parentId: n
 
 /** Deletes an empty folder. */
 export const deleteFolder = (id: number) => call<void>("DELETE", `/folders/${id}`);
+
+/** A Playlist in the Library. */
+export type Playlist = {
+  id: number;
+  name: string;
+  /** Who created it, null once that User is gone. */
+  createdBy: { id: number; username: string } | null;
+  createdAt: string;
+  /** How many Tracks it has, and how long they last together. */
+  length: number;
+  durationMs: number;
+};
+
+/** A Playlist with its Tracks, in order; a Track may appear more than once. */
+export type PlaylistDetail = Playlist & { tracks: Track[] };
+
+/** Every Playlist, or those a Track is in (the warning before deleting it). */
+export const listPlaylists = (trackId?: number) =>
+  call<Playlist[]>("GET", trackId === undefined ? "/playlists" : `/playlists?track=${trackId}`);
+
+export const getPlaylist = (id: number) => call<PlaylistDetail>("GET", `/playlists/${id}`);
+
+/** Tracks and folders (each standing for its Tracks in tree order) to put in a Playlist. */
+export type PlaylistItems = { trackIds?: number[]; folderIds?: number[] };
+
+export const createPlaylist = (name: string, items: PlaylistItems = {}) =>
+  call<PlaylistDetail>("POST", "/playlists", { name, ...items });
+
+/** Renames a Playlist or replaces its Tracks with trackIds, in order. */
+export const editPlaylist = (id: number, edit: { name?: string; trackIds?: number[] }) =>
+  call<PlaylistDetail>("PATCH", `/playlists/${id}`, edit);
+
+/** Adds Tracks and folders to the end of a Playlist. */
+export const addToPlaylist = (id: number, items: PlaylistItems) =>
+  call<PlaylistDetail>("POST", `/playlists/${id}/tracks`, items);
+
+export const deletePlaylist = (id: number) => call<void>("DELETE", `/playlists/${id}`);
 
 /** A Permission of the catalogue. */
 export type PermissionInfo = {

@@ -8,9 +8,14 @@
     createInstance,
     editInstance,
     listChannels,
+    listPlaylists,
+    listTracks,
     type Channel,
     type Instance,
     type InstanceSettings,
+    type Playlist,
+    type Source,
+    type Track,
   } from "$lib/api";
 
   let {
@@ -48,6 +53,27 @@
     channelBy = "id";
     channelId = id;
   }
+  // The idle and startup sources, as "" for nothing, "t:ID" for a Track or
+  // "p:ID" for a Playlist. They are offered, and sent, only once the
+  // Library's Tracks and Playlists are known, so a User who can't see them
+  // never clears them by saving.
+  const sourceKey = (s: Source | null | undefined) =>
+    !s ? "" : "trackId" in s ? `t:${s.trackId}` : `p:${s.playlistId}`;
+  const sourceOf = (k: string): Source | null =>
+    k.startsWith("t:")
+      ? { trackId: Number(k.slice(2)) }
+      : k.startsWith("p:")
+        ? { playlistId: Number(k.slice(2)) }
+        : null;
+  let idleSource = $state(sourceKey(initial?.idleSource));
+  let startupSource = $state(sourceKey(initial?.startupSource));
+  let library = $state<{ tracks: Track[]; playlists: Playlist[] } | null>(null);
+  Promise.all([listTracks(), listPlaylists()]).then(
+    ([tracks, playlists]) => (library = { tracks, playlists }),
+    () => {}, // no Library: the sources stay as they are
+  );
+  const trackName = (t: Track) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
+
   let commandPrefix = $state(initial?.commandPrefix ?? "!");
   let nowPlayingInChat = $state(initial?.nowPlayingInChat ?? false);
   let nowPlayingInDescription = $state(initial?.nowPlayingInDescription ?? false);
@@ -78,6 +104,7 @@
       commandPrefix,
       nowPlayingInChat,
       nowPlayingInDescription,
+      ...(library ? { idleSource: sourceOf(idleSource), startupSource: sourceOf(startupSource) } : {}),
     };
     try {
       onSaved(await (initial ? editInstance(initial.id, s) : createInstance(s)));
@@ -192,6 +219,51 @@
       description on the Voice server
     </label>
   </fieldset>
+  {#if library}
+    {@const lib = library}
+    {#snippet sourcePicker(id: string, label: string, hint: string, value: string, set: (v: string) => void)}
+      <div class="grid gap-2">
+        <Label for={id}>{label}</Label>
+        <select
+          {id}
+          class="h-9 rounded-md border bg-background px-2 text-sm"
+          {value}
+          onchange={(e) => set(e.currentTarget.value)}
+        >
+          <option value="">Nothing</option>
+          {#if lib.playlists.length > 0}
+            <optgroup label="Playlists">
+              {#each lib.playlists as p (p.id)}
+                <option value="p:{p.id}">{p.name}</option>
+              {/each}
+            </optgroup>
+          {/if}
+          {#if lib.tracks.length > 0}
+            <optgroup label="Tracks">
+              {#each lib.tracks as t (t.id)}
+                <option value="t:{t.id}">{trackName(t)}</option>
+              {/each}
+            </optgroup>
+          {/if}
+        </select>
+        <p class="text-xs text-muted-foreground">{hint}</p>
+      </div>
+    {/snippet}
+    {@render sourcePicker(
+      `${key}-idle`,
+      "Idle source",
+      "Plays, again and again, whenever the Queue and the Playlist run out. Stop silences it until something plays.",
+      idleSource,
+      (v) => (idleSource = v),
+    )}
+    {@render sourcePicker(
+      `${key}-startup`,
+      "Startup source",
+      "Plays when the Instance connects; with nothing here, the idle source does.",
+      startupSource,
+      (v) => (startupSource = v),
+    )}
+  {/if}
   {#if error}
     <p class="text-sm text-destructive sm:col-span-2" role="alert">{error}</p>
   {/if}

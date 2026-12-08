@@ -3,11 +3,12 @@
 import DiscIcon from "@lucide/svelte/icons/disc-3";
 import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
 import LibraryIcon from "@lucide/svelte/icons/library";
+import ListMusicIcon from "@lucide/svelte/icons/list-music";
 import ShieldIcon from "@lucide/svelte/icons/shield";
 import UserIcon from "@lucide/svelte/icons/user";
 import UsersIcon from "@lucide/svelte/icons/users";
 
-export type Page = "instance" | "library" | "users" | "roles" | "account" | "voice";
+export type Page = "instance" | "library" | "playlists" | "users" | "roles" | "account" | "voice";
 
 export type PageInfo = {
   page: Page;
@@ -22,6 +23,7 @@ export type PageInfo = {
 export const pages: PageInfo[] = [
   { page: "instance", title: "Instance", section: "Music", icon: DiscIcon },
   { page: "library", title: "Library", section: "Music", icon: LibraryIcon, needs: "library.view" },
+  { page: "playlists", title: "Playlists", section: "Music", icon: ListMusicIcon, needs: "library.view" },
   { page: "users", title: "Users", section: "Administration", icon: UsersIcon, needs: "users.manage" },
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },

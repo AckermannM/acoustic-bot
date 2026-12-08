@@ -1,0 +1,120 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/store"
+)
+
+// sourceRef names an Instance's idle or startup source: a Track or a
+// Playlist.
+type sourceRef struct {
+	TrackID    int64 `json:"trackId,omitempty"`
+	PlaylistID int64 `json:"playlistId,omitempty"`
+}
+
+func newSourceRef(s store.Source) *sourceRef {
+	if s.IsZero() {
+		return nil
+	}
+	return &sourceRef{TrackID: s.Track, PlaylistID: s.Playlist}
+}
+
+// library is the Library as Instances play it.
+func (a *api) library() instance.Library {
+	return instance.Library{Store: a.o.Store, TrackPath: a.o.Blobs.Path}
+}
+
+type playlistRequest struct {
+	PlaylistID int64 `json:"playlistId"`
+}
+
+// playPlaylist plays a Playlist on the Instance from its start, in place
+// of what plays; the Queue stays and wins whenever a Track ends.
+func (a *api) playPlaylist(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	var req playlistRequest
+	if !readJSON(w, r, &req, "Send a JSON object with playlistId.") {
+		return
+	}
+	p, err := a.library().Playlist(r.Context(), req.PlaylistID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such Playlist.")
+		return
+	}
+	if err != nil {
+		internalError(w, r, "load Playlist", err)
+		return
+	}
+	err = a.o.Instances.PlayPlaylist(in.ID, p)
+	switch {
+	case errors.Is(err, instance.ErrNotConnected):
+		notConnected(w)
+	case errors.Is(err, instance.ErrEmptyPlaylist):
+		writeError(w, http.StatusBadRequest, "The Playlist has no Tracks.")
+	case err != nil:
+		internalError(w, r, "play Playlist", err)
+	default:
+		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+	}
+}
+
+type repeatRequest struct {
+	Mode store.RepeatMode `json:"mode"`
+}
+
+// setRepeat sets what the Instance repeats: "off" or "playlist".
+func (a *api) setRepeat(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	var req repeatRequest
+	if !readJSON(w, r, &req, `Send a JSON object with mode, "off" or "playlist".`) {
+		return
+	}
+	if req.Mode != store.RepeatOff && req.Mode != store.RepeatPlaylist {
+		writeError(w, http.StatusBadRequest, `The repeat mode is "off" or "playlist".`)
+		return
+	}
+	if err := a.o.Store.SetInstanceRepeat(r.Context(), in.ID, req.Mode); err != nil {
+		internalError(w, r, "set repeat", err)
+		return
+	}
+	in.Repeat = req.Mode
+	a.o.Instances.SetRepeat(in.ID, in.Repeat)
+	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+}
+
+type shuffleRequest struct {
+	Shuffle *bool `json:"shuffle"`
+}
+
+// setShuffle sets whether the Instance shuffles its Playlist.
+func (a *api) setShuffle(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	const hint = "Send a JSON object with shuffle, true or false."
+	var req shuffleRequest
+	if !readJSON(w, r, &req, hint) {
+		return
+	}
+	if req.Shuffle == nil {
+		writeError(w, http.StatusBadRequest, hint)
+		return
+	}
+	if err := a.o.Store.SetInstanceShuffle(r.Context(), in.ID, *req.Shuffle); err != nil {
+		internalError(w, r, "set shuffle", err)
+		return
+	}
+	in.Shuffle = *req.Shuffle
+	a.o.Instances.SetShuffle(in.ID, in.Shuffle)
+	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+}

@@ -29,6 +29,11 @@ type Store interface {
 	Track(ctx context.Context, id int64) (store.Track, error)
 	SearchTracks(ctx context.Context, query string, limit int) ([]store.Track, error)
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
+	SetInstanceRepeat(ctx context.Context, id int64, mode store.RepeatMode) error
+	SetInstanceShuffle(ctx context.Context, id int64, on bool) error
+	Playlists(ctx context.Context) ([]store.Playlist, error)
+	Playlist(ctx context.Context, id int64) (store.Playlist, error)
+	PlaylistTracks(ctx context.Context, id int64) ([]store.Track, error)
 }
 
 // Options configures a Router.

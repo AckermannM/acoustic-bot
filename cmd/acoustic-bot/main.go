@@ -85,10 +85,12 @@ func serve() error {
 	// The chat commands play on the Instances, which pass them their chat:
 	// commands is set before any Instance connects.
 	var commands *chat.Router
+	library := instance.Library{Store: db, TrackPath: blobs.Path}
 	instances := instance.NewManager(instance.Options{
 		Platform: ts3.Platform{Log: log},
 		Log:      log,
 		Store:    db,
+		Fallback: library.Fallback,
 		Chat: func(ctx context.Context, id int64, m voice.Message) string {
 			return commands.Handle(ctx, id, m)
 		},
@@ -158,7 +160,7 @@ func resumeInstances(ctx context.Context, db *store.Store, m *instance.Manager) 
 	}
 	for _, in := range all {
 		if in.Connected {
-			m.SetVolume(in.ID, in.Volume)
+			m.Restore(in)
 			m.Connect(in.ID, instance.Config(in))
 		}
 	}

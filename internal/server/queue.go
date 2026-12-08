@@ -10,33 +10,53 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
-// trackRequest names a Track in the Library.
+// trackRequest names a Track in the Library, or a folder that stands for
+// every Track in it and its subfolders.
 type trackRequest struct {
-	TrackID int64 `json:"trackId"`
+	TrackID  int64 `json:"trackId"`
+	FolderID int64 `json:"folderId"`
 }
 
-// libraryTrack returns the Track the request body's trackId names, as an
-// Instance plays it, or answers with what went wrong.
-func (a *api) libraryTrack(w http.ResponseWriter, r *http.Request) (instance.Track, bool) {
+// libraryTracks returns the Tracks the request body names, as an Instance
+// plays them: one Track, or a folder's Tracks in tree order. Otherwise it
+// answers with what went wrong.
+func (a *api) libraryTracks(w http.ResponseWriter, r *http.Request) ([]instance.Track, bool) {
 	var req trackRequest
-	if !readJSON(w, r, &req, "Send a JSON object with trackId.") {
-		return instance.Track{}, false
+	if !readJSON(w, r, &req, "Send a JSON object with trackId or folderId.") {
+		return nil, false
 	}
-	t, err := a.o.Store.Track(r.Context(), req.TrackID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "No such Track.")
-		return instance.Track{}, false
+	var tracks []store.Track
+	if req.FolderID != 0 {
+		var ok bool
+		if tracks, ok = a.folderTracks(w, r, []int64{req.FolderID}); !ok {
+			return nil, false
+		}
+		if len(tracks) == 0 {
+			writeError(w, http.StatusBadRequest, "The folder has no Tracks.")
+			return nil, false
+		}
+	} else {
+		t, err := a.o.Store.Track(r.Context(), req.TrackID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "No such Track.")
+			return nil, false
+		}
+		if err != nil {
+			internalError(w, r, "look up Track", err)
+			return nil, false
+		}
+		tracks = []store.Track{t}
 	}
-	if err != nil {
-		internalError(w, r, "look up Track", err)
-		return instance.Track{}, false
+	out := make([]instance.Track, 0, len(tracks))
+	for _, t := range tracks {
+		path, err := a.o.Blobs.Path(t.Blob)
+		if err != nil {
+			internalError(w, r, "find the Track's audio", err)
+			return nil, false
+		}
+		out = append(out, instance.NewTrack(t, path))
 	}
-	path, err := a.o.Blobs.Path(t.Blob)
-	if err != nil {
-		internalError(w, r, "find the Track's audio", err)
-		return instance.Track{}, false
-	}
-	return instance.NewTrack(t, path), true
+	return out, true
 }
 
 func (a *api) enqueue(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -47,19 +67,23 @@ func (a *api) enqueueFront(w http.ResponseWriter, r *http.Request, c *caller) {
 	a.addToQueue(w, r, c, true)
 }
 
-// addToQueue adds a Track to the Instance's Queue, at its end or at
-// position 1. While nothing plays, it plays at once.
+// addToQueue adds a Track, or a folder's Tracks, to the Instance's Queue,
+// at its end or from position 1. While nothing plays, the first plays at
+// once.
 func (a *api) addToQueue(w http.ResponseWriter, r *http.Request, c *caller, front bool) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
 	}
-	t, ok := a.libraryTrack(w, r)
+	tracks, ok := a.libraryTracks(w, r)
 	if !ok {
 		return
 	}
-	it := instance.QueueItem{Track: t, AddedBy: c.user.ID, By: c.user.Username}
-	if _, err := a.o.Instances.Enqueue(in.ID, it, front); errors.Is(err, instance.ErrNotConnected) {
+	items := make([]instance.QueueItem, 0, len(tracks))
+	for _, t := range tracks {
+		items = append(items, instance.QueueItem{Track: t, AddedBy: c.user.ID, By: c.user.Username})
+	}
+	if _, err := a.o.Instances.EnqueueAll(in.ID, items, front); errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
 		return
 	} else if err != nil {

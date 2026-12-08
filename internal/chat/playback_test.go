@@ -13,10 +13,25 @@ import (
 
 // player is a fake chat.Player: one Instance with a Queue, no audio.
 type player struct {
-	playing *instance.Track
-	queue   []instance.QueueItem
-	volume  int
+	playing  *instance.Track
+	queue    []instance.QueueItem
+	volume   int
+	playlist *instance.Playlist
+	repeat   store.RepeatMode
+	shuffle  bool
 }
+
+func (p *player) PlayPlaylist(_ int64, pl instance.Playlist) error {
+	if len(pl.Tracks) == 0 {
+		return instance.ErrEmptyPlaylist
+	}
+	p.playlist, p.playing = &pl, &pl.Tracks[0]
+	return nil
+}
+
+func (p *player) SetRepeat(_ int64, mode store.RepeatMode) { p.repeat = mode }
+
+func (p *player) SetShuffle(_ int64, on bool) { p.shuffle = on }
 
 func (p *player) Play(_ int64, t instance.Track) error { p.playing = &t; return nil }
 
@@ -46,7 +61,11 @@ func (p *player) Enqueue(_ int64, it instance.QueueItem, front bool) (int, error
 func (p *player) SetVolume(_ int64, v int) { p.volume = v }
 
 func (p *player) Status(int64) instance.Status {
-	return instance.Status{State: instance.Connected, Playing: p.playing, Queue: p.queue}
+	st := instance.Status{State: instance.Connected, Playing: p.playing, Queue: p.queue, Repeat: p.repeat, Shuffle: p.shuffle}
+	if p.playlist != nil {
+		st.Playlist = &instance.PlaylistStatus{ID: p.playlist.ID, Name: p.playlist.Name, Position: 1, Length: len(p.playlist.Tracks)}
+	}
+	return st
 }
 
 // newDJ returns a bot with the playback commands and two Tracks in the
@@ -221,5 +240,89 @@ func TestSearchNeedsToSeeTheLibraryOrQueue(t *testing.T) {
 	b, _ := newDJ(t, access.PlaybackControl)
 	if got := b.say(stranger, "!search order"); !strings.Contains(got, "may not") {
 		t.Errorf("!search without queue add or library view = %q, want a refusal", got)
+	}
+}
+
+// playlists adds the Playlists Evening (Ceremony, Blue Monday) and Empty
+// to b's Library.
+func playlists(t *testing.T, b *bot) {
+	t.Helper()
+	if _, err := b.db.CreatePlaylist(t.Context(), "Evening", []int64{2, 1}, b.owner.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.db.CreatePlaylist(t.Context(), "Empty", nil, b.owner.ID, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlaylistStartsAPlaylistByNameOrIDOrListsThem(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	playlists(t, b)
+
+	got := b.say(stranger, "!playlist even")
+	if p.playlist == nil || p.playlist.Name != "Evening" || len(p.playlist.Tracks) != 2 || p.playlist.Tracks[0].Title != "Ceremony" {
+		t.Fatalf("!playlist even: playlist %+v, want Evening with its Tracks in order", p.playlist)
+	}
+	if p.playlist.Tracks[0].Path == "" {
+		t.Error("the Playlist's Tracks have no audio")
+	}
+	if !strings.Contains(got, "Evening") || !strings.Contains(got, "Ceremony") {
+		t.Errorf("!playlist even = %q, want it to name the Playlist and its first Track", got)
+	}
+	if got := b.say(stranger, "!playlist #2"); !strings.Contains(got, "no Tracks") {
+		t.Errorf("!playlist of an empty one = %q, want it refused", got)
+	}
+	if got := b.say(stranger, "!playlist polka"); !strings.Contains(got, "No Playlist") {
+		t.Errorf("!playlist polka = %q", got)
+	}
+	if got := b.say(stranger, "!playlist"); !strings.Contains(got, "#1 Evening (2 Tracks)") || !strings.Contains(got, "#2 Empty") {
+		t.Errorf("!playlist = %q, want the Playlists listed with IDs", got)
+	}
+	if got := b.say(stranger, "!playing"); !strings.Contains(got, "from the Playlist Evening") {
+		t.Errorf("!playing = %q, want it to name the Playlist", got)
+	}
+}
+
+func TestRepeatAndShuffleAreSetCycledAndKept(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	stored := func() store.Instance {
+		in, err := b.db.Instance(t.Context(), b.in.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+
+	if got := b.say(stranger, "!repeat"); !strings.Contains(got, "Playlist") || p.repeat != store.RepeatPlaylist || stored().Repeat != store.RepeatPlaylist {
+		t.Errorf("!repeat from off = %q, repeat %q, stored %q; want Playlist", got, p.repeat, stored().Repeat)
+	}
+	if got := b.say(stranger, "!repeat"); !strings.Contains(got, "off") || p.repeat != store.RepeatOff {
+		t.Errorf("!repeat from Playlist = %q, repeat %q; want off", got, p.repeat)
+	}
+	if b.say(stranger, "!repeat playlist"); p.repeat != store.RepeatPlaylist {
+		t.Errorf("!repeat playlist: repeat %q", p.repeat)
+	}
+	if got := b.say(stranger, "!repeat sometimes"); !strings.Contains(got, "off") || p.repeat != store.RepeatPlaylist {
+		t.Errorf("!repeat sometimes = %q, repeat %q; want its usage, unchanged", got, p.repeat)
+	}
+
+	if got := b.say(stranger, "!shuffle"); !strings.Contains(got, "on") || !p.shuffle || !stored().Shuffle {
+		t.Errorf("!shuffle = %q, shuffle %v, stored %v; want on", got, p.shuffle, stored().Shuffle)
+	}
+	if got := b.say(stranger, "!shuffle off"); !strings.Contains(got, "off") || p.shuffle {
+		t.Errorf("!shuffle off = %q, shuffle %v", got, p.shuffle)
+	}
+}
+
+func TestPlaylistRepeatAndShuffleNeedPlaybackControl(t *testing.T) {
+	b, p := newDJ(t, access.QueueAdd)
+	playlists(t, b)
+	for _, cmd := range []string{"!playlist evening", "!repeat", "!shuffle"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
+			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
+		}
+	}
+	if p.playlist != nil || p.repeat != "" || p.shuffle {
+		t.Errorf("player changed: %+v", p)
 	}
 }
