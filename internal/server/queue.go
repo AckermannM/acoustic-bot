@@ -127,6 +127,31 @@ func (a *api) moveInQueue(w http.ResponseWriter, r *http.Request, c *caller) {
 	})
 }
 
+// clearedQueue answers a clear: how many items it removed, and the
+// Instance as it is now.
+type clearedQueue struct {
+	Removed  int          `json:"removed"`
+	Instance instanceInfo `json:"instance"`
+}
+
+// clearQueue removes every upcoming Queue item. What plays now plays on.
+func (a *api) clearQueue(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	n, err := a.o.Instances.ClearQueue(in.ID)
+	if errors.Is(err, instance.ErrNotConnected) {
+		notConnected(w)
+		return
+	}
+	if err != nil {
+		internalError(w, r, "clear the Queue", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, clearedQueue{Removed: n, Instance: a.instanceInfo(in, c)})
+}
+
 // editQueue applies edit to the Queue item the path's {item} names.
 func (a *api) editQueue(w http.ResponseWriter, r *http.Request, c *caller, edit func(store.Instance, int64) error) {
 	in, ok := a.loadInstance(w, r)

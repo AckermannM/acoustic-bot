@@ -267,6 +267,10 @@ export const setRepeat = (id: number, mode: RepeatMode) =>
 export const setShuffle = (id: number, shuffle: boolean) =>
   call<Instance>("PUT", `/instances/${id}/shuffle`, { shuffle });
 
+/** Removes every upcoming Queue item; what plays now plays on. */
+export const clearQueue = (id: number) =>
+  call<{ removed: number; instance: Instance }>("DELETE", `/instances/${id}/queue`);
+
 /** Moves a Queue item to a position, counted from 1. */
 export const moveInQueue = (id: number, item: number, position: number) =>
   call<Instance>("POST", `/instances/${id}/queue/${item}/move`, { position });

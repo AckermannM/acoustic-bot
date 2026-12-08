@@ -4,6 +4,7 @@
   import SignInForm from "$lib/components/sign-in-form.svelte";
   import Instances from "$lib/components/instances.svelte";
   import Library from "$lib/components/library.svelte";
+  import Queue from "$lib/components/queue.svelte";
   import Playlists from "$lib/components/playlists.svelte";
   import Users from "$lib/components/users.svelte";
   import Roles from "$lib/components/roles.svelte";
@@ -210,6 +211,8 @@
             <Account {session} onSignOut={doSignOut} />
           {:else if view.page === "voice"}
             <VoiceIdentities />
+          {:else if view.page === "queue"}
+            <Queue {instances} />
           {:else if view.page === "playlists"}
             <Playlists
               permissions={session.permissions}

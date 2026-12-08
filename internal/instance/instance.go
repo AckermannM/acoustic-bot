@@ -718,6 +718,24 @@ func (m *Manager) MoveInQueue(id, itemID int64, position int) error {
 	})
 }
 
+// ClearQueue removes every Queue item and returns how many it removed.
+// What plays now plays on, and the Playlist and idle source carry on after
+// it as before.
+func (m *Manager) ClearQueue(id int64) (int, error) {
+	r := m.running(id)
+	if r == nil {
+		return 0, ErrNotConnected
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := len(r.queue)
+	if n > 0 {
+		r.queue = nil
+		m.Changed(id)
+	}
+	return n, nil
+}
+
 // editQueue applies edit to the Instance's Queue and the index of the
 // item with that ID.
 func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) []QueueItem) error {
