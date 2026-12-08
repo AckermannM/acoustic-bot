@@ -1,13 +1,13 @@
 name: Image
 
-# Builds the acoustic-bot image natively on amd64 and arm64 runners and
-# smoke-tests each.
+# Builds the acoustic-bot and acoustic-bot-egress images natively on amd64
+# and arm64 runners and smoke-tests each.
 #
 # - Pull requests build and test, unless they only touch docs.
 # - Publishing is a deliberate step: run this workflow by hand ("Run
-#   workflow") on main. It pushes one multi-arch image to GHCR, tagged main,
-#   sha-<commit> and, if given, the `tag` input. Run on another branch, it
-#   only builds and tests.
+#   workflow") on main. It pushes each image to GHCR as one multi-arch
+#   image, tagged main, sha-<commit> and, if given, the `tag` input. Run on
+#   another branch, it only builds and tests.
 
 on:
   pull_request:
@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGE: ghcr.io/ackermannm/acoustic-bot
+  REGISTRY: ghcr.io/ackermannm
   PUBLISH: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
 jobs:
@@ -54,16 +54,24 @@ jobs:
           fi
 
   build:
-    name: Build ${{ matrix.platform }}
+    name: Build ${{ matrix.image }} ${{ matrix.platform }}
     needs: version
     strategy:
       fail-fast: false
       matrix:
+        image: [acoustic-bot, acoustic-bot-egress]
+        platform: [linux/amd64, linux/arm64]
         include:
           - platform: linux/amd64
             runner: ubuntu-24.04
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
+          - image: acoustic-bot
+            dockerfile: Dockerfile
+            smoke-test: scripts/image-smoke-test.sh
+          - image: acoustic-bot-egress
+            dockerfile: Dockerfile.egress
+            smoke-test: scripts/egress-image-smoke-test.sh
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -75,14 +83,15 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform }}
           build-args: VERSION=${{ needs.version.outputs.version }}
           load: true
-          tags: acoustic-bot:ci
-          cache-from: type=gha,scope=${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+          tags: ${{ matrix.image }}:ci
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform }}
       - name: Smoke test
-        run: scripts/image-smoke-test.sh acoustic-bot:ci
+        run: ${{ matrix.smoke-test }} ${{ matrix.image }}:ci
       - if: env.PUBLISH == 'true'
         uses: docker/login-action@v4
         with:
@@ -95,10 +104,11 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform }}
           build-args: VERSION=${{ needs.version.outputs.version }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform }}
       - name: Export digest
         if: env.PUBLISH == 'true'
         env:
@@ -111,24 +121,31 @@ jobs:
       - if: env.PUBLISH == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: digests-${{ env.PLATFORM_PAIR }}
+          name: digests-${{ matrix.image }}-${{ env.PLATFORM_PAIR }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
   publish:
-    name: Publish multi-arch image
+    name: Publish multi-arch ${{ matrix.image }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [version, build]
+    strategy:
+      matrix:
+        image: [acoustic-bot, acoustic-bot-egress]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
+    env:
+      IMAGE: ghcr.io/ackermannm/${{ matrix.image }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-*
+          # The trailing "linux-" keeps acoustic-bot from matching
+          # acoustic-bot-egress's digests.
+          pattern: digests-${{ matrix.image }}-linux-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4

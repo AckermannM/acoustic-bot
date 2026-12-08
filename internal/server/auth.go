@@ -40,6 +40,9 @@ type need struct {
 	onInstance bool
 	// owner asks for an Owner, whatever their Grants.
 	owner bool
+	// egress means the caller is an Egress, not a User: the handler
+	// checks its credential, and sessions don't count.
+	egress bool
 }
 
 var (
@@ -48,6 +51,7 @@ var (
 	// ownerOnly is for what the PRD reserves to Owners, such as the SMTP
 	// settings and their credentials.
 	ownerOnly = need{signedIn: true, owner: true}
+	byEgress  = need{egress: true}
 )
 
 // requires asks for a session whose User holds any of ps on the Host.
@@ -75,6 +79,8 @@ func (n need) String() string {
 		return s
 	case n.signedIn:
 		return "signed-in"
+	case n.egress:
+		return "egress"
 	default:
 		return "public"
 	}
