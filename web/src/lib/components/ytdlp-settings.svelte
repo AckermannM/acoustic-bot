@@ -16,6 +16,8 @@
     type YtDlpOutcome,
   } from "$lib/api";
 
+  let { session }: { session: { user: { id: number } } } = $props();
+
   let ytdlp = $state<YtDlp | null>(null);
   let egresses = $state<Egress[]>([]);
   let error = $state<string | null>(null);
@@ -33,7 +35,9 @@
   }
 
   getYtDlp().then(fill, show);
-  listEgresses().then((e) => (egresses = e), show);
+  // The check uses the Egress as the picking Owner's: only one they
+  // paired or that is shared with them.
+  listEgresses().then((all) => (egresses = all.filter((e) => e.owner.id === session.user.id || e.sharedWithYou)), show);
 
   const outcomes: Record<YtDlpOutcome, string> = {
     updated: "Updated",
@@ -110,8 +114,9 @@
           {/each}
         </select>
         <p class="text-sm text-muted-foreground">
-          On a Host with no Egress paired the check runs direct. Otherwise, if no Egress is picked or the picked one
-          is offline, the update is skipped and shown as not tested.
+          Only an Egress you paired or that is shared with you can be picked. On a Host with no Egress paired the
+          check runs direct. Otherwise, if no Egress is picked or the picked one is offline or paused, the update is
+          skipped, shown as not tested and tried again an hour later.
         </p>
       </div>
       <div>

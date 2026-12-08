@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/weblink"
 )
 
 // maxStationURLBytes bounds a Station's link.
@@ -50,8 +50,7 @@ func cleanStationURL(s string) (string, bool) {
 	if s == "" || len(s) > maxStationURLBytes {
 		return "", false
 	}
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if !weblink.Valid(s) {
 		return "", false
 	}
 	return s, true

@@ -52,7 +52,7 @@ func newYtDlp(t *testing.T, db server.Store, hub *egress.Hub) *ytdlp.Updater {
 		Dir:    filepath.Join(t.TempDir(), "yt-dlp"),
 		Env:    fakePyPI{},
 		Store:  s,
-		Router: egress.NewRouter(egress.RouterOptions{Store: s, Hub: hub}),
+		Router: egress.NewRouter(egress.RouterOptions{Store: s, Hub: hub}).Routes(),
 		Log:    slog.New(slog.DiscardHandler),
 	})
 }
@@ -122,6 +122,25 @@ func TestAnOwnerPicksTheYtDlpChannelAndTheEgressForTheCheck(t *testing.T) {
 	}
 	if got := h.owner.ytdlp(); got.Channel != "stable" || got.EgressID != nil {
 		t.Errorf("settings = %+v, want stable, no Egress", got)
+	}
+}
+
+// An Owner sees every Egress, but the check uses one only if they paired
+// it or it is shared with them.
+func TestAnOwnerPicksOnlyAnEgressTheyMayUseForTheCheck(t *testing.T) {
+	h := newHost(t)
+	bob, bobUser := h.addUser("bob")
+	h.grant(toUser(h.role("Admin"), bobUser))
+	e := bob.pairOffline("Bob's")
+	pick := fmt.Sprintf(`{"channel":"stable","egressId":%d}`, e.ID)
+	if res := h.owner.do(http.MethodPut, "/api/v1/settings/ytdlp", pick); res.Code != http.StatusBadRequest {
+		t.Errorf("pick bob's unshared Egress: status = %d, want 400", res.Code)
+	}
+	if res := bob.do(http.MethodPost, fmt.Sprintf("/api/v1/egresses/%d/shares", e.ID), `{"username":"alice"}`); res.Code != http.StatusCreated && res.Code != http.StatusOK {
+		t.Fatalf("share: status = %d, body %s", res.Code, res.Body)
+	}
+	if res := h.owner.do(http.MethodPut, "/api/v1/settings/ytdlp", pick); res.Code != http.StatusOK {
+		t.Errorf("pick bob's shared Egress: status = %d, body %s", res.Code, res.Body)
 	}
 }
 

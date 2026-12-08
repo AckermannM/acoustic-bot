@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -24,7 +23,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
-	"github.com/AckermannM/acoustic-bot/internal/streams"
+	"github.com/AckermannM/acoustic-bot/internal/weblink"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
@@ -64,6 +63,12 @@ type Store interface {
 	activity.Recorder
 }
 
+// YTDLP runs yt-dlp; ytdlp.Program is one.
+type YTDLP interface {
+	Info(ctx context.Context, link, proxy string) (ytdlp.Info, error)
+	Download(ctx context.Context, link, proxy, dst string) error
+}
+
 // Options configures a Downloader.
 type Options struct {
 	Store Store
@@ -72,8 +77,8 @@ type Options struct {
 	// Probe reads a downloaded file's tags and length; audio.Probe in
 	// production.
 	Probe  func(ctx context.Context, path string) (audio.Info, error)
-	Router streams.Router
-	YTDLP  streams.YTDLP
+	Router egress.Routes
+	YTDLP  YTDLP
 	// Cached returns the Stream cache's file with a link's audio, if it
 	// has one; (*streams.Streamer).Cached in production.
 	Cached func(link string) (string, bool)
@@ -122,8 +127,8 @@ type Result struct {
 // user's: a new Playlist needs Playlists create, and refreshing one edit
 // own or any on it.
 func (d *Downloader) Download(ctx context.Context, link string, user int64, perms access.Set) (Result, error) {
-	if !webLink(link) {
-		return Result{}, streams.ErrNotALink
+	if !weblink.Valid(link) {
+		return Result{}, weblink.ErrNotALink
 	}
 	if user == 0 {
 		return Result{}, egress.ErrNotAUser
@@ -157,7 +162,7 @@ func (d *Downloader) Download(ctx context.Context, link string, user int64, perm
 	}
 	switch {
 	case info.Upcoming():
-		return Result{}, streams.ErrNotStarted
+		return Result{}, ytdlp.ErrNotStarted
 	case info.Live():
 		return Result{}, ErrLive
 	}
@@ -217,7 +222,7 @@ func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source strin
 		return Result{}, err
 	}
 	if len(entries) == 0 {
-		return Result{}, streams.ErrEmptyPlaylist
+		return Result{}, ytdlp.ErrEmptyPlaylist
 	}
 	res := d.items(ctx, entries, folder, egress.Job{User: user}, user)
 	if len(res.Tracks) == 0 {
@@ -545,11 +550,4 @@ func clean(s string) string {
 		s = string([]rune(s)[:maxTagRunes])
 	}
 	return s
-}
-
-// webLink reports whether link is an http or https link: yt-dlp is never
-// handed a file, or one of its search prefixes.
-func webLink(link string) bool {
-	u, err := url.Parse(link)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }

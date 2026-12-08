@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 var (
 	ErrUnknownChannel = errors.New(`the channel must be "stable" or "nightly"`)
 	ErrUnknownEgress  = errors.New("there is no such Egress")
+	ErrEgressNotYours = errors.New("you may pick only an Egress you paired or that is shared with you")
 )
 
 // Purpose names the check in the picked Egress's usage log.
@@ -46,6 +48,9 @@ type Settings struct {
 	Channel Channel `json:"channel"`
 	// Egress is the Egress the check runs through, 0 if none is picked.
 	Egress int64 `json:"egress"`
+	// PickedBy is the Owner who picked it: the check uses the Egress as
+	// theirs, so only while they paired it or it is shared with them.
+	PickedBy int64 `json:"pickedBy,omitempty"`
 }
 
 // Outcome is how an update ended. Its value is a stable name used in the
@@ -108,11 +113,7 @@ type Store interface {
 	SetSetting(ctx context.Context, key string, v any) error
 	AnyEgress(ctx context.Context) (bool, error)
 	Egress(ctx context.Context, id int64) (store.Egress, error)
-}
-
-// Router routes the check; *egress.Router is one.
-type Router interface {
-	Route(ctx context.Context, job egress.Job) (*egress.Route, error)
+	UsableEgresses(ctx context.Context, userID int64, since time.Time) ([]store.EgressAccess, error)
 }
 
 // Options configures an Updater.
@@ -121,7 +122,7 @@ type Options struct {
 	Dir    string
 	Env    Env
 	Store  Store
-	Router Router
+	Router egress.Routes
 	// Image is the program name of the image's yt-dlp, found on the
 	// PATH; "yt-dlp" if empty.
 	Image string
@@ -141,9 +142,11 @@ type Options struct {
 const (
 	DefaultFirstCheck = 5 * time.Minute
 	DefaultEvery      = time.Hour
-	// Interval is the time between updates. An update that wasn't tested
-	// or failed is tried again at the next check.
+	// Interval is the time between updates, a failed one included.
 	Interval = 24 * time.Hour
+	// RetryNotTested is when an update that couldn't be tested, as the
+	// picked Egress was offline, is tried again.
+	RetryNotTested = time.Hour
 	// updateTimeout bounds one update: making the venv, pip and the check.
 	updateTimeout = 10 * time.Minute
 )
@@ -206,15 +209,19 @@ func (u *Updater) Run(ctx context.Context) {
 	}
 }
 
-// due reports whether an update is due: none ran yet, the last is an
-// Interval ago, or it wasn't tested or failed.
+// due reports whether an update is due: none ran yet, or the last is an
+// Interval ago, or RetryNotTested if it wasn't tested.
 func (u *Updater) due(ctx context.Context) (bool, error) {
 	var last Result
 	ok, err := u.o.Store.Setting(ctx, lastKey, &last)
 	if err != nil || !ok {
 		return err == nil, err
 	}
-	return last.Outcome == NotTested || last.Outcome == Failed || u.o.Now().Sub(last.At) >= Interval, nil
+	wait := Interval
+	if last.Outcome == NotTested {
+		wait = RetryNotTested
+	}
+	return u.o.Now().Sub(last.At) >= wait, nil
 }
 
 // BinDir is the directory with the yt-dlp in use once an update put one
@@ -267,17 +274,27 @@ func (u *Updater) settings(ctx context.Context) (Settings, error) {
 	return s, nil
 }
 
-// Configure saves an Owner's settings; the next update uses them.
+// Configure saves an Owner's settings; the next update uses them. The
+// Egress must be one s.PickedBy paired or that is shared with them.
 func (u *Updater) Configure(ctx context.Context, s Settings) error {
 	if s.Channel != Stable && s.Channel != Nightly {
 		return ErrUnknownChannel
 	}
-	if s.Egress != 0 {
-		if _, err := u.o.Store.Egress(ctx, s.Egress); errors.Is(err, store.ErrNotFound) {
-			return ErrUnknownEgress
-		} else if err != nil {
-			return err
-		}
+	if s.Egress == 0 {
+		s.PickedBy = 0
+		return u.o.Store.SetSetting(ctx, settingsKey, s)
+	}
+	if _, err := u.o.Store.Egress(ctx, s.Egress); errors.Is(err, store.ErrNotFound) {
+		return ErrUnknownEgress
+	} else if err != nil {
+		return err
+	}
+	usable, err := u.o.Store.UsableEgresses(ctx, s.PickedBy, u.o.Now())
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(usable, func(a store.EgressAccess) bool { return a.ID == s.Egress }) {
+		return ErrEgressNotYours
 	}
 	return u.o.Store.SetSetting(ctx, settingsKey, s)
 }
@@ -314,12 +331,16 @@ func (u *Updater) update(ctx context.Context) Result {
 	// The way out is settled first: without one the update is skipped.
 	proxy := ""
 	if s.Egress != 0 {
-		route, err := u.o.Router.Route(ctx, egress.Job{Egress: s.Egress, Purpose: Purpose, URL: egress.CheckURL})
+		route, err := u.o.Router.Route(ctx, egress.Job{User: s.PickedBy, Egress: s.Egress, Purpose: Purpose, URL: egress.CheckURL})
 		switch {
 		case errors.Is(err, egress.ErrOffline):
-			return end(NotTested, "The Egress picked for the check is offline or paused, so the update was skipped.")
-		case errors.Is(err, egress.ErrNoEgress):
-			return end(NotTested, "The Egress picked for the check no longer exists; pick another in Host settings.")
+			return end(NotTested, "The Egress picked for the check is offline, so the update was skipped.")
+		case errors.Is(err, egress.ErrPaused):
+			return end(NotTested, "The Egress picked for the check is paused, so the update was skipped.")
+		case errors.Is(err, egress.ErrQuotaUsed):
+			return end(NotTested, "The daily quota on the Egress picked for the check is used up, so the update was skipped.")
+		case errors.Is(err, egress.ErrNoEgress), errors.Is(err, egress.ErrNotAUser):
+			return end(NotTested, "The Egress picked for the check no longer exists or is no longer shared with whoever picked it; pick another in Host settings.")
 		case err != nil:
 			return end(Failed, "Couldn't reach the Egress picked for the check: "+err.Error())
 		}

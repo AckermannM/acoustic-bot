@@ -154,6 +154,9 @@ type Store interface {
 	ShareEgress(ctx context.Context, sh store.EgressShare) error
 	UnshareEgress(ctx context.Context, egressID, userID int64) error
 	EgressShares(ctx context.Context, egressID int64) ([]store.EgressShare, error)
+	// UsableEgresses returns the Egresses a User paired or that are shared
+	// with them, with their use since a time.
+	UsableEgresses(ctx context.Context, userID int64, since time.Time) ([]store.EgressAccess, error)
 	EgressUses(ctx context.Context, egressID int64) ([]store.EgressUse, error)
 }
 
@@ -174,6 +177,9 @@ type Options struct {
 	// Egresses holds the paired Egresses' tunnels and the proxy through
 	// them. Its Traffic should go to Store.AddEgressTraffic.
 	Egresses *egress.Hub
+	// Routes picks the way out of yt-dlp jobs the API runs itself: the
+	// Egress Test button's check.
+	Routes egress.Routes
 	// EgressCheck runs the Egress Test button's short yt-dlp check
 	// through proxyURL, and says what it found; egress.Check in
 	// production.

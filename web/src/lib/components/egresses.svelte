@@ -2,8 +2,9 @@
   // Residential Egresses: pair one with Add egress, see whether each is
   // connected and how much it carried, test it with a short yt-dlp check,
   // pause it, share it, read its usage log and revoke it. A User sees their
-  // own; an Owner sees, pauses and revokes every one, but tests and shares
-  // only their own.
+  // own and those shared with them, which they may test; an Owner sees,
+  // pauses and revokes every one, but tests only those they may use.
+  // Tests go through the same rules as any job, into the usage log.
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
@@ -167,11 +168,13 @@
                   ></span>
                   <span class="font-medium">{e.name}</span>
                   {#if e.owner.id !== session.user.id}
-                    <span class="text-muted-foreground">· {e.owner.username}'s</span>
+                    <span class="text-muted-foreground">
+                      · {e.owner.username}'s{e.sharedWithYou ? ", shared with you" : ""}
+                    </span>
                   {/if}
                 </div>
                 <div class="flex gap-1">
-                  {#if e.owner.id === session.user.id}
+                  {#if e.owner.id === session.user.id || e.sharedWithYou}
                     <Button
                       size="sm"
                       variant="outline"
@@ -181,15 +184,22 @@
                       {check === "running" ? "Testing…" : "Test"}
                     </Button>
                   {/if}
-                  <Button size="sm" variant="outline" onclick={() => setPaused(e, !e.paused)}>
-                    {e.paused ? "Resume" : "Pause"}
-                  </Button>
-                  <Button size="sm" variant="ghost" aria-expanded={!!open[e.id]} onclick={() => (open[e.id] = !open[e.id])}>
-                    {open[e.id] ? "Hide details" : "Sharing and usage"}
-                  </Button>
-                  <Button size="sm" variant="ghost" class="text-destructive" onclick={() => revoke(e)}>
-                    Revoke
-                  </Button>
+                  {#if e.owner.id === session.user.id || session.user.owner}
+                    <Button size="sm" variant="outline" onclick={() => setPaused(e, !e.paused)}>
+                      {e.paused ? "Resume" : "Pause"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-expanded={!!open[e.id]}
+                      onclick={() => (open[e.id] = !open[e.id])}
+                    >
+                      {open[e.id] ? "Hide details" : "Sharing and usage"}
+                    </Button>
+                    <Button size="sm" variant="ghost" class="text-destructive" onclick={() => revoke(e)}>
+                      Revoke
+                    </Button>
+                  {/if}
                 </div>
               </div>
               <p class="text-muted-foreground">

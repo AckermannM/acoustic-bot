@@ -36,6 +36,9 @@ type egressInfo struct {
 	BytesDown  int64       `json:"bytesDown"`
 	Paused     bool        `json:"paused"`
 	CreatedAt  time.Time   `json:"createdAt"`
+	// SharedWithYou is set for an Egress someone else shared with the
+	// caller: they may use and test it, not pause or revoke it.
+	SharedWithYou bool `json:"sharedWithYou"`
 }
 
 // egressOwner is the User who paired an Egress.
@@ -67,17 +70,29 @@ func (c *caller) sees(e store.Egress) bool {
 	return c.user.Owner || e.Owner == c.user.ID
 }
 
-// listEgresses lists the Egresses the caller may see.
+// listEgresses lists the Egresses the caller may see: their own, those
+// shared with them, or every one for an Owner.
 func (a *api) listEgresses(w http.ResponseWriter, r *http.Request, c *caller) {
 	all, err := a.o.Store.Egresses(r.Context())
 	if err != nil {
 		internalError(w, r, "list Egresses", err)
 		return
 	}
+	usable, err := a.o.Store.UsableEgresses(r.Context(), c.user.ID, time.Now())
+	if err != nil {
+		internalError(w, r, "list Egresses shared with the caller", err)
+		return
+	}
+	shared := map[int64]bool{}
+	for _, u := range usable {
+		shared[u.ID] = !u.Own
+	}
 	out := []egressInfo{}
 	for _, e := range all {
-		if c.sees(e) {
-			out = append(out, a.egressInfo(e))
+		if c.sees(e) || shared[e.ID] {
+			info := a.egressInfo(e)
+			info.SharedWithYou = shared[e.ID]
+			out = append(out, info)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -428,31 +443,53 @@ func (a *api) listEgressUses(w http.ResponseWriter, r *http.Request, c *caller) 
 	writeJSON(w, http.StatusOK, out)
 }
 
-// testEgress runs a short yt-dlp check through the Egress. Only its owner
-// may: an Owner sees every Egress but uses only those shared with them.
+// egressTestPurpose names the Test button's check in the usage log.
+const egressTestPurpose = "Test"
+
+// testEgress runs a short yt-dlp check through the Egress, as any job of
+// the caller's would go: only through one they paired or that is shared
+// with them (an Owner sees every Egress but uses only those), within
+// their quota, and into the usage log.
 func (a *api) testEgress(w http.ResponseWriter, r *http.Request, c *caller) {
-	e, ok := a.pathEgress(w, r, c)
+	id, ok := pathID(w, r, "No such Egress.")
 	if !ok {
 		return
 	}
-	if e.Owner != c.user.ID {
-		writeError(w, http.StatusForbidden, "Only the User who paired an Egress can test it.")
-		return
-	}
-	lease, err := a.o.Egresses.Lease(e.ID)
-	if errors.Is(err, egress.ErrOffline) {
-		writeError(w, http.StatusConflict, "The Egress isn't connected.")
+	e, err := a.o.Store.Egress(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such Egress.")
 		return
 	}
 	if err != nil {
-		internalError(w, r, "lease Egress", err)
+		internalError(w, r, "look up Egress", err)
 		return
 	}
-	defer lease.Release()
+	exit, err := a.o.Routes.Route(r.Context(), egress.Job{User: c.user.ID, Egress: e.ID, Purpose: egressTestPurpose, URL: egress.CheckURL})
+	switch {
+	case errors.Is(err, egress.ErrNoEgress) && !c.sees(e):
+		writeError(w, http.StatusNotFound, "No such Egress.")
+		return
+	case errors.Is(err, egress.ErrNoEgress):
+		writeError(w, http.StatusForbidden, "You may test only an Egress you paired or that is shared with you.")
+		return
+	case errors.Is(err, egress.ErrOffline):
+		writeError(w, http.StatusConflict, "The Egress isn't connected.")
+		return
+	case errors.Is(err, egress.ErrPaused):
+		writeError(w, http.StatusConflict, "The Egress is paused: resume it to test it.")
+		return
+	case errors.Is(err, egress.ErrQuotaUsed):
+		writeError(w, http.StatusConflict, "Your daily quota on this Egress is used up.")
+		return
+	case err != nil:
+		internalError(w, r, "route the Egress test", err)
+		return
+	}
+	defer exit.Done(context.WithoutCancel(r.Context()))
 	ctx, cancel := context.WithTimeout(r.Context(), egressCheckTimeout)
 	defer cancel()
 	start := time.Now()
-	msg, err := a.o.EgressCheck(ctx, lease.URL())
+	msg, err := a.o.EgressCheck(ctx, exit.Proxy())
 	res := map[string]any{"ok": err == nil, "message": msg, "durationMs": time.Since(start).Milliseconds()}
 	if err != nil {
 		res["message"] = err.Error()

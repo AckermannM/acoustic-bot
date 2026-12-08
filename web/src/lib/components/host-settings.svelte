@@ -13,7 +13,10 @@
   import StreamCacheSettings from "$lib/components/stream-cache-settings.svelte";
   import { getSmtp, removeSmtp, saveSmtp, sendTestMail, type Smtp, type SmtpSecurity } from "$lib/api";
 
-  let { session, onChanged }: { session: { email: string | null }; onChanged: () => void } = $props();
+  let {
+    session,
+    onChanged,
+  }: { session: { email: string | null; user: { id: number } }; onChanged: () => void } = $props();
 
   let smtp = $state<Smtp | null>(null);
   let error = $state<string | null>(null);
@@ -172,7 +175,7 @@
     </Card.Content>
   </Card.Root>
 
-  <YtDlpSettings />
+  <YtDlpSettings {session} />
 
   <YtDlpCookiesSettings />
 

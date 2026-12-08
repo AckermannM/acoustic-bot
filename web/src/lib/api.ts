@@ -855,6 +855,8 @@ export type Egress = {
   /** A paused Egress carries no new job. */
   paused: boolean;
   createdAt: string;
+  /** Set for someone else's Egress shared with the caller: they may use and test it. */
+  sharedWithYou: boolean;
 };
 
 /** An Egress shared with one User; a null quota (per day) is unlimited. */
@@ -880,7 +882,7 @@ export type EgressPairing = { token: string; expiresAt: string };
 /** What the Test button's yt-dlp check through an Egress found. */
 export type EgressCheck = { ok: boolean; message: string; durationMs: number };
 
-/** The caller's Egresses; an Owner gets every one. */
+/** The caller's Egresses and those shared with them; an Owner gets every one. */
 export const listEgresses = () => call<Egress[]>("GET", "/egresses");
 
 export const createEgressPairing = (name: string) =>

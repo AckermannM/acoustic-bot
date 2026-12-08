@@ -13,6 +13,13 @@ import (
 	"time"
 )
 
+// What a link holds that can't be played or saved. Their texts are fit to
+// show whoever sent the link.
+var (
+	ErrNotStarted    = errors.New("that live stream hasn't started yet")
+	ErrEmptyPlaylist = errors.New("that playlist has nothing in it")
+)
+
 // Program runs the yt-dlp program at Path ("yt-dlp" on the PATH if "")
 // for jobs: it reads what a link holds, downloads its audio, or streams
 // live audio from it. Every run goes through the proxy it is given, an

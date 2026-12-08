@@ -21,7 +21,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
-	"github.com/AckermannM/acoustic-bot/internal/streams"
+	"github.com/AckermannM/acoustic-bot/internal/weblink"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
@@ -50,7 +50,7 @@ func (r *route) Done(context.Context) {
 	})
 }
 
-func (r *router) Route(_ context.Context, j egress.Job) (streams.Route, error) {
+func (r *router) Route(_ context.Context, j egress.Job) (egress.Exit, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	who := j.User
@@ -314,7 +314,7 @@ func TestALiveStreamCantBeSavedToTheLibrary(t *testing.T) {
 func TestOnlyWebLinksAreDownloaded(t *testing.T) {
 	f := newFixture(t)
 	for _, link := range []string{"ytsearch:song", "/etc/passwd", "file:///etc/passwd"} {
-		if _, err := f.d.Download(t.Context(), link, f.user.ID, curator); !errors.Is(err, streams.ErrNotALink) {
+		if _, err := f.d.Download(t.Context(), link, f.user.ID, curator); !errors.Is(err, weblink.ErrNotALink) {
 			t.Errorf("%s: err = %v, want ErrNotALink", link, err)
 		}
 	}

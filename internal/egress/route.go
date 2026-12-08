@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,6 +25,9 @@ var (
 	// ErrNoneConnected fails a job when none of the Egresses its User may
 	// use came online in time.
 	ErrNoneConnected = errors.New("none of the egresses available to you is connected")
+	// ErrPaused fails a job at once when every Egress its User may use
+	// is paused: only a person resuming one helps, so it doesn't wait.
+	ErrPaused = errors.New("your egress is paused; resume it in the web UI, or ask whoever shared it with you to")
 )
 
 // Defaults for RouterOptions.
@@ -89,17 +93,47 @@ type Job struct {
 	// User who originally asked for the item: the job uses their
 	// Egresses.
 	Origin int64
-	// Egress, if set, is the one Egress a Host job (the yt-dlp update's
-	// check) uses whoever it belongs to. Such a job doesn't wait: it fails
-	// with ErrOffline if the Egress isn't connected or is paused.
+	// Egress, if set, is the one Egress the job uses, such as the Test
+	// button's or the yt-dlp update's check: it must be its User's own or
+	// shared with them, as for any job. Such a job doesn't wait: it fails
+	// with ErrOffline if the Egress isn't connected, ErrPaused if it is
+	// paused.
 	Egress int64
-	// Purpose names a Host job in the usage log, which otherwise names
-	// the User.
+	// Purpose, if set, says in the usage log what the job was for, after
+	// the User's name.
 	Purpose string
 	// URL is what yt-dlp fetches, for the usage log.
 	URL string
 	// Wait overrides RouterOptions.Wait if not 0.
 	Wait time.Duration
+}
+
+// Routes picks the Exit each yt-dlp job takes. A Router is one, through
+// Routes; it is the seam the packages that run yt-dlp jobs take, so tests
+// can stand in for it.
+type Routes interface {
+	Route(ctx context.Context, job Job) (Exit, error)
+}
+
+// Exit is how one job's traffic leaves the Host; a *Route is one.
+type Exit interface {
+	// Proxy is the proxy to give yt-dlp, "" for direct.
+	Proxy() string
+	// Done ends the job's use of its Egress.
+	Done(ctx context.Context)
+}
+
+// Routes returns rt as Routes.
+func (rt *Router) Routes() Routes { return routes{rt} }
+
+type routes struct{ rt *Router }
+
+func (r routes) Route(ctx context.Context, job Job) (Exit, error) {
+	route, err := r.rt.Route(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	return route, nil
 }
 
 // Route is how one job's traffic leaves the Host: through an Egress, or
@@ -162,11 +196,8 @@ func (rt *Router) Route(ctx context.Context, job Job) (*Route, error) {
 	if err != nil {
 		return nil, err
 	}
-	if job.Egress != 0 {
-		if !paired {
-			return &Route{}, nil
-		}
-		return rt.pinned(ctx, job)
+	if !paired && job.Egress != 0 {
+		return &Route{}, nil
 	}
 	user := job.User
 	if user == 0 {
@@ -177,6 +208,9 @@ func (rt *Router) Route(ctx context.Context, job Job) (*Route, error) {
 	}
 	if !paired {
 		return &Route{}, nil
+	}
+	if job.Egress != 0 {
+		return rt.pinned(ctx, user, job)
 	}
 	wait := job.Wait
 	if wait == 0 {
@@ -215,7 +249,7 @@ func (rt *Router) try(ctx context.Context, user int64, job Job) (*Route, error) 
 	if len(usable) == 0 {
 		return nil, ErrNoEgress
 	}
-	left := 0
+	left, unpaused := 0, 0
 	for _, a := range usable {
 		if used(a) {
 			continue
@@ -224,31 +258,44 @@ func (rt *Router) try(ctx context.Context, user int64, job Job) (*Route, error) 
 		if a.Paused {
 			continue
 		}
-		r, err := rt.lease(ctx, a.ID, store.EgressUse{User: user, URL: job.URL, At: now})
+		unpaused++
+		r, err := rt.lease(ctx, a.ID, use(user, job, now))
 		if errors.Is(err, ErrOffline) {
 			continue
 		}
 		return r, err
 	}
-	if left == 0 {
+	switch {
+	case left == 0:
 		return nil, ErrQuotaUsed
+	case unpaused == 0:
+		return nil, ErrPaused
 	}
 	return nil, nil
 }
 
-// pinned leases the one Egress a Host job names.
-func (rt *Router) pinned(ctx context.Context, job Job) (*Route, error) {
-	e, err := rt.o.Store.Egress(ctx, job.Egress)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, ErrNoEgress
-	}
+// pinned leases the one Egress job names, if user may use it.
+func (rt *Router) pinned(ctx context.Context, user int64, job Job) (*Route, error) {
+	now := time.Now()
+	usable, err := rt.o.Store.UsableEgresses(ctx, user, now.Add(-quotaWindow))
 	if err != nil {
 		return nil, err
 	}
-	if e.Paused {
-		return nil, ErrOffline
+	i := slices.IndexFunc(usable, func(a store.EgressAccess) bool { return a.ID == job.Egress })
+	switch {
+	case i < 0:
+		return nil, ErrNoEgress
+	case used(usable[i]):
+		return nil, ErrQuotaUsed
+	case usable[i].Paused:
+		return nil, ErrPaused
 	}
-	return rt.lease(ctx, e.ID, store.EgressUse{Who: job.Purpose, URL: job.URL, At: time.Now()})
+	return rt.lease(ctx, job.Egress, use(user, job, now))
+}
+
+// use is the usage log's entry for user's job, started at now.
+func use(user int64, job Job, now time.Time) store.EgressUse {
+	return store.EgressUse{User: user, Purpose: job.Purpose, URL: job.URL, At: now}
 }
 
 // lease leases Egress id and starts u in its usage log.
