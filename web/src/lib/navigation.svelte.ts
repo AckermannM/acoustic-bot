@@ -2,14 +2,14 @@
 // History API: router.ts decides what a URL means and whether a change adds
 // a history entry; this follows that and restores the route on Back and
 // Forward.
-import { format, historyMode, parse, type Change, type Route, type View } from "$lib/router";
+import { defaultSort, format, historyMode, parse, type Change, type Route, type View } from "$lib/router";
 import type { Page } from "$lib/pages";
 
 const here = () => location.pathname + location.search;
 
-/** The view a page opens on: the Library at its top, unsearched; no Playlist open. */
+/** The view a page opens on: the Library at its top, unsearched, A–Z; no Playlist open. */
 export function pageView(p: Page): View {
-  if (p === "library") return { page: "library", folder: null, query: "" };
+  if (p === "library") return { page: "library", folder: null, query: "", sort: defaultSort };
   if (p === "playlists") return { page: "playlists", playlist: null };
   return { page: p };
 }
@@ -55,8 +55,13 @@ export class Navigation {
     } else if (url !== here()) {
       history.replaceState(null, "", url);
     }
-    if (change === "pick") this.#entry = { ...this.#entry, instance: next.instance };
-    else if (change !== "type") this.#entry = next;
+    const entry = this.#entry;
+    if (change === "pick") this.#entry = { ...entry, instance: next.instance };
+    else if (change === "sort") {
+      // The entry keeps its own search but takes the new sort.
+      if (entry.view.page === "library" && next.view.page === "library")
+        this.#entry = { ...entry, view: { ...entry.view, sort: next.view.sort } };
+    } else if (change !== "type") this.#entry = next;
     this.route = next;
   }
 

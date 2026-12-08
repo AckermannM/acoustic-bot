@@ -18,6 +18,7 @@
   import { Instances as InstanceStore } from "$lib/instances.svelte";
   import { pageInfo, type Page } from "$lib/pages";
   import { Navigation, follow, pageView } from "$lib/navigation.svelte";
+  import { defaultSort, type Sort } from "$lib/router";
   import { toast } from "svelte-sonner";
   import {
     getAbout,
@@ -79,15 +80,23 @@
     instances.creating = true;
   }
 
-  // The Library's folder and search, and the open Playlist, kept in the URL.
-  const openFolder = (folder: number | null) => nav.visit({ page: "library", folder, query: "" });
-  const folderHref = (folder: number | null) => nav.href({ page: "library", folder, query: "" });
+  // The Library's folder, search and sort, and the open Playlist, kept in
+  // the URL. The sort stays the same from folder to folder.
+  const librarySort = () => (view.page === "library" ? view.sort : defaultSort);
+  const openFolder = (folder: number | null) =>
+    nav.visit({ page: "library", folder, query: "", sort: librarySort() });
+  const folderHref = (folder: number | null) =>
+    nav.href({ page: "library", folder, query: "", sort: librarySort() });
+  function sortLibrary(sort: Sort) {
+    if (view.page !== "library") return;
+    nav.go({ ...nav.route, view: { ...view, sort } }, "sort");
+  }
   function search(query: string, committed: boolean) {
     if (view.page !== "library") return;
     nav.go({ ...nav.route, view: { ...view, query } }, committed ? "visit" : "type");
   }
   function folderGone() {
-    nav.go({ ...nav.route, view: pageView("library") }, "redirect");
+    nav.go({ ...nav.route, view: { page: "library", folder: null, query: "", sort: librarySort() } }, "redirect");
     toast.error("That folder doesn't exist any more", { description: "Showing the top of the Library." });
   }
   const openPlaylist = (playlist: number) => nav.visit({ page: "playlists", playlist });
@@ -200,6 +209,8 @@
               {instances}
               folderId={view.folder}
               query={view.query}
+              sort={view.sort}
+              onSort={sortLibrary}
               onOpenFolder={openFolder}
               {folderHref}
               onSearch={search}

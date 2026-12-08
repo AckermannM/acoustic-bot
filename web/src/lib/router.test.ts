@@ -1,10 +1,17 @@
 // The URL ↔ view-state mapping of the web UI (router.ts).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { format, historyMode, parse, type Route } from "./router.ts";
+import { format, historyMode, parse, type Route, type Sort } from "./router.ts";
 
-const library = (folder: number | null = null, query = "", instance: number | null = null): Route => ({
-  view: { page: "library", folder, query },
+const byName: Sort = { column: "name", desc: false };
+
+const library = (
+  folder: number | null = null,
+  query = "",
+  instance: number | null = null,
+  sort: Sort = byName,
+): Route => ({
+  view: { page: "library", folder, query, sort },
   instance,
 });
 
@@ -19,6 +26,18 @@ describe("parse", () => {
     assert.deepEqual(parse("/library/folders/12"), library(12));
     assert.deepEqual(parse("/library?q=black+dog"), library(null, "black dog"));
     assert.deepEqual(parse("/library/folders/3?q=led%20zep&instance=2"), library(3, "led zep", 2));
+  });
+
+  it("reads the Library's sort, A–Z by name without one", () => {
+    assert.deepEqual(parse("/library?sort=length&desc"), library(null, "", null, { column: "length", desc: true }));
+    assert.deepEqual(parse("/library/folders/3?sort=plays"), library(3, "", null, { column: "plays", desc: false }));
+    assert.deepEqual(parse("/library?sort=name&desc"), library(null, "", null, { column: "name", desc: true }));
+    assert.deepEqual(parse("/library?q=zep&sort=artist"), library(null, "zep", null, { column: "artist", desc: false }));
+  });
+
+  it("drops a sort it doesn't know", () => {
+    assert.deepEqual(parse("/library?sort=colour"), library());
+    assert.deepEqual(parse("/library?sort=colour&desc"), library());
   });
 
   it("reads the Playlists and an open Playlist", () => {
@@ -89,6 +108,13 @@ describe("format", () => {
     assert.strictEqual(format({ view: { page: "account" }, instance: 5 }), "/account?instance=5");
   });
 
+  it("adds the sort unless it is A–Z by name", () => {
+    assert.strictEqual(format(library(null, "", null, { column: "length", desc: true })), "/library?sort=length&desc");
+    assert.strictEqual(format(library(3, "zep", 2, { column: "album", desc: false })), "/library/folders/3?q=zep&sort=album&instance=2");
+    assert.strictEqual(format(library(null, "", null, { column: "name", desc: true })), "/library?sort=name&desc");
+    assert.strictEqual(format(library(null, "", null, byName)), "/library");
+  });
+
   it("keeps the path of a Not found page", () => {
     assert.strictEqual(format({ view: { page: "notFound", path: "/nope" }, instance: 1 }), "/nope?instance=1");
   });
@@ -101,6 +127,8 @@ describe("format", () => {
       library(9),
       library(null, "  spaces & ünïcode?/#  "),
       library(4, "q", 8),
+      library(4, "desc", 8, { column: "plays", desc: true }),
+      library(null, "", null, { column: "added", desc: false }),
       { view: { page: "users" }, instance: null },
       { view: { page: "roles" }, instance: 2 },
       { view: { page: "playlists", playlist: 5 }, instance: 1 },
@@ -134,6 +162,10 @@ describe("historyMode", () => {
       historyMode({ view: { page: "instance" }, instance: 1 }, { view: { page: "instance" }, instance: 2 }, "pick"),
       "replace",
     );
+  });
+
+  it("replaces the URL when the Library is sorted", () => {
+    assert.strictEqual(historyMode(at, library(3, "", 1, { column: "length", desc: false }), "sort"), "replace");
   });
 
   it("replaces the URL when a dead link is redirected", () => {

@@ -4,16 +4,25 @@
 // API.
 //
 // Paths: / (the remembered Instance) and /instances/{id}; /library and
-// /library/folders/{id}, with ?q= for a search; /playlists and
+// /library/folders/{id}, with ?q= for a search and ?sort=<column> plus
+// desc for a sort other than A–Z by name; /playlists and
 // /playlists/{id} for an open Playlist; /users, /roles, /account and
 // /voice. ?instance= names the picked Instance
 // anywhere but on the Instance page, whose path names it. Dialogs, the
 // selection and selection mode are never in the URL.
 
+/** The columns the Library can be sorted by: name is a Track's title. */
+export const sortColumns = ["name", "artist", "album", "added", "length", "plays"] as const;
+export type SortColumn = (typeof sortColumns)[number];
+/** How the Library is sorted; folders stay above Tracks whatever it is. */
+export type Sort = { column: SortColumn; desc: boolean };
+/** The sort without one in the URL: A–Z by name. */
+export const defaultSort: Sort = { column: "name", desc: false };
+
 export type View =
   | { page: "instance" }
   /** folder null is the top of the Library; query "" means no search. */
-  | { page: "library"; folder: number | null; query: string }
+  | { page: "library"; folder: number | null; query: string; sort: Sort }
   /** playlist is the open Playlist, if any. */
   | { page: "playlists"; playlist: number | null }
   | { page: "users" | "roles" | "account" | "voice" }
@@ -29,10 +38,10 @@ export type Route = {
 /**
  * Why the route changes: "visit" goes somewhere (a page, a folder, a
  * committed search), "type" is a keystroke of a search, "pick" picks an
- * Instance, "redirect" leaves a dead link (a deleted folder, a missing
+ * Instance, "sort" sorts the Library, "redirect" leaves a dead link (a deleted folder, a missing
  * Instance) for the nearest place that exists.
  */
-export type Change = "visit" | "type" | "pick" | "redirect";
+export type Change = "visit" | "type" | "pick" | "redirect" | "sort";
 
 const simplePages = ["users", "roles", "account", "voice"] as const;
 
@@ -64,10 +73,12 @@ export function parse(url: string): Route {
   }
   if (first === "library") {
     const query = params.get("q") ?? "";
-    if (parts.length === 1) return route({ page: "library", folder: null, query });
+    const column = sortColumns.find((c) => c === (params.get("sort") ?? "name"));
+    const sort = column ? { column, desc: params.has("desc") } : defaultSort;
+    if (parts.length === 1) return route({ page: "library", folder: null, query, sort });
     const folder = id(third);
     if (second !== "folders" || folder === null || rest.length > 0) return notFound;
-    return route({ page: "library", folder, query });
+    return route({ page: "library", folder, query, sort });
   }
   if (first === "playlists") {
     if (parts.length === 1) return route({ page: "playlists", playlist: null });
@@ -90,6 +101,8 @@ export function format(r: Route): string {
     case "library":
       path = v.folder === null ? "/library" : `/library/folders/${v.folder}`;
       if (v.query !== "") params.set("q", v.query);
+      if (v.sort.column !== defaultSort.column || v.sort.desc) params.set("sort", v.sort.column);
+      if (v.sort.desc) params.set("desc", "");
       break;
     case "playlists":
       path = v.playlist === null ? "/playlists" : `/playlists/${v.playlist}`;
@@ -101,7 +114,8 @@ export function format(r: Route): string {
       path = `/${v.page}`;
   }
   if (r.instance !== null) params.set("instance", String(r.instance));
-  const q = params.toString();
+  // desc is a flag: "desc", not "desc=".
+  const q = params.toString().replace(/(^|&)desc=(?=&|$)/, "$1desc");
   return q ? `${path}?${q}` : path;
 }
 

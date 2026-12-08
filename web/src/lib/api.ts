@@ -350,9 +350,34 @@ export const deleteTrack = (id: number) => call<void>("DELETE", `/tracks/${id}`)
 export const trackCoverUrl = (id: number) => `/api/v1/tracks/${id}/cover`;
 
 /** A folder in the Library; parentId is null at the top. */
-export type Folder = { id: number; name: string; parentId: number | null };
+export type Folder = {
+  id: number;
+  name: string;
+  parentId: number | null;
+  /** Who created it, null once that User is gone or for an older folder. */
+  createdBy: { id: number; username: string } | null;
+};
 
+/** Every folder, for the Move to… picker. */
 export const listFolders = () => call<Folder[]>("GET", "/folders");
+
+/** A folder as its parent lists it, with the length of everything inside. */
+export type Subfolder = Folder & { durationMs: number };
+
+/** What the Library view shows of one folder. */
+export type FolderContents = {
+  /** The open folder, null at the top of the Library. */
+  folder: Folder | null;
+  /** The folders it is in, from the top down, for the breadcrumb. */
+  ancestors: Folder[];
+  /** Its subfolders and its Tracks, each A–Z in natural order. */
+  folders: Subfolder[];
+  tracks: Track[];
+};
+
+/** What a folder holds, or the top of the Library for null; 404 for a missing folder. */
+export const folderContents = (id: number | null) =>
+  call<FolderContents>("GET", id === null ? "/library" : `/library?folder=${id}`);
 
 /** What a search of the whole Library found, ranked fzf-style by the Host. */
 export type SearchResult = {
