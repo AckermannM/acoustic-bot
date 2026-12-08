@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -16,7 +17,7 @@ import (
 // Downloads saves links to the Library; *downloads.Downloader is one.
 // Its errors are fit to show the caller.
 type Downloads interface {
-	Download(ctx context.Context, link string, user int64) (downloads.Result, error)
+	Download(ctx context.Context, link string, user int64, perms access.Set) (downloads.Result, error)
 	SaveStream(ctx context.Context, t instance.Track, user int64) (store.Track, bool, error)
 	Refresh(ctx context.Context, id, user int64) (downloads.Result, error)
 }
@@ -68,7 +69,7 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		notConnected(w)
 		return
 	}
-	res, err := a.o.Downloads.Download(r.Context(), req.URL, c.user.ID)
+	res, err := a.o.Downloads.Download(r.Context(), req.URL, c.user.ID, c.perms)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return

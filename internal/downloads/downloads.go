@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
@@ -34,6 +35,16 @@ var (
 	ErrNotFromLink = errors.New("that Playlist wasn't downloaded from a link, so there is nothing to refresh it from")
 	ErrNotAudio    = errors.New("that link has no audio acoustic-bot can read")
 	ErrNoneSaved   = errors.New("none of that playlist's items could be downloaded")
+	// ErrMayNotCreatePlaylists refuses a playlist link to someone who may
+	// not create Playlists, which it would become.
+	ErrMayNotCreatePlaylists = errors.New("that's a playlist, and you may not create Playlists")
+	// ErrMayNotEditPlaylist refuses a playlist link whose Playlist is in
+	// the Library already, and which saving again would refresh, to
+	// someone who may not edit it.
+	ErrMayNotEditPlaylist = errors.New("that playlist is in the Library as a Playlist you may not edit, so it can't be refreshed")
+	// ErrNotCached refuses to save a Stream whose audio the Stream cache
+	// no longer holds: that would mean downloading it again.
+	ErrNotCached = errors.New("the Stream cache no longer holds that Stream's audio; save its link with Play & save, or the yt chat command, instead")
 )
 
 // Store is what a Downloader needs from the database; *store.Store is one.
@@ -107,15 +118,17 @@ type Result struct {
 // User: one Track, at the top of the Library; or for a playlist link its
 // items up to the Host's cap, into a folder named after it, and a Library
 // Playlist that keeps the link. A link already in the Library is not
-// downloaded again; a playlist link already in it is refreshed.
-func (d *Downloader) Download(ctx context.Context, link string, user int64) (Result, error) {
+// downloaded again; a playlist link already in it is refreshed. perms are
+// user's: a new Playlist needs Playlists create, and refreshing one edit
+// own or any on it.
+func (d *Downloader) Download(ctx context.Context, link string, user int64, perms access.Set) (Result, error) {
 	if !webLink(link) {
 		return Result{}, streams.ErrNotALink
 	}
 	if user == 0 {
 		return Result{}, egress.ErrNotAUser
 	}
-	if res, ok, err := d.known(ctx, link, user); ok || err != nil {
+	if res, ok, err := d.known(ctx, link, user, perms); ok || err != nil {
 		return res, err
 	}
 	rt, err := d.o.Router.Route(ctx, egress.Job{User: user, URL: link})
@@ -132,11 +145,14 @@ func (d *Downloader) Download(ctx context.Context, link string, user int64) (Res
 		source = link
 	}
 	if source != link {
-		if res, ok, err := d.known(ctx, source, user); ok || err != nil {
+		if res, ok, err := d.known(ctx, source, user, perms); ok || err != nil {
 			return res, err
 		}
 	}
 	if info.IsPlaylist() {
+		if !perms.Has(access.PlaylistsCreate) {
+			return Result{}, ErrMayNotCreatePlaylists
+		}
 		return d.playlist(ctx, info, source, user)
 	}
 	switch {
@@ -157,8 +173,8 @@ func (d *Downloader) Download(ctx context.Context, link string, user int64) (Res
 }
 
 // known returns what the Library holds from link already, if it does: its
-// Track, or its Playlist refreshed for user.
-func (d *Downloader) known(ctx context.Context, link string, user int64) (Result, bool, error) {
+// Track, or its Playlist refreshed for user if perms allow editing it.
+func (d *Downloader) known(ctx context.Context, link string, user int64, perms access.Set) (Result, bool, error) {
 	t, err := d.o.Store.TrackBySourceURL(ctx, link)
 	if err == nil {
 		return Result{Tracks: []store.Track{t}}, true, nil
@@ -172,6 +188,9 @@ func (d *Downloader) known(ctx context.Context, link string, user int64) (Result
 	}
 	if err != nil {
 		return Result{}, false, err
+	}
+	if !perms.MayChange(access.PlaylistsEditOwn, access.PlaylistsEditAny, p.CreatedBy, user) {
+		return Result{}, true, ErrMayNotEditPlaylist
 	}
 	res, err := d.refresh(ctx, p, user)
 	if err != nil {
@@ -345,8 +364,8 @@ func (d *Downloader) refresh(ctx context.Context, p store.Playlist, user int64) 
 
 // SaveStream saves the Stream t, which plays now, to the Library for
 // user, from the audio the Stream cache holds, without downloading it
-// again; only if the cache no longer has it is it downloaded, through
-// user's Egress. It returns the Track, and whether it is new: a Stream
+// again: if the cache no longer has it, it refuses with ErrNotCached. It
+// returns the Track, and whether it is new: a Stream
 // whose link is in the Library already gives that Track.
 func (d *Downloader) SaveStream(ctx context.Context, t instance.Track, user int64) (store.Track, bool, error) {
 	switch {
@@ -363,11 +382,12 @@ func (d *Downloader) SaveStream(ctx context.Context, t instance.Track, user int6
 		return store.Track{}, false, err
 	}
 	m := store.TrackMeta{Title: clean(t.Title), Artist: clean(t.Artist), Duration: t.Duration}
-	if path, ok := d.o.Cached(t.URL); ok {
-		m.SourceURL = t.URL
-		return d.add(ctx, path, m, 0, user)
+	path, ok := d.o.Cached(t.URL)
+	if !ok {
+		return store.Track{}, false, ErrNotCached
 	}
-	return d.download(ctx, t.URL, m, 0, egress.Job{User: user}, user)
+	m.SourceURL = t.URL
+	return d.add(ctx, path, m, 0, user)
 }
 
 // meta is the metadata yt-dlp gives an item.
