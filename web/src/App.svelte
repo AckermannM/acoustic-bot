@@ -238,7 +238,10 @@
           {:else if view.page === "about"}
             <AboutPage {about} sourceUrl={upstreamSourceUrl} />
           {:else if view.page === "queue"}
-            <Queue {instances} />
+            <Queue
+              {instances}
+              onCreateInstance={session.permissions.includes("instances.manage") ? newInstance : undefined}
+            />
           {:else if view.page === "playlists"}
             <Playlists
               permissions={session.permissions}

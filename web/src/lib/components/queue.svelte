@@ -23,7 +23,11 @@
   import type { Instances } from "$lib/instances.svelte";
   import { toast } from "svelte-sonner";
 
-  let { instances }: { instances: Instances } = $props();
+  let { instances, onCreateInstance }: {
+    instances: Instances;
+    /** Opens the New Instance form; unset for whoever may not add one. */
+    onCreateInstance?: () => void;
+  } = $props();
 
   // What went wrong last, on which Instance: picking another hides it.
   let failed = $state<{ instance: number; message: string } | null>(null);
@@ -121,7 +125,7 @@
         }}
       >
         <Input
-          class="min-w-0 flex-1"
+          class="min-w-0 grow basis-80"
           type="url"
           placeholder="Play a link, such as a YouTube video or playlist"
           aria-label="Link to play"
@@ -129,23 +133,25 @@
           disabled={fetching}
           bind:value={link}
         />
-        {#if canStream(i)}
-          <Button type="submit" size="sm" disabled={fetching}>Play</Button>
-          <Button type="button" size="sm" variant="outline" disabled={fetching} onclick={() => playLink(i, true)}>
-            Queue
-          </Button>
-        {/if}
-        {#if canSave(i)}
-          <Button
-            type={canStream(i) ? "button" : "submit"}
-            size="sm"
-            variant={canStream(i) ? "secondary" : "default"}
-            disabled={fetching}
-            onclick={canStream(i) ? () => saveLink(i) : undefined}
-          >
-            Play &amp; save
-          </Button>
-        {/if}
+        <div class="flex flex-wrap gap-2">
+          {#if canStream(i)}
+            <Button type="submit" size="sm" disabled={fetching}>Play</Button>
+            <Button type="button" size="sm" variant="outline" disabled={fetching} onclick={() => playLink(i, true)}>
+              Queue
+            </Button>
+          {/if}
+          {#if canSave(i)}
+            <Button
+              type={canStream(i) ? "button" : "submit"}
+              size="sm"
+              variant={canStream(i) ? "secondary" : "default"}
+              disabled={fetching}
+              onclick={canStream(i) ? () => saveLink(i) : undefined}
+            >
+              Play &amp; save
+            </Button>
+          {/if}
+        </div>
         {#if fetching}
           <span class="text-sm text-muted-foreground" role="status">Fetching the link…</span>
         {/if}
@@ -201,7 +207,18 @@
         {/each}
       </ol>
     {/if}
-  {:else}
+  {:else if instances.list?.length === 0}
+    <div class="grid justify-items-start gap-3">
+      <p class="text-muted-foreground">
+        No Instances yet, so there is no Queue: each Instance has its own.{onCreateInstance
+          ? " Add one to start playing."
+          : ""}
+      </p>
+      {#if onCreateInstance}
+        <Button onclick={onCreateInstance}>New Instance</Button>
+      {/if}
+    </div>
+  {:else if instances.list}
     <p class="text-muted-foreground">Select an Instance to see its Queue.</p>
   {/if}
 </section>

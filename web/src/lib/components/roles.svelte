@@ -297,7 +297,7 @@
     </Card.Root>
   {/if}
 
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-left text-muted-foreground">
         <tr>
@@ -413,7 +413,7 @@
     </Card.Content>
   </Card.Root>
 
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-left text-muted-foreground">
         <tr>

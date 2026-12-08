@@ -620,7 +620,7 @@
   {/if}
 {/snippet}
 
-<div class="overflow-x-auto" data-library-table>
+<div class="relative overflow-x-auto" data-library-table>
   <!-- Room at both ends of each row, so its first and last controls clear the edges. -->
   <table class={["w-full text-sm [&_tr>:first-child]:pl-2 [&_tr>:last-child]:pr-2", widths && "table-fixed"]}>
     {#if widths}

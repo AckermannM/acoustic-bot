@@ -3,6 +3,7 @@
   // Users, never Roles or Guests, each with an optional daily quota, and
   // revokes shares; whoever sees the Egress (its owner, or an Owner) reads
   // who it is shared with and who used it for what in the last 30 days.
+  import { formatWhen } from "$lib/format";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
@@ -16,12 +17,11 @@
     type EgressUse,
   } from "$lib/api";
 
-  let { egress, mine, bytes, time }: {
+  let { egress, mine, bytes }: {
     egress: Egress;
     /** Whether the signed-in User paired it, and so may share it. */
     mine: boolean;
     bytes: (n: number) => string;
-    time: (s: string) => string;
   } = $props();
 
   let shares = $state<EgressShare[] | null>(null);
@@ -75,9 +75,6 @@
 </script>
 
 <div class="grid gap-3 border-t pt-3">
-  {#if error}
-    <p class="text-destructive" role="alert">{error}</p>
-  {/if}
 
   <div class="grid gap-2">
     <h3 class="font-medium">Shared with</h3>
@@ -128,6 +125,11 @@
         </div>
         <Button type="submit" size="sm" variant="outline">Share</Button>
       </form>
+    {/if}
+    {#if error}
+      <p class="text-destructive" role="alert">{error}</p>
+    {/if}
+    {#if mine}
       <p class="text-muted-foreground">
         Sharing again with the same User changes their quota. A day is the last 24 hours.
       </p>
@@ -144,7 +146,7 @@
         <tbody>
           {#each uses as u, i (i)}
             <tr>
-              <td class="pr-2 whitespace-nowrap">{time(u.at)}</td>
+              <td class="pr-2 whitespace-nowrap">{formatWhen(u.at)}</td>
               <td class="pr-2">{u.who}</td>
               <td class="max-w-0 truncate pr-2" title={u.url}>{u.url}</td>
               <td class="text-right whitespace-nowrap">{bytes(u.bytes)}</td>

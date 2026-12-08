@@ -141,7 +141,7 @@
     <Input id="{key}-address" required placeholder="ts.example.org:9987" bind:value={serverAddress} />
   </div>
   <div class="grid gap-2">
-    <Label for="{key}-server-password">Server password</Label>
+    <Label for="{key}-server-password">Voice server password</Label>
     <Input
       id="{key}-server-password"
       type="password"
@@ -175,7 +175,7 @@
     </div>
     {#if channels.length > 0}
       <select
-        class="h-9 rounded-md border bg-background px-2 text-sm"
+        class="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm"
         aria-label="Pick a channel from the Voice server"
         onchange={pick}
       >
@@ -247,7 +247,7 @@
   </div>
   <div class="grid gap-2">
     <Label for="{key}-alone">When alone in its channel</Label>
-    <select id="{key}-alone" class="h-9 rounded-md border bg-background px-2 text-sm" bind:value={aloneMode}>
+    <select id="{key}-alone" class="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm" bind:value={aloneMode}>
       <option value="off">Play on</option>
       <option value="mute">Mute until someone joins</option>
       <option value="stop">Stop, and resume the Track when someone joins</option>
@@ -278,7 +278,7 @@
         <Label for={id}>{label}</Label>
         <select
           {id}
-          class="h-9 rounded-md border bg-background px-2 text-sm"
+          class="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm"
           {value}
           onchange={(e) => set(e.currentTarget.value)}
         >

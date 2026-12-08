@@ -2,6 +2,7 @@
   // The Host's Users: create or invite them, make them Owners, issue reset
   // links, delete them. What a User may do comes from Grants, on the
   // Roles & Grants page.
+  import { formatWhen } from "$lib/format";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
@@ -130,7 +131,6 @@
     }
   }
 
-  const when = (iso: string) => new Date(iso).toLocaleString();
 </script>
 
 <section class="grid gap-4">
@@ -192,7 +192,7 @@
           {#each invites as inv (inv.id)}
             <li class="flex flex-wrap items-center gap-2">
               <span>{inv.email ?? "Invite link"}</span>
-              <span class="text-muted-foreground">until {when(inv.expiresAt)}</span>
+              <span class="text-muted-foreground">until {formatWhen(inv.expiresAt)}</span>
               <Button
                 size="sm"
                 variant="ghost"
@@ -214,7 +214,7 @@
       <Card.Header>
         <Card.Title>{issued.what}</Card.Title>
         <Card.Description>
-          Pass it on privately: whoever opens it gets in. It works once, until {when(issued.expiresAt)}, and
+          Pass it on privately: whoever opens it gets in. It works once, until {formatWhen(issued.expiresAt)}, and
           isn't shown again.
         </Card.Description>
       </Card.Header>
@@ -228,7 +228,7 @@
     </Card.Root>
   {/if}
 
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-left text-muted-foreground">
         <tr>

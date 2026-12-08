@@ -2,6 +2,7 @@
   // The activity log: who changed the Library, skipped or removed Queue
   // items, changed Roles and Grants, or signed in. Newest first, a page at
   // a time. How long entries are kept is set in Host settings.
+  import { formatWhen } from "$lib/format";
   import { Button } from "$lib/components/ui/button/index.js";
   import { getActivity, type ActivityEntry } from "$lib/api";
   import { whatHappened } from "$lib/activity";
@@ -34,8 +35,6 @@
     }
   }
   load();
-
-  const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 </script>
 
 <section class="grid gap-4">
@@ -52,7 +51,7 @@
   {#if entries && entries.length === 0}
     <p class="text-muted-foreground" role="status">Nothing has been logged yet.</p>
   {:else if entries}
-    <div class="overflow-x-auto">
+    <div class="relative overflow-x-auto">
       <table class="w-full text-sm">
         <thead class="text-left text-muted-foreground">
           <tr>
@@ -65,7 +64,7 @@
           {#each entries as e (e.id)}
             <tr class="border-t align-top">
               <td class="whitespace-nowrap py-1 pr-4 text-muted-foreground">
-                <time datetime={e.at}>{when.format(new Date(e.at))}</time>
+                <time datetime={e.at}>{formatWhen(e.at)}</time>
               </td>
               <td class="py-1 pr-4">
                 {e.actor}{#if e.userId === null}<span class="text-muted-foreground"> (not a User)</span>{/if}

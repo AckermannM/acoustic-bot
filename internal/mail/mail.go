@@ -18,6 +18,7 @@ import (
 	"net/smtp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -134,7 +135,7 @@ func (s SMTP) Send(ctx context.Context, cfg Config, m Message) error {
 	if cfg.Security == ImplicitTLS {
 		tc := tls.Client(conn, tlsConfig)
 		if err := tc.HandshakeContext(ctx); err != nil {
-			return fmt.Errorf("TLS: %w", err)
+			return fmt.Errorf("%w: %w", errTLS, err)
 		}
 		conn = tc
 	}
@@ -148,12 +149,12 @@ func (s SMTP) Send(ctx context.Context, cfg Config, m Message) error {
 			return errors.New("the SMTP server doesn't offer STARTTLS")
 		}
 		if err := c.StartTLS(tlsConfig); err != nil {
-			return fmt.Errorf("STARTTLS: %w", err)
+			return fmt.Errorf("STARTTLS: %w: %w", errTLS, err)
 		}
 	}
 	if cfg.Username != "" {
 		if err := c.Auth(smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
-			return fmt.Errorf("sign in to the SMTP server: %w", err)
+			return fmt.Errorf("%w: %w", errSignIn, err)
 		}
 	}
 	if err := c.Mail(from.Address); err != nil {
@@ -173,6 +174,41 @@ func (s SMTP) Send(ctx context.Context, cfg Config, m Message) error {
 		return err
 	}
 	return c.Quit()
+}
+
+var (
+	errTLS    = errors.New("TLS")
+	errSignIn = errors.New("sign in to the SMTP server")
+)
+
+// Explain says in a sentence why Send failed, for whoever set up SMTP,
+// and keeps the error itself in brackets for the detail. An error it
+// knows nothing more about comes back as it is.
+func Explain(err error) string {
+	var why string
+	var dns *net.DNSError
+	var op *net.OpError
+	switch {
+	case errors.As(err, &dns) && dns.IsNotFound:
+		why = "The SMTP host name " + dns.Name + " wasn't found: check the host."
+	case errors.Is(err, context.DeadlineExceeded) || isTimeout(err):
+		why = "The SMTP server didn't answer in time: check the host and port, and that the Host may reach it."
+	case errors.Is(err, syscall.ECONNREFUSED) && errors.As(err, &op) && op.Addr != nil:
+		_, port, _ := net.SplitHostPort(op.Addr.String())
+		why = "Nothing answers on port " + port + " of the SMTP host: check the port."
+	case errors.Is(err, errTLS):
+		why = "The secure connection to the SMTP server failed: check the security and port, and the server's certificate."
+	case errors.Is(err, errSignIn):
+		why = "The SMTP server refused the username or password."
+	default:
+		return err.Error()
+	}
+	return why + " (" + err.Error() + ")"
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // compose writes m as a MIME message: UTF-8 text, quoted-printable, its
