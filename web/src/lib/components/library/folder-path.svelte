@@ -44,7 +44,18 @@
 
 <div class="flex min-w-0 flex-wrap items-center gap-2">
   {#if folder}
-    <Button {...dropTarget(parent?.id ?? null, "up")} class={dropClass} size="sm" variant="outline" href={folderHref(parent?.id ?? null)} onclick={(e: MouseEvent) => follow(e, up)} title="Up (Alt+↑)">
+    <!-- The name says where Up goes, and holds the text shown. -->
+    <Button
+      {...dropTarget(parent?.id ?? null, "up")}
+      class={dropClass}
+      size="sm"
+      variant="outline"
+      href={folderHref(parent?.id ?? null)}
+      onclick={(e: MouseEvent) => follow(e, up)}
+      title="Up (Alt+↑)"
+      aria-label="Up to {parent?.name ?? 'Library'}"
+      aria-keyshortcuts="Alt+ArrowUp"
+    >
       <ArrowUpIcon />
       {parent?.name ?? "Library"}
     </Button>

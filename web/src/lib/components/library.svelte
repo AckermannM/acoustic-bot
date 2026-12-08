@@ -140,6 +140,32 @@
     return ["Library", ...names].join(" / ");
   }
 
+  /**
+   * Where the keyboard goes once folder in shows: onto the row of folder
+   * from, the one just left when going up, else onto the first row.
+   */
+  let refocus = $state<{ in: number | null; from: number | null } | null>(null);
+
+  /**
+   * Opens a folder. The keyboard stays in the table if it was there, or
+   * nowhere, as it is once a folder's rows go: Enter, Alt+↑ and ↑/↓ go on
+   * working without the mouse.
+   */
+  function openFolder(id: number | null) {
+    const at = document.activeElement;
+    const inTable = !at || at === document.body || at.closest("[data-library-table]") !== null;
+    refocus = inTable ? { in: id, from: folderId } : null;
+    onOpenFolder(id);
+  }
+
+  // The request lapses on going elsewhere (Back, Forward), and in an
+  // empty folder, which has no row to focus.
+  $effect(() => {
+    if (!refocus) return;
+    const empty = current !== null && !searching && current.folders.length + current.tracks.length === 0;
+    if (refocus.in !== folderId || empty) refocus = null;
+  });
+
   /** The open folder as loaded, and whether contents are for it. */
   const current = $derived(contents && (contents.folder?.id ?? null) === folderId ? contents : null);
   const openName = $derived(current?.folder?.name ?? "the Library");
@@ -642,7 +668,7 @@
         folder={current?.folder ?? null}
         ancestors={current?.ancestors ?? []}
         {folderHref}
-        {onOpenFolder}
+        onOpenFolder={openFolder}
         {drag}
       />
       {#if organise}
@@ -677,7 +703,9 @@
       {searching}
       folderName={(id) => (id === null ? "Library" : (folderById.get(id)?.name ?? ""))}
       {folderHref}
-      {onOpenFolder}
+      onOpenFolder={openFolder}
+      focus={refocus && refocus.in === folderId && current && !searching ? refocus : null}
+      onFocused={() => (refocus = null)}
       {primary}
       {connected}
       onPlay={(t) => primary && run(primary, t)}

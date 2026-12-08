@@ -1,6 +1,6 @@
 // The URL ↔ view-state mapping of the web UI (router.ts).
 import { describe, expect, it } from "vitest";
-import { format, historyMode, parse, type Route, type Sort } from "./router";
+import { format, parse, step, type Route, type Sort } from "./router";
 
 const byName: Sort = { column: "name", desc: false };
 
@@ -137,38 +137,61 @@ describe("format", () => {
   });
 });
 
-describe("historyMode", () => {
+describe("step", () => {
   const at = library(3, "", 1);
+  const visited = { route: at, typing: false };
+  const typing = (query: string) => ({ route: library(3, query, 1), typing: true });
 
   it("adds a history entry for a new page or folder", () => {
-    expect(historyMode(at, { view: { page: "users" }, instance: 1 }, "visit")).toBe("push");
-    expect(historyMode(at, library(4, "", 1), "visit")).toBe("push");
-    expect(historyMode(at, library(null, "", 1), "visit")).toBe("push");
+    for (const next of [{ view: { page: "users" as const }, instance: 1 }, library(4, "", 1), library(null, "", 1)]) {
+      expect(step(visited, next, "visit")).toStrictEqual({ history: "push", entry: { route: next, typing: false } });
+    }
   });
 
-  it("adds a history entry for a committed search", () => {
-    expect(historyMode(at, library(3, "black dog", 1), "visit")).toBe("push");
+  it("gives a search an entry of its own from its first keystroke, so Back before the commit returns to the place searched from", () => {
+    expect(step(visited, library(3, "d", 1), "type")).toStrictEqual({ history: "push", entry: typing("d") });
   });
 
-  it("replaces the URL for each keystroke of a search", () => {
-    expect(historyMode(at, library(3, "b", 1), "type")).toBe("replace");
-    expect(historyMode(library(3, "b", 1), library(3, "bl", 1), "type")).toBe("replace");
+  it("replaces the URL for each further keystroke of a search", () => {
+    expect(step(typing("d"), library(3, "do", 1), "type")).toStrictEqual({ history: "replace", entry: typing("do") });
+    expect(step(typing("do"), library(3, "", 1), "type")).toStrictEqual({ history: "replace", entry: typing("") });
   });
 
-  it("replaces the URL when an Instance is picked", () => {
-    expect(historyMode(at, library(3, "", 2), "pick")).toBe("replace");
-    expect(historyMode({ view: { page: "instance" }, instance: 1 }, { view: { page: "instance" }, instance: 2 }, "pick")).toBe("replace");
+  it("commits a search in its own entry, so the next keystrokes start another", () => {
+    const committed = { route: library(3, "dog", 1), typing: false };
+    expect(step(typing("dog"), library(3, "dog", 1), "visit")).toStrictEqual({ history: "none", entry: committed });
+    expect(step(committed, library(3, "dogs", 1), "type")).toStrictEqual({
+      history: "push",
+      entry: { route: library(3, "dogs", 1), typing: true },
+    });
   });
 
-  it("replaces the URL when the Library is sorted", () => {
-    expect(historyMode(at, library(3, "", 1, { column: "length", desc: false }), "sort")).toBe("replace");
+  it("adds a history entry for a search committed at once, with Enter", () => {
+    expect(step(visited, library(3, "black dog", 1), "visit")).toStrictEqual({
+      history: "push",
+      entry: { route: library(3, "black dog", 1), typing: false },
+    });
   });
 
-  it("replaces the URL when a dead link is redirected", () => {
-    expect(historyMode(library(99, "", 1), library(null, "", 1), "redirect")).toBe("replace");
+  it("changes nothing for a route that is already shown, such as committing an unchanged search", () => {
+    for (const change of ["visit", "type", "pick", "sort", "redirect"] as const) {
+      expect(step(visited, library(3, "", 1), change), change).toStrictEqual({ history: "none", entry: visited });
+    }
+    expect(step(typing("dog"), library(3, "dog", 1), "type")).toStrictEqual({ history: "none", entry: typing("dog") });
   });
 
-  it("adds no entry for a visit to where the User already is", () => {
-    expect(historyMode(at, library(3, "", 1), "visit")).toBe("replace");
+  it("replaces the URL when an Instance is picked, the Library is sorted or a dead link is redirected", () => {
+    expect(step(visited, library(3, "", 2), "pick")).toStrictEqual({ history: "replace", entry: { route: library(3, "", 2), typing: false } });
+    const sorted = library(3, "", 1, { column: "length", desc: false });
+    expect(step(visited, sorted, "sort")).toStrictEqual({ history: "replace", entry: { route: sorted, typing: false } });
+    expect(step({ route: library(99, "", 1), typing: false }, library(null, "", 1), "redirect")).toStrictEqual({
+      history: "replace",
+      entry: { route: library(null, "", 1), typing: false },
+    });
+  });
+
+  it("keeps typing into the same entry across a sort or a pick", () => {
+    const sorted = library(3, "do", 1, { column: "length", desc: false });
+    expect(step(typing("do"), sorted, "sort")).toStrictEqual({ history: "replace", entry: { route: sorted, typing: true } });
   });
 });

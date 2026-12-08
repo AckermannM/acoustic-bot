@@ -40,7 +40,7 @@
   import Highlighted from "./highlighted.svelte";
   import { dropClass, type RowDrag } from "./row-drag.svelte";
   import { rowItem, type Item } from "./selection";
-  import { sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
+  import { bestFirst, sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
 
   type Menu<T> = Snippet<[T, typeof DropdownMenu.Item, typeof DropdownMenu.Separator]>;
 
@@ -53,6 +53,8 @@
     folderName,
     folderHref,
     onOpenFolder,
+    focus = null,
+    onFocused,
     primary,
     connected,
     onPlay,
@@ -80,6 +82,12 @@
     folderName: (id: number | null) => string;
     folderHref: (id: number | null) => string;
     onOpenFolder: (id: number | null) => void;
+    /**
+     * Asks for the keyboard to go onto the row of folder from, or the first
+     * row without one; onFocused is called once it has.
+     */
+    focus?: { from: number | null } | null;
+    onFocused?: () => void;
     /** What Enter, double-click and ▶ do to a Track, if anything. */
     primary: { label: string } | null;
     /** Whether the primary action can run now. */
@@ -127,12 +135,16 @@
     { column: "plays", label: "Plays", right: true },
   ];
 
-  // A second click on the sorted column reverses it.
+  // A second click on the sorted column reverses it. A search best first
+  // shows no column as sorted; Name then sorts it Z–A, and again best first.
   const sortBy = (column: SortColumn) =>
     onSort({ column, desc: sort.column === column ? !sort.desc : false });
 
+  /** The column the rows are sorted by, if any. */
+  const sortedBy = $derived(bestFirst(sort, searching) ? null : sort.column);
+
   const ariaSort = (column: SortColumn) =>
-    sort.column !== column ? "none" : sort.desc ? "descending" : "ascending";
+    sortedBy !== column ? "none" : sort.desc ? "descending" : "ascending";
 
   // --- Rendering only what is near the screen ------------------------
 
@@ -170,6 +182,33 @@
     return () => {
       removeEventListener("scroll", measure, opts);
       removeEventListener("resize", measure, opts);
+    };
+  });
+
+  // A long list keeps the column widths its first rendered rows get, so
+  // the columns don't shift as other rows render; they are taken afresh
+  // when the rows, the columns or the window's width change.
+  let head = $state<HTMLTableRowElement | null>(null);
+  let widths = $state<number[] | null>(null);
+
+  $effect(() => {
+    void [rows, searching, selection !== null, primary !== null, hasMenu];
+    widths = null;
+    if (!virtual) return;
+    let stale = false;
+    const take = () =>
+      tick().then(() => {
+        if (!stale && head) widths = [...head.cells].map((c) => c.getBoundingClientRect().width);
+      });
+    take();
+    const retake = () => {
+      widths = null;
+      take();
+    };
+    addEventListener("resize", retake);
+    return () => {
+      stale = true;
+      removeEventListener("resize", retake);
     };
   });
 
@@ -222,6 +261,17 @@
     else if (row.kind === "folder") onOpenFolder(row.folder.id);
     else if (row.kind === "track" && primary) onPlay(row.track);
   }
+
+  // The keyboard comes back onto a row once a folder opens.
+  $effect(() => {
+    const f = focus;
+    if (!f || rows.length === 0) return;
+    untrack(() => {
+      const i = f.from === null ? -1 : folderIndex(f.from);
+      focusRow(i >= 0 ? i : 0);
+      onFocused?.();
+    });
+  });
 
   // --- Selecting -----------------------------------------------------
 
@@ -492,7 +542,7 @@
     {@render folderLink(f.parentId)}
   {/if}
   <td class="py-1 pr-4 text-muted-foreground">{f.createdBy?.username ?? ""}</td>
-  <td class="py-1 pr-4 text-right tabular-nums">{f.durationMs ? formatTime(f.durationMs) : ""}</td>
+  <td class="py-1 pr-4 text-right tabular-nums">{f.durationMs === undefined ? "" : formatTime(f.durationMs)}</td>
   <td class="py-1"></td>
   {#if hasMenu}
     <td class="py-1 pl-2">
@@ -564,10 +614,17 @@
   {/if}
 {/snippet}
 
-<div class="overflow-x-auto">
-  <table class="w-full text-sm">
+<div class="overflow-x-auto" data-library-table>
+  <table class={["w-full text-sm", widths && "table-fixed"]}>
+    {#if widths}
+      <colgroup>
+        {#each widths as w, k (k)}
+          <col style:width="{w}px" />
+        {/each}
+      </colgroup>
+    {/if}
     <thead class="text-left text-muted-foreground">
-      <tr>
+      <tr bind:this={head}>
         {#if selection}
           <th class="w-8 py-1">
             {@render check(allSelected || (someSelected && "mixed"), "Select everything shown", () => selectAll(!allSelected))}
@@ -583,11 +640,11 @@
           <th class={["py-1 font-normal", c.column !== "plays" && "pr-4", c.right && "text-right"]} aria-sort={ariaSort(c.column)}>
             <button
               type="button"
-              class={["inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none", sort.column === c.column && "text-foreground"]}
+              class={["inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none", sortedBy === c.column && "text-foreground"]}
               onclick={() => sortBy(c.column)}
             >
               {c.label}
-              {#if sort.column === c.column}
+              {#if sortedBy === c.column}
                 {#if sort.desc}
                   <ArrowDownIcon class="size-3" aria-hidden="true" />
                 {:else}

@@ -26,18 +26,23 @@
 
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+  /** Counts the dialogs opened, so an answer for one closed since is dropped. */
+  let opened = 0;
+
   /** Opens the dialog for folders and Tracks, asking the Host what would go. */
   export async function start(folderIds: number[], trackIds: number[]) {
-    const p: Pending = { folderIds, trackIds, summary: null, playlists: [], error: null, busy: false };
-    pending = p;
+    // pending holds a proxy of what it is given, never the same object, so
+    // the dialog is told apart by its number.
+    const run = ++opened;
+    pending = { folderIds, trackIds, summary: null, playlists: [], error: null, busy: false };
     try {
       const [summary, playlists] = await Promise.all([
         previewDelete(folderIds, trackIds),
         folderIds.length === 0 && trackIds.length === 1 ? listPlaylists(trackIds[0]) : Promise.resolve([]),
       ]);
-      if (pending === p) [pending.summary, pending.playlists] = [summary, playlists];
+      if (run === opened && pending) [pending.summary, pending.playlists] = [summary, playlists];
     } catch (e) {
-      if (pending === p) pending.error = message(e);
+      if (run === opened && pending) pending.error = message(e);
     }
   }
 

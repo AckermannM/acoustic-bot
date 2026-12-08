@@ -52,12 +52,18 @@ function sorted<T>(items: T[], compare: Compare<T> | null, desc: boolean, tie: C
 }
 
 /**
+ * Whether a search's results stay in the Host's order, best first: under
+ * the sort without one, A–Z by name, which no column then shows.
+ */
+export const bestFirst = (sort: Sort, ranked: boolean) => ranked && sort.column === "name" && !sort.desc;
+
+/**
  * The rows of a folder: its folders, then its Tracks, each sorted by sort.
  * ranked keeps both in the order given (a search's best first) while the
  * sort is A–Z by name.
  */
 export function sortRows(folders: FolderItem[], tracks: TrackItem[], sort: Sort, ranked = false): Row[] {
-  const keep = ranked && sort.column === "name" && !sort.desc;
+  const keep = bestFirst(sort, ranked);
   return [
     ...(keep ? folders : sorted(folders, folderOrder[sort.column], sort.desc, byName)).map((folder) => ({
       kind: "folder" as const,

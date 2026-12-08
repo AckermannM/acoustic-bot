@@ -20,6 +20,8 @@
   import { Navigation, follow, pageView } from "$lib/navigation.svelte";
   import { defaultSort, type Sort } from "$lib/router";
   import { toast } from "svelte-sonner";
+  import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import {
     getAbout,
     getSession,
@@ -67,12 +69,20 @@
   $effect(() => {
     if (session) return instances.watch();
   });
-  // A link naming an Instance that's gone works without it.
+  // A link naming an Instance that's gone works without it, and says so,
+  // unless the Instance was listed here before it went.
+  const listedInstances = new SvelteSet<number>();
   $effect(() => {
     const named = nav.route.instance;
-    if (instances.list && named !== null && !instances.list.some((i) => i.id === named)) {
-      nav.go({ ...nav.route, instance: null }, "redirect");
-    }
+    const list = instances.list;
+    if (!list) return;
+    untrack(() => {
+      if (named !== null && !list.some((i) => i.id === named)) {
+        nav.go({ ...nav.route, instance: null }, "redirect");
+        if (!listedInstances.has(named)) toast.error("That Instance doesn't exist any more");
+      }
+      for (const i of list) listedInstances.add(i.id);
+    });
   });
 
   function newInstance() {
@@ -81,8 +91,12 @@
   }
 
   // The Library's folder, search and sort, and the open Playlist, kept in
-  // the URL. The sort stays the same from folder to folder.
+  // the URL. The sort stays the same from folder to folder. The folder and
+  // search are passed on only when they change, not whenever the route
+  // does (a sort, an Instance picked), so the Library fetches only then.
   const librarySort = () => (view.page === "library" ? view.sort : defaultSort);
+  const libraryFolder = $derived(view.page === "library" ? view.folder : null);
+  const libraryQuery = $derived(view.page === "library" ? view.query : "");
   const openFolder = (folder: number | null) =>
     nav.visit({ page: "library", folder, query: "", sort: librarySort() });
   const folderHref = (folder: number | null) =>
@@ -100,7 +114,11 @@
     toast.error("That folder doesn't exist any more", { description: "Showing the top of the Library." });
   }
   const openPlaylist = (playlist: number) => nav.visit({ page: "playlists", playlist });
-  const playlistGone = () => nav.go({ ...nav.route, view: pageView("playlists") }, "redirect");
+  // A link to a Playlist that's gone says so; one deleted while open goes quietly.
+  function playlistGone(shown: boolean) {
+    nav.go({ ...nav.route, view: pageView("playlists") }, "redirect");
+    if (!shown) toast.error("That Playlist doesn't exist any more", { description: "Showing all Playlists." });
+  }
 
   async function loadSession() {
     const s = await getSession();
@@ -207,8 +225,8 @@
               permissions={session.permissions}
               userId={session.user.id}
               {instances}
-              folderId={view.folder}
-              query={view.query}
+              folderId={libraryFolder}
+              query={libraryQuery}
               sort={view.sort}
               onSort={sortLibrary}
               onOpenFolder={openFolder}
