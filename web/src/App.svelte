@@ -87,7 +87,7 @@
 </script>
 
 <ModeWatcher />
-<Toaster />
+<Toaster position="top-center" />
 
 {#if session}
   <Sidebar.Provider>
