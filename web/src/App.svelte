@@ -224,7 +224,7 @@
           {:else if view.page === "roles"}
             <Roles {session} onChanged={reloadSession} />
           {:else if view.page === "activity"}
-            <Activity {session} />
+            <Activity />
           {:else if view.page === "settings"}
             <HostSettings {session} onChanged={loadAbout} />
           {:else if view.page === "import"}

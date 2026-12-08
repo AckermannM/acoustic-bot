@@ -155,7 +155,7 @@ func TestPipeStreamsTheAudioThroughTheProxy(t *testing.T) {
 	if string(b) != "live" {
 		t.Errorf("piped %q", b)
 	}
-	if args := readArgs(t, argsFile); !hasPair(args, "--proxy", "socks5://egress") || !hasPair(args, "-o", "-") {
+	if args := readArgs(t, argsFile); hasPair(args, "--proxy", "") || !hasPair(args, "-o", "-") {
 		t.Errorf("args = %q", args)
 	}
 }

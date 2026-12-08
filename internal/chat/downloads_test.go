@@ -23,11 +23,13 @@ import (
 type downloader struct {
 	mu    sync.Mutex
 	asked []int64
+	perms []access.Set
 }
 
-func (d *downloader) Download(_ context.Context, link string, user int64) (downloads.Result, error) {
+func (d *downloader) Download(_ context.Context, link string, user int64, perms access.Set) (downloads.Result, error) {
 	d.mu.Lock()
 	d.asked = append(d.asked, user)
+	d.perms = append(d.perms, perms)
 	d.mu.Unlock()
 	blob := strings.Repeat("ab", 32)
 	switch link {
@@ -93,6 +95,16 @@ func TestYTSavesALinkToTheLibraryAndPlaysItNow(t *testing.T) {
 		if len(d.asked) != 1 || d.asked[0] == 0 || d.asked[0] == b.owner.ID {
 			t.Errorf("%s: asked for %v, want bob", cmd, d.asked)
 		}
+	}
+}
+
+// The Downloader decides with the sender's Permissions whether a playlist
+// link may become a Playlist or refresh one.
+func TestYTSavesWithTheSendersPermissions(t *testing.T) {
+	b, _, d := newDownloadBot(t, access.DownloadToLibrary, access.PlaybackControl, access.PlaylistsCreate)
+	b.say(bobTS, "!yt https://x/mix")
+	if len(d.perms) != 1 || !d.perms[0].Has(access.PlaylistsCreate) || d.perms[0].Has(access.PlaylistsEditAny) {
+		t.Errorf("perms = %+v, want bob's", d.perms)
 	}
 }
 

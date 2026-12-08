@@ -117,6 +117,31 @@ func (s Set) Has(p Permission) bool {
 	return s.all || s.has[p]
 }
 
+// NewSet returns a Set of ps.
+func NewSet(ps ...Permission) Set {
+	var s Set
+	s.add(ps, nil)
+	return s
+}
+
+// HasAll reports whether s holds every one of ps; true for none.
+func (s Set) HasAll(ps ...Permission) bool {
+	return !slices.ContainsFunc(ps, func(p Permission) bool { return !s.Has(p) })
+}
+
+// HasAny reports whether s holds any of ps; false for none.
+func (s Set) HasAny(ps ...Permission) bool {
+	return slices.ContainsFunc(ps, s.Has)
+}
+
+// MayChange reports whether a holder of s, the User user, may change
+// something createdBy made, given the "own" and "any" Permissions that
+// guard it: any, or own for what they made themselves. Something nobody
+// is recorded as having made (0) needs any.
+func (s Set) MayChange(own, anyOf Permission, createdBy, user int64) bool {
+	return s.Has(anyOf) || (s.Has(own) && createdBy != 0 && createdBy == user)
+}
+
 // add puts perms into s, keeping only those keep allows (all for nil).
 func (s *Set) add(perms []Permission, keep func(Permission) bool) {
 	for _, p := range perms {

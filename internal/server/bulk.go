@@ -267,12 +267,12 @@ func newDeletionInfo(c *caller, d store.Deletion) deletionInfo {
 		Blockers: []trackRef{},
 	}
 	for _, t := range d.Tracks {
-		if !mayChange(c, t, access.LibraryDeleteOwn, access.LibraryDeleteAny) {
+		if !c.mayChange(access.LibraryDeleteOwn, access.LibraryDeleteAny, t.AddedBy) {
 			info.Blockers = append(info.Blockers, trackRef{ID: t.ID, Title: t.Title})
 		}
 	}
 	for _, s := range d.Stations {
-		if !mayChangeStation(c, s, access.LibraryDeleteOwn, access.LibraryDeleteAny) {
+		if !c.mayChange(access.LibraryDeleteOwn, access.LibraryDeleteAny, s.AddedBy) {
 			info.Blockers = append(info.Blockers, trackRef{ID: s.ID, Title: s.Name, Station: true})
 		}
 	}

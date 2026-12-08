@@ -46,7 +46,6 @@ The usage log beside the shares lists each download through the Egress for the l
 | `ACOUSTIC_PAIRING_TOKEN` | | The token from **Add egress**. Needed only until the Egress has a credential; it is ignored afterwards and can be removed. |
 | `ACOUSTIC_EGRESS_DATA_DIR` | `/data` | Where the credential is kept. |
 | `ACOUSTIC_EGRESS_ALLOW` | | More domains to allow, comma-separated, e.g. `bandcamp.com,bcbits.com`. Each covers every name under it. |
-| `ACOUSTIC_EGRESS_ALLOW_ANY` | `false` | `true` turns the domain allowlist off. Private and LAN ranges stay blocked. |
 
 ## With Docker
 

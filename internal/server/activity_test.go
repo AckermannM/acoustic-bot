@@ -243,11 +243,11 @@ func TestHostSettingsSetHowLongEntriesAreKept(t *testing.T) {
 		t.Fatalf("create Role: status = %d", res.Code)
 	}
 	h.grant(toUser(decodeAs[roleBody](t, res), bobUser))
-	if res := bob.do(http.MethodPut, "/api/v1/activity/retention", `{"days":7}`); res.Code != http.StatusForbidden {
+	if res := bob.do(http.MethodPut, "/api/v1/settings/activity", `{"retentionDays":7}`); res.Code != http.StatusForbidden {
 		t.Errorf("bob without Host settings: status = %d, want 403", res.Code)
 	}
-	for _, body := range []string{`{"days":0}`, `{"days":3651}`, `{"days":"7"}`} {
-		if res := h.owner.do(http.MethodPut, "/api/v1/activity/retention", body); res.Code != http.StatusBadRequest {
+	for _, body := range []string{`{"retentionDays":0}`, `{"retentionDays":3651}`, `{"retentionDays":"7"}`} {
+		if res := h.owner.do(http.MethodPut, "/api/v1/settings/activity", body); res.Code != http.StatusBadRequest {
 			t.Errorf("%s: status = %d, want 400", body, res.Code)
 		}
 	}
@@ -256,11 +256,11 @@ func TestHostSettingsSetHowLongEntriesAreKept(t *testing.T) {
 		t.Fatalf("activity log = %v, want zed's 10-day-old entry first", before)
 	}
 
-	res = h.owner.do(http.MethodPut, "/api/v1/activity/retention", `{"days":7}`)
+	res = h.owner.do(http.MethodPut, "/api/v1/settings/activity", `{"retentionDays":7}`)
 	if res.Code != http.StatusOK {
 		t.Fatalf("retention of 7 days: status = %d, body %s", res.Code, res.Body)
 	}
-	if got := decodeAs[struct{ Days int }](t, res); got.Days != 7 {
+	if got := decodeAs[struct{ RetentionDays int }](t, res); got.RetentionDays != 7 {
 		t.Errorf("answer = %+v, want 7 days", got)
 	}
 	if got := h.activityLines(); !slices.Equal(got, before[1:]) {

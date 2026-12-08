@@ -112,7 +112,7 @@
 
       {#if code}
         <div class="grid gap-1 rounded-md border p-3 text-sm">
-          <p>Send this to the bot in TeamSpeak chat, best in a private message:</p>
+          <p>Send this to an Instance in TeamSpeak chat, best in a private message:</p>
           <p><code class="text-base font-semibold select-all">!link {code.code}</code></p>
           <p class="text-muted-foreground">
             The code works once, until {expires(code)}. If the Instance uses another command prefix,

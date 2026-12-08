@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
@@ -20,7 +21,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
-	"github.com/AckermannM/acoustic-bot/internal/streams"
+	"github.com/AckermannM/acoustic-bot/internal/weblink"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
@@ -49,7 +50,7 @@ func (r *route) Done(context.Context) {
 	})
 }
 
-func (r *router) Route(_ context.Context, j egress.Job) (streams.Route, error) {
+func (r *router) Route(_ context.Context, j egress.Job) (egress.Exit, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	who := j.User
@@ -241,7 +242,7 @@ func (f *fixture) actions(t *testing.T) []string {
 
 func TestALinkIsDownloadedIntoTheLibraryThroughTheRequestersEgress(t *testing.T) {
 	f := newFixture(t)
-	res, err := f.d.Download(t.Context(), song, f.user.ID)
+	res, err := f.d.Download(t.Context(), song, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,12 +275,12 @@ func TestALinkIsDownloadedIntoTheLibraryThroughTheRequestersEgress(t *testing.T)
 
 func TestALinkAlreadyInTheLibraryIsNotDownloadedAgain(t *testing.T) {
 	f := newFixture(t)
-	first, err := f.d.Download(t.Context(), song, f.user.ID)
+	first, err := f.d.Download(t.Context(), song, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, link := range []string{song, shortURL} {
-		res, err := f.d.Download(t.Context(), link, f.user.ID)
+		res, err := f.d.Download(t.Context(), link, f.user.ID, curator)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -302,7 +303,7 @@ func TestALinkAlreadyInTheLibraryIsNotDownloadedAgain(t *testing.T) {
 
 func TestALiveStreamCantBeSavedToTheLibrary(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.d.Download(t.Context(), live, f.user.ID); !errors.Is(err, downloads.ErrLive) {
+	if _, err := f.d.Download(t.Context(), live, f.user.ID, curator); !errors.Is(err, downloads.ErrLive) {
 		t.Errorf("err = %v, want ErrLive", err)
 	}
 	if got := f.tube.downloads(); len(got) != 0 {
@@ -313,7 +314,7 @@ func TestALiveStreamCantBeSavedToTheLibrary(t *testing.T) {
 func TestOnlyWebLinksAreDownloaded(t *testing.T) {
 	f := newFixture(t)
 	for _, link := range []string{"ytsearch:song", "/etc/passwd", "file:///etc/passwd"} {
-		if _, err := f.d.Download(t.Context(), link, f.user.ID); !errors.Is(err, streams.ErrNotALink) {
+		if _, err := f.d.Download(t.Context(), link, f.user.ID, curator); !errors.Is(err, weblink.ErrNotALink) {
 			t.Errorf("%s: err = %v, want ErrNotALink", link, err)
 		}
 	}
@@ -327,7 +328,7 @@ func TestAPlaylistLinkDownloadsItsItemsUpToTheCapIntoALibraryPlaylist(t *testing
 	if err := f.db.SetLinkPlaylistMax(t.Context(), 3); err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.d.Download(t.Context(), mix, f.user.ID)
+	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +370,7 @@ func TestAPlaylistLinkDownloadsItsItemsUpToTheCapIntoALibraryPlaylist(t *testing
 func TestAPlaylistItemThatFailsIsSkipped(t *testing.T) {
 	f := newFixture(t)
 	f.tube.broken[item(1).URL] = true
-	res, err := f.d.Download(t.Context(), mix, f.user.ID)
+	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,11 +382,11 @@ func TestAPlaylistItemThatFailsIsSkipped(t *testing.T) {
 func TestAPlaylistItemAlreadyInTheLibraryIsReused(t *testing.T) {
 	f := newFixture(t)
 	f.tube.infos[item(2).URL] = ytdlp.Info{Type: "video", Title: "Item 2", WebpageURL: item(2).URL}
-	single, err := f.d.Download(t.Context(), item(2).URL, f.user.ID)
+	single, err := f.d.Download(t.Context(), item(2).URL, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.d.Download(t.Context(), mix, f.user.ID)
+	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +400,7 @@ func TestAPlaylistItemAlreadyInTheLibraryIsReused(t *testing.T) {
 
 func TestRefreshFetchesOnlyTheNewItemsOfAPlaylist(t *testing.T) {
 	f := newFixture(t)
-	res, err := f.d.Download(t.Context(), mix, f.user.ID)
+	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +444,7 @@ func TestRefreshFetchesOnlyTheNewItemsOfAPlaylist(t *testing.T) {
 
 func TestARefreshNobodyAskedForUsesTheEgressOfWhoeverDownloadedThePlaylist(t *testing.T) {
 	f := newFixture(t)
-	res, err := f.d.Download(t.Context(), mix, f.user.ID)
+	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,11 +461,11 @@ func TestARefreshNobodyAskedForUsesTheEgressOfWhoeverDownloadedThePlaylist(t *te
 
 func TestDownloadingAPlaylistAgainRefreshesTheOneAlreadyThere(t *testing.T) {
 	f := newFixture(t)
-	first, err := f.d.Download(t.Context(), mix, f.user.ID)
+	first, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := f.d.Download(t.Context(), mix, f.user.ID)
+	again, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,24 +531,59 @@ func TestOnlyAStreamThatIsntLiveCanBeSaved(t *testing.T) {
 	}
 }
 
-func TestAStreamNoLongerCachedIsDownloadedForTheSaver(t *testing.T) {
+func TestAStreamNoLongerCachedIsNotDownloadedAgain(t *testing.T) {
 	f := newFixture(t)
 	playing := instance.Track{Stream: true, Title: "Song", URL: song, Requester: 99}
-	tr, added, err := f.d.SaveStream(t.Context(), playing, f.user.ID)
+	_, _, err := f.d.SaveStream(t.Context(), playing, f.user.ID)
+	if !errors.Is(err, downloads.ErrNotCached) {
+		t.Errorf("err = %v, want ErrNotCached", err)
+	}
+	if !strings.Contains(err.Error(), "Play & save") {
+		t.Errorf("err = %q, want it to point to Play & save", err)
+	}
+	if got := f.tube.got(); len(got) != 0 {
+		t.Errorf("yt-dlp ran: %q", got)
+	}
+}
+
+// curator may save links and make and edit their own Playlists.
+var curator = access.NewSet(access.DownloadToLibrary, access.PlaylistsCreate, access.PlaylistsEditOwn)
+
+func TestAPlaylistLinkBecomesAPlaylistOnlyForWhoMayCreatePlaylists(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.d.Download(t.Context(), mix, f.user.ID, access.NewSet(access.DownloadToLibrary))
+	if !errors.Is(err, downloads.ErrMayNotCreatePlaylists) {
+		t.Errorf("err = %v, want ErrMayNotCreatePlaylists", err)
+	}
+	if got := f.tube.downloads(); len(got) != 0 {
+		t.Errorf("downloads = %q, want none", got)
+	}
+	if all, _ := f.db.Playlists(t.Context()); len(all) != 0 {
+		t.Errorf("Playlists = %+v, want none", all)
+	}
+}
+
+func TestAPlaylistLinkInTheLibraryRefreshesOnlyForWhoMayEditThatPlaylist(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.d.Download(t.Context(), mix, f.user.ID, curator); err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.db.CreateUser(t.Context(), "other", "h", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !added || tr.SourceURL != song {
-		t.Errorf("Track = %+v", tr)
+	if _, err := f.d.Download(t.Context(), mix, other.ID, curator); !errors.Is(err, downloads.ErrMayNotEditPlaylist) {
+		t.Errorf("someone else's Playlist with edit own: err = %v, want ErrMayNotEditPlaylist", err)
 	}
-	if want := []string{"download " + song + " via socks5://egress-1"}; !slices.Equal(f.tube.downloads(), want) {
-		t.Errorf("downloads = %q, want %q", f.tube.downloads(), want)
+	editor := access.NewSet(access.DownloadToLibrary, access.PlaylistsEditAny)
+	if _, err := f.d.Download(t.Context(), mix, other.ID, editor); err != nil {
+		t.Errorf("with edit any: err = %v", err)
 	}
 }
 
 func TestGuestsCantDownload(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.d.Download(t.Context(), song, 0); !errors.Is(err, egress.ErrNotAUser) {
+	if _, err := f.d.Download(t.Context(), song, 0, curator); !errors.Is(err, egress.ErrNotAUser) {
 		t.Errorf("err = %v, want ErrNotAUser", err)
 	}
 }

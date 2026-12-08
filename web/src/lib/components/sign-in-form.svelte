@@ -64,8 +64,8 @@
     {#if forgot}
       <div class="grid gap-4">
         <p class="text-sm text-muted-foreground">
-          Send <code>!reset</code> to the bot in a private TeamSpeak message from a linked Voice identity,
-          or ask an Admin for a reset link.
+          Send <code>!reset</code> to an Instance in TeamSpeak chat from a linked Voice identity, and the link
+          comes back in a private message; or ask an Admin for a reset link.
         </p>
         {#if emailEnabled}
           {#if resetSent}

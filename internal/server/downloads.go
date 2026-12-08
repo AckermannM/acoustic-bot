@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -16,7 +17,7 @@ import (
 // Downloads saves links to the Library; *downloads.Downloader is one.
 // Its errors are fit to show the caller.
 type Downloads interface {
-	Download(ctx context.Context, link string, user int64) (downloads.Result, error)
+	Download(ctx context.Context, link string, user int64, perms access.Set) (downloads.Result, error)
 	SaveStream(ctx context.Context, t instance.Track, user int64) (store.Track, bool, error)
 	Refresh(ctx context.Context, id, user int64) (downloads.Result, error)
 }
@@ -68,7 +69,7 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		notConnected(w)
 		return
 	}
-	res, err := a.o.Downloads.Download(r.Context(), req.URL, c.user.ID)
+	res, err := a.o.Downloads.Download(r.Context(), req.URL, c.user.ID, c.perms)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -190,39 +191,6 @@ func (a *api) refreshPlaylist(w http.ResponseWriter, r *http.Request, c *caller)
 	}
 	slog.InfoContext(r.Context(), "Playlist refreshed", "playlist_id", p.ID, "added", res.Added, "by", c.user.ID)
 	writeJSON(w, http.StatusOK, refreshedPlaylist{playlistInfo: newPlaylistInfo(p), Added: res.Added, Failed: res.Failed})
-}
-
-// linkSettings are the Host settings for saving links.
-type linkSettings struct {
-	// PlaylistMax is how many items of a playlist link are saved.
-	PlaylistMax int `json:"playlistMax"`
-}
-
-func (a *api) getLinkSettings(w http.ResponseWriter, r *http.Request, _ *caller) {
-	n, err := a.o.Store.LinkPlaylistMax(r.Context())
-	if err != nil {
-		internalError(w, r, "look up the playlist cap", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, linkSettings{PlaylistMax: n})
-}
-
-func (a *api) putLinkSettings(w http.ResponseWriter, r *http.Request, c *caller) {
-	var s linkSettings
-	if !readJSON(w, r, &s, "Send a JSON object with playlistMax.") {
-		return
-	}
-	err := a.o.Store.SetLinkPlaylistMax(r.Context(), s.PlaylistMax)
-	if errors.Is(err, store.ErrBadLinkPlaylistMax) {
-		writeError(w, http.StatusBadRequest, "A playlist link saves between 1 and 5000 items.")
-		return
-	}
-	if err != nil {
-		internalError(w, r, "set the playlist cap", err)
-		return
-	}
-	slog.InfoContext(r.Context(), "playlist cap set", "playlist_max", s.PlaylistMax, "by", c.user.ID)
-	writeJSON(w, http.StatusOK, s)
 }
 
 // cookiesInfo says whether YouTube cookies are set. The cookies are never

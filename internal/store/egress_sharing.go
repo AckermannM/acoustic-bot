@@ -49,8 +49,11 @@ type EgressUse struct {
 	// is their username then, or what the job was for.
 	User int64
 	Who  string
-	URL  string
-	At   time.Time
+	// Purpose, when starting a job, says what it was for; the usage log
+	// shows it in Who after the User's name.
+	Purpose string
+	URL     string
+	At      time.Time
 	// Bytes is what the job carried both ways, once it ended.
 	Bytes int64
 }
@@ -200,10 +203,19 @@ func (s *Store) StartEgressUse(ctx context.Context, u EgressUse) (int64, error) 
 	var id int64
 	err := s.db.QueryRowContext(ctx, `
 		INSERT INTO egress_uses (egress_id, user_id, who, url, at)
-		VALUES (?, ?, coalesce((SELECT username FROM users WHERE id = ?), ?), ?, ?)
+		VALUES (?, ?, coalesce((SELECT username FROM users WHERE id = ?), ?) || ?, ?, ?)
 		RETURNING id`,
-		u.Egress, nullIfZero(u.User), u.User, u.Who, u.URL, u.At.Unix()).Scan(&id)
+		u.Egress, nullIfZero(u.User), u.User, u.Who, purposeSuffix(u.Purpose), u.URL, u.At.Unix()).Scan(&id)
 	return id, fkErr(err)
+}
+
+// purposeSuffix is what follows the name in a usage log entry for a job
+// with purpose.
+func purposeSuffix(purpose string) string {
+	if purpose == "" {
+		return ""
+	}
+	return " (" + purpose + ")"
 }
 
 // FinishEgressUse records what a job in the usage log carried.

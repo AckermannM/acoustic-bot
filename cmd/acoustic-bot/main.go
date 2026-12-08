@@ -158,7 +158,7 @@ func serve() error {
 		Dir:    filepath.Join(cfg.DataDir, "yt-dlp"),
 		Env:    ytdlp.Python{},
 		Store:  db,
-		Router: router,
+		Router: router.Routes(),
 		Log:    log,
 	})
 	if err := os.Setenv("PATH", ytdlpUpdater.BinDir()+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
@@ -173,7 +173,7 @@ func serve() error {
 	// Links play as Streams through the requester's Egress, into the
 	// Stream cache.
 	links = streams.New(streams.Options{
-		Router: streams.Egress(router),
+		Router: router.Routes(),
 		YTDLP:  program,
 		Cache:  streamCache,
 		Limits: func(ctx context.Context) (streams.Limits, error) {
@@ -194,7 +194,7 @@ func serve() error {
 		Store:  db,
 		Blobs:  blobs,
 		Probe:  audio.Probe,
-		Router: streams.Egress(router),
+		Router: router.Routes(),
 		YTDLP:  program,
 		Cached: links.Cached,
 		Dir:    downloadDir,
@@ -214,6 +214,9 @@ func serve() error {
 				log.Warn("couldn't answer in chat", "instance", id, "err", err)
 			}
 		},
+		Whisper: func(ctx context.Context, id int64, to voice.Speaker, text string) error {
+			return instances.Reply(ctx, id, voice.Message{From: to, Private: true}, text)
+		},
 	})
 	if err := resumeInstances(ctx, db, instances); err != nil {
 		return err
@@ -228,6 +231,7 @@ func serve() error {
 			Probe:       audio.Probe,
 			Cover:       audio.Cover,
 			Egresses:    egresses,
+			Routes:      router.Routes(),
 			EgressCheck: egress.Check,
 			Links:       links,
 			Downloads:   saver,

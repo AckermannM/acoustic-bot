@@ -16,13 +16,11 @@ const MaxLinkPlaylistMax = 5000
 // MaxLinkPlaylistMax.
 var ErrBadLinkPlaylistMax = errors.New("the playlist cap must be between 1 and 5000")
 
-const linkPlaylistMaxKey = "links.playlist_max"
-
 // LinkPlaylistMax returns how many items of a playlist link are
 // downloaded to the Library, and how many a refresh looks at.
 func (s *Store) LinkPlaylistMax(ctx context.Context) (int, error) {
 	n := DefaultLinkPlaylistMax
-	if _, err := s.Setting(ctx, linkPlaylistMaxKey, &n); err != nil {
+	if _, err := s.Setting(ctx, SettingLinkPlaylistMax, &n); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -33,5 +31,5 @@ func (s *Store) SetLinkPlaylistMax(ctx context.Context, n int) error {
 	if n < 1 || n > MaxLinkPlaylistMax {
 		return ErrBadLinkPlaylistMax
 	}
-	return s.SetSetting(ctx, linkPlaylistMaxKey, n)
+	return s.SetSetting(ctx, SettingLinkPlaylistMax, n)
 }

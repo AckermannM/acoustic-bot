@@ -60,9 +60,9 @@ type Store interface {
 
 	// Setting reads a Host setting into v, reporting false if it was
 	// never saved.
-	Setting(ctx context.Context, key string, v any) (bool, error)
-	SetSetting(ctx context.Context, key string, v any) error
-	DeleteSetting(ctx context.Context, key string) error
+	Setting(ctx context.Context, key store.SettingKey, v any) (bool, error)
+	SetSetting(ctx context.Context, key store.SettingKey, v any) error
+	DeleteSetting(ctx context.Context, key store.SettingKey) error
 
 	Roles(ctx context.Context) ([]access.Role, error)
 	CreateRole(ctx context.Context, name string, perms []access.Permission, now time.Time) (access.Role, error)
@@ -154,6 +154,9 @@ type Store interface {
 	ShareEgress(ctx context.Context, sh store.EgressShare) error
 	UnshareEgress(ctx context.Context, egressID, userID int64) error
 	EgressShares(ctx context.Context, egressID int64) ([]store.EgressShare, error)
+	// UsableEgresses returns the Egresses a User paired or that are shared
+	// with them, with their use since a time.
+	UsableEgresses(ctx context.Context, userID int64, since time.Time) ([]store.EgressAccess, error)
 	EgressUses(ctx context.Context, egressID int64) ([]store.EgressUse, error)
 }
 
@@ -174,6 +177,9 @@ type Options struct {
 	// Egresses holds the paired Egresses' tunnels and the proxy through
 	// them. Its Traffic should go to Store.AddEgressTraffic.
 	Egresses *egress.Hub
+	// Routes picks the way out of yt-dlp jobs the API runs itself: the
+	// Egress Test button's check.
+	Routes egress.Routes
 	// EgressCheck runs the Egress Test button's short yt-dlp check
 	// through proxyURL, and says what it found; egress.Check in
 	// production.
@@ -213,7 +219,11 @@ func New(o Options) http.Handler {
 }
 
 func newHandler(o Options, extra ...route) http.Handler {
-	a := &api{o: o}
+	a := &api{
+		o:               o,
+		resetsPerClient: newRateLimit(20, time.Hour),
+		resetsPerUser:   newRateLimit(3, time.Hour),
+	}
 	mux := http.NewServeMux()
 	for _, rt := range append(a.routes(), extra...) {
 		mux.Handle(rt.pattern, a.guard(rt))
@@ -228,12 +238,16 @@ func newHandler(o Options, extra ...route) http.Handler {
 // api holds the /api/v1 endpoints.
 type api struct {
 	o Options
+	// resetsPerClient and resetsPerUser limit password reset emails by
+	// the client asking and by the User they go to.
+	resetsPerClient *rateLimit
+	resetsPerUser   *rateLimit
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
 // There is no other way to add one, so none can skip the check.
 func (a *api) routes() []route {
-	return []route{
+	return append([]route{
 		{"GET /api/v1/health", public, a.health},
 		{"GET /api/v1/about", public, a.about},
 		{"GET /api/v1/setup", public, a.setupStatus},
@@ -312,15 +326,11 @@ func (a *api) routes() []route {
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},
 		{"DELETE /api/v1/settings/smtp", ownerOnly, a.deleteSMTP},
 		{"POST /api/v1/settings/smtp/test", ownerOnly, a.testSMTP},
-		{"GET /api/v1/settings/stream-cache", requires(access.EditHostSettings), a.getStreamCache},
-		{"PUT /api/v1/settings/stream-cache", requires(access.EditHostSettings), a.putStreamCache},
 		{"GET /api/v1/settings/ytdlp", ownerOnly, a.getYtDlp},
 		{"PUT /api/v1/settings/ytdlp", ownerOnly, a.putYtDlp},
 		{"GET /api/v1/settings/ytdlp/cookies", ownerOnly, a.getCookies},
 		{"PUT /api/v1/settings/ytdlp/cookies", ownerOnly, a.putCookies},
 		{"DELETE /api/v1/settings/ytdlp/cookies", ownerOnly, a.deleteCookies},
-		{"GET /api/v1/settings/links", requires(access.EditHostSettings), a.getLinkSettings},
-		{"PUT /api/v1/settings/links", requires(access.EditHostSettings), a.putLinkSettings},
 
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},
@@ -341,7 +351,6 @@ func (a *api) routes() []route {
 		{"POST /api/v1/grants", requires(access.ManageRoles), a.createGrant},
 		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
 		{"GET /api/v1/activity", requires(access.ManageUsers), a.listActivity},
-		{"PUT /api/v1/activity/retention", requires(access.EditHostSettings), a.setActivityRetention},
 
 		{"GET /api/v1/egresses", signedIn, a.listEgresses},
 		{"POST /api/v1/egresses/pairings", requires(access.PairEgress), a.createEgressPairing},
@@ -357,7 +366,7 @@ func (a *api) routes() []route {
 		{"POST " + wire.PairPath, public, a.pairEgress},
 		{"GET " + wire.TunnelPath, byEgress, a.egressTunnel},
 		{"GET /api/v1/imports/sinusbot/last", signedIn, a.lastImportReport},
-	}
+	}, a.hostSettings()...)
 }
 
 func (a *api) health(w http.ResponseWriter, r *http.Request, _ *caller) {

@@ -1,15 +1,10 @@
 <script lang="ts">
   // The activity log: who changed the Library, skipped or removed Queue
   // items, changed Roles and Grants, or signed in. Newest first, a page at
-  // a time. Those with Host settings set how long entries are kept.
+  // a time. How long entries are kept is set in Host settings.
   import { Button } from "$lib/components/ui/button/index.js";
-  import { Input } from "$lib/components/ui/input/index.js";
-  import { Label } from "$lib/components/ui/label/index.js";
-  import { getActivity, setActivityRetention, type ActivityEntry, type Session } from "$lib/api";
+  import { getActivity, type ActivityEntry } from "$lib/api";
   import { whatHappened } from "$lib/activity";
-
-  let { session }: { session: Session } = $props();
-  const mayEditRetention = $derived(session.permissions.includes("host.settings"));
 
   // The Host answers at most this many entries at a time.
   const pageSize = 100;
@@ -18,7 +13,6 @@
   let more = $state(false);
   let loading = $state(false);
   let retentionDays = $state<number | null>(null);
-  let retentionInput = $state(30);
   let error = $state<string | null>(null);
 
   const show = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
@@ -33,7 +27,6 @@
       entries = last === undefined ? page.entries : [...(entries ?? []), ...page.entries];
       more = page.entries.length === pageSize;
       retentionDays = page.retentionDays;
-      if (last === undefined) retentionInput = page.retentionDays;
     } catch (e) {
       show(e);
     } finally {
@@ -41,18 +34,6 @@
     }
   }
   load();
-
-  async function saveRetention(e: SubmitEvent) {
-    e.preventDefault();
-    error = null;
-    try {
-      await setActivityRetention(retentionInput);
-    } catch (err) {
-      show(err);
-      return;
-    }
-    await load();
-  }
 
   const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 </script>
@@ -64,23 +45,7 @@
     <p class="text-sm text-destructive" role="alert">{error}</p>
   {/if}
 
-  {#if mayEditRetention}
-    <form class="flex flex-wrap items-end gap-2" onsubmit={saveRetention}>
-      <div class="grid gap-1">
-        <Label for="activity-retention">Keep entries for (days)</Label>
-        <Input
-          id="activity-retention"
-          class="w-28"
-          type="number"
-          min={1}
-          max={3650}
-          required
-          bind:value={retentionInput}
-        />
-      </div>
-      <Button type="submit" size="sm" variant="secondary" disabled={retentionInput === retentionDays}>Save</Button>
-    </form>
-  {:else if retentionDays !== null}
+  {#if retentionDays !== null}
     <p class="text-sm text-muted-foreground">Entries are kept {retentionDays} days.</p>
   {/if}
 

@@ -18,6 +18,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/streams"
+	"github.com/AckermannM/acoustic-bot/internal/weblink"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
@@ -46,7 +47,7 @@ func (r *route) Done(context.Context) {
 	})
 }
 
-func (r *router) Route(_ context.Context, j egress.Job) (streams.Route, error) {
+func (r *router) Route(_ context.Context, j egress.Job) (egress.Exit, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
@@ -250,7 +251,7 @@ func TestOnlyUsersStartStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := streams.New(streams.Options{
-		Router: streams.Egress(egress.NewRouter(egress.RouterOptions{Store: db, Hub: egress.NewHub(egress.Options{})})),
+		Router: egress.NewRouter(egress.RouterOptions{Store: db, Hub: egress.NewHub(egress.Options{})}).Routes(),
 		YTDLP:  f.tube,
 		Cache:  cache,
 	})
@@ -276,7 +277,7 @@ func TestARefusalFromTheEgressesIsPassedOn(t *testing.T) {
 func TestOnlyWebLinksAreTaken(t *testing.T) {
 	f := newFixture(t)
 	for _, bad := range []string{"", "file:///etc/passwd", "ytsearch:never gonna", "/data/blobs/x", "https://"} {
-		if _, err := f.s.Resolve(t.Context(), bad, 3); !errors.Is(err, streams.ErrNotALink) {
+		if _, err := f.s.Resolve(t.Context(), bad, 3); !errors.Is(err, weblink.ErrNotALink) {
 			t.Errorf("Resolve(%q) = %v, want ErrNotALink", bad, err)
 		}
 	}
@@ -324,7 +325,7 @@ func TestALiveStreamPlaysAsItComesAndIsNeverCached(t *testing.T) {
 
 func TestALiveStreamYetToStartIsRefused(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.s.Resolve(t.Context(), "https://www.youtube.com/watch?v=soon", 3); !errors.Is(err, streams.ErrNotStarted) {
+	if _, err := f.s.Resolve(t.Context(), "https://www.youtube.com/watch?v=soon", 3); !errors.Is(err, ytdlp.ErrNotStarted) {
 		t.Errorf("Resolve = %v, want ErrNotStarted", err)
 	}
 }
@@ -350,7 +351,7 @@ func TestAPlaylistLinkGivesItsFirst100ItemsAsStreams(t *testing.T) {
 	if runs := f.tube.got(); len(runs) != 2 || runs[1] != "download https://www.youtube.com/watch?v=0 via socks5://egress-3" {
 		t.Errorf("yt-dlp ran %q", runs)
 	}
-	if _, err := f.s.Resolve(t.Context(), "https://www.youtube.com/playlist?list=empty", 3); !errors.Is(err, streams.ErrEmptyPlaylist) {
+	if _, err := f.s.Resolve(t.Context(), "https://www.youtube.com/playlist?list=empty", 3); !errors.Is(err, ytdlp.ErrEmptyPlaylist) {
 		t.Errorf("an empty playlist = %v, want ErrEmptyPlaylist", err)
 	}
 }

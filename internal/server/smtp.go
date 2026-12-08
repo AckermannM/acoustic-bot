@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	acmail "github.com/AckermannM/acoustic-bot/internal/mail"
+	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
 // smtpInfo is the SMTP settings as the API shows them: never the
@@ -68,7 +69,7 @@ func (a *api) putSMTP(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, "Check the SMTP settings: "+strings.ReplaceAll(err.Error(), "\n", "; ")+".")
 		return
 	}
-	if err := a.o.Store.SetSetting(r.Context(), smtpSetting, cfg); err != nil {
+	if err := a.o.Store.SetSetting(r.Context(), store.SettingSMTP, cfg); err != nil {
 		internalError(w, r, "save SMTP settings", err)
 		return
 	}
@@ -79,7 +80,7 @@ func (a *api) putSMTP(w http.ResponseWriter, r *http.Request, c *caller) {
 // deleteSMTP forgets the saved SMTP settings, falling back to the
 // environment's, if any.
 func (a *api) deleteSMTP(w http.ResponseWriter, r *http.Request, c *caller) {
-	if err := a.o.Store.DeleteSetting(r.Context(), smtpSetting); err != nil {
+	if err := a.o.Store.DeleteSetting(r.Context(), store.SettingSMTP); err != nil {
 		internalError(w, r, "remove SMTP settings", err)
 		return
 	}

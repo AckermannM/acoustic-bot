@@ -67,7 +67,7 @@ func (o *optionalID) UnmarshalJSON(b []byte) error {
 
 // maxNameRunes bounds a folder's name and a Track's title, artist and
 // album as people type them, as long as a tag read from a file.
-const maxNameRunes = maxTagRunes
+const maxNameRunes = store.MaxTagRunes
 
 // cleanName trims a name people typed and reports whether it is usable:
 // not blank, valid UTF-8 and not overly long.

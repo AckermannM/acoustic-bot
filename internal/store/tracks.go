@@ -4,8 +4,24 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+// MaxTagRunes bounds a title, artist or album, and a folder name, taken
+// from a file or a link.
+const MaxTagRunes = 255
+
+// CleanTag cleans up a piece of metadata from a file or a link: valid
+// UTF-8, trimmed and not overly long.
+func CleanTag(s string) string {
+	s = strings.TrimSpace(strings.ToValidUTF8(s, "\uFFFD"))
+	if utf8.RuneCountInString(s) > MaxTagRunes {
+		s = string([]rune(s)[:MaxTagRunes])
+	}
+	return s
+}
 
 // TrackMeta is a Track's metadata.
 type TrackMeta struct {

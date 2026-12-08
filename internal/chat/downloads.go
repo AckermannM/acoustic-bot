@@ -15,7 +15,7 @@ import (
 type Downloads interface {
 	// Download saves what link holds to the Library for user. Its errors
 	// are fit to show user.
-	Download(ctx context.Context, link string, user int64) (downloads.Result, error)
+	Download(ctx context.Context, link string, user int64, perms access.Set) (downloads.Result, error)
 }
 
 // downloadTimeout bounds saving one link, a whole playlist's items
@@ -50,7 +50,7 @@ func (r *Router) downloadLink(c Call, now bool) string {
 // saveLink saves link for the sender of c and plays what it saved, and
 // returns the answer.
 func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) string {
-	res, err := r.o.Downloads.Download(ctx, link, c.User.ID)
+	res, err := r.o.Downloads.Download(ctx, link, c.User.ID, c.Permissions)
 	if err != nil {
 		r.log.Info("chat: a link wasn't saved", "url", link, "err", err)
 		return "Can't save that link: " + strings.TrimSuffix(err.Error(), ".") + "."

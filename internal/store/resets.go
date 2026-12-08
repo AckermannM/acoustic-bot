@@ -11,11 +11,8 @@ import (
 // User, in place of any earlier one, and returns it. Only its hash is
 // stored. It returns ErrNotFound for an unknown User.
 func (s *Store) CreatePasswordReset(ctx context.Context, userID int64, now, expires time.Time) (string, error) {
-	token, err := newToken()
-	if err != nil {
-		return "", err
-	}
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
+	token := newToken()
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE expires_at <= ?`, now.Unix()); err != nil {
 			return err
 		}

@@ -240,8 +240,27 @@ func TestAPausedEgressCarriesNoNewJob(t *testing.T) {
 	if err := f.db.SetEgressPaused(t.Context(), alices, true); err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
+	if _, err := f.route(egress.Job{User: bob, URL: "https://youtu.be/x"}); !errors.Is(err, egress.ErrPaused) {
+		t.Errorf("bob's job with both paused: err = %v, want ErrPaused", err)
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Errorf("waited %v with every Egress paused, want no wait: only a person resumes one", waited)
+	}
+}
+
+func TestAJobWaitsForAnOfflineEgressEvenIfAnotherIsPaused(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	alices := f.paired(alice, "Alice's")
+	f.paired(bob, "Bob's")
+	f.share(alices, bob)
+	f.online(alices, "alice")
+	if err := f.db.SetEgressPaused(t.Context(), alices, true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.route(egress.Job{User: bob, URL: "https://youtu.be/x", Wait: 50 * time.Millisecond}); !errors.Is(err, egress.ErrNoneConnected) {
-		t.Errorf("bob's job with both paused: err = %v, want ErrNoneConnected", err)
+		t.Errorf("bob's own offline, alice's paused: err = %v, want ErrNoneConnected", err)
 	}
 }
 
@@ -354,30 +373,50 @@ func TestTheUsageLogSaysWhoFetchedWhatWhenAndHowMuch(t *testing.T) {
 	}
 }
 
-func TestAHostJobUsesThePickedEgressOrNone(t *testing.T) {
+func TestAJobForOneEgressUsesItIfItsUserMayOrNone(t *testing.T) {
 	f := newFixture(t)
-	alice, bob := f.user("alice"), f.user("bob")
-	check := egress.Job{Egress: 1, Purpose: "yt-dlp update", URL: "https://youtu.be/check"}
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	check := egress.Job{User: alice, Egress: 1, Purpose: "yt-dlp update", URL: "https://youtu.be/check"}
 	if got, err := f.route(check); err != nil || got != "direct" {
 		t.Errorf("on a Host with no Egress: %q, %v; want direct", got, err)
 	}
 
 	f.paired(alice, "Alice's")
 	bobs := f.paired(bob, "Bob's")
-	check.Egress = bobs
-	start := time.Now()
-	if _, err := f.route(check); !errors.Is(err, egress.ErrOffline) {
-		t.Errorf("with bob's offline: err = %v, want ErrOffline", err)
-	}
-	if waited := time.Since(start); waited > time.Second {
-		t.Errorf("waited %v for bob's offline Egress, want no wait", waited)
-	}
 	f.online(bobs, "bob")
+	check.Egress = bobs
+	// alice is the Host's Owner, yet uses bob's only once he shares it.
+	if _, err := f.route(check); !errors.Is(err, egress.ErrNoEgress) {
+		t.Errorf("alice with bob's not shared: err = %v, want ErrNoEgress", err)
+	}
+	if _, err := f.route(egress.Job{Egress: bobs, URL: "https://youtu.be/check"}); !errors.Is(err, egress.ErrNotAUser) {
+		t.Errorf("nobody's job: err = %v, want ErrNotAUser", err)
+	}
+	f.share(bobs, alice)
 	if got, err := f.route(check); err != nil || got != "hello from bob" {
-		t.Errorf("with bob's online: %q, %v; want through bob's", got, err)
+		t.Errorf("alice with bob's shared: %q, %v; want through bob's", got, err)
+	}
+	if got, err := f.route(egress.Job{User: bob, Egress: bobs, URL: "https://youtu.be/check"}); err != nil || got != "hello from bob" {
+		t.Errorf("bob with his own: %q, %v; want through bob's", got, err)
 	}
 	uses, err := f.db.EgressUses(t.Context(), bobs)
-	if err != nil || len(uses) != 1 || uses[0].Who != "yt-dlp update" || uses[0].User != 0 {
-		t.Errorf("bob's usage log = %+v, %v; want the yt-dlp update's check", uses, err)
+	if err != nil || len(uses) != 2 || uses[1].Who != "alice (yt-dlp update)" || uses[1].User != alice || uses[0].Who != "bob" {
+		t.Errorf("bob's usage log = %+v, %v; want alice's check, then bob's", uses, err)
+	}
+
+	carols := f.paired(carol, "Carol's")
+	start := time.Now()
+	if _, err := f.route(egress.Job{User: carol, Egress: carols}); !errors.Is(err, egress.ErrOffline) {
+		t.Errorf("carol's offline: err = %v, want ErrOffline", err)
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Errorf("waited %v for an offline Egress, want no wait", waited)
+	}
+	f.online(carols, "carol")
+	if err := f.db.SetEgressPaused(t.Context(), carols, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.route(egress.Job{User: carol, Egress: carols}); !errors.Is(err, egress.ErrPaused) {
+		t.Errorf("carol's paused: err = %v, want ErrPaused", err)
 	}
 }

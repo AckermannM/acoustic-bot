@@ -13,16 +13,13 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
-// smtpSetting is the key of the Host's saved SMTP settings.
-const smtpSetting = "smtp"
-
 // maxEmailLen is the longest address SMTP allows.
 const maxEmailLen = 254
 
 // smtpConfig returns the Host's SMTP settings: those an Owner saved, or
 // else those the environment pre-fills. saved tells which.
 func (a *api) smtpConfig(ctx context.Context) (cfg acmail.Config, saved bool, err error) {
-	saved, err = a.o.Store.Setting(ctx, smtpSetting, &cfg)
+	saved, err = a.o.Store.Setting(ctx, store.SettingSMTP, &cfg)
 	if err != nil || saved {
 		return cfg, saved, err
 	}

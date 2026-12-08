@@ -142,3 +142,39 @@ func TestSignInsThroughAnInviteOrResetAreLogged(t *testing.T) {
 	}
 	h.wantActivity("bob session.signed_in", "bob session.signed_in")
 }
+
+// A flood of reset requests can't flood a mailbox: each address gets a
+// few emails an hour, and the answer stays the same.
+func TestResetEmailsToOneAddressAreRateLimited(t *testing.T) {
+	h := newHost(t)
+	h.setUpSMTP()
+	bob, _ := h.addUser("bob")
+	h.confirmEmail(bob, "bob@example.org")
+	before := len(h.mailbox().to("bob@example.org"))
+
+	for range 6 {
+		if res := newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset/email", `{"login":"bob"}`); res.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202 every time", res.Code)
+		}
+	}
+
+	if got := len(h.mailbox().to("bob@example.org")) - before; got != 3 {
+		t.Errorf("%d reset emails sent, want 3 an hour", got)
+	}
+}
+
+// One client can ask for only so many resets an hour, whoever for.
+func TestResetRequestsFromOneClientAreRateLimited(t *testing.T) {
+	h := newHost(t)
+	h.setUpSMTP()
+	var last int
+	for i := range 21 {
+		last = newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset/email", mustJSON(map[string]string{"login": fmt.Sprintf("user%d", i)})).Code
+		if i < 20 && last != http.StatusAccepted {
+			t.Fatalf("request %d: status = %d, want 202", i+1, last)
+		}
+	}
+	if last != http.StatusTooManyRequests {
+		t.Errorf("request 21: status = %d, want 429", last)
+	}
+}

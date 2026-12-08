@@ -60,7 +60,12 @@ func options(t *testing.T, db server.Store) server.Options {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
+	es, ok := db.(egress.Store)
+	if !ok {
+		t.Fatalf("%T can't route through Egresses", db)
+	}
 	return server.Options{
+		Routes:      egress.NewRouter(egress.RouterOptions{Store: es, Hub: hub}).Routes(),
 		Store:       db,
 		Instances:   instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
 		Blobs:       blobs,

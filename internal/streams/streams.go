@@ -10,21 +10,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"sync"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/weblink"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
-)
-
-// Why a link doesn't play. Their texts are fit to show whoever sent it.
-var (
-	ErrNotALink      = errors.New("that isn't a web link: send one that starts with https://")
-	ErrNotStarted    = errors.New("that live stream hasn't started yet")
-	ErrEmptyPlaylist = errors.New("that playlist has nothing in it")
 )
 
 // DefaultPlaylistMax is how many items of a playlist link play.
@@ -33,32 +26,6 @@ const DefaultPlaylistMax = 100
 // fetchTimeout bounds fetching one Stream's audio, waiting for an Egress
 // included.
 const fetchTimeout = 30 * time.Minute
-
-// Route is how one yt-dlp job leaves the Host; *egress.Route is one.
-type Route interface {
-	// Proxy is the proxy to give yt-dlp, "" for direct.
-	Proxy() string
-	// Done ends the job's use of its Egress.
-	Done(ctx context.Context)
-}
-
-// Router picks the Route each yt-dlp job takes.
-type Router interface {
-	Route(ctx context.Context, job egress.Job) (Route, error)
-}
-
-// Egress is the Router that routes through r.
-func Egress(r *egress.Router) Router { return egressRouter{r} }
-
-type egressRouter struct{ r *egress.Router }
-
-func (e egressRouter) Route(ctx context.Context, job egress.Job) (Route, error) {
-	rt, err := e.r.Route(ctx, job)
-	if err != nil {
-		return nil, err
-	}
-	return rt, nil
-}
 
 // YTDLP runs yt-dlp; ytdlp.Program is one.
 type YTDLP interface {
@@ -69,7 +36,7 @@ type YTDLP interface {
 
 // Options configures a Streamer.
 type Options struct {
-	Router Router
+	Router egress.Routes
 	YTDLP  YTDLP
 	Cache  *Cache
 	// Decode starts decoding an audio file to PCM from the position from
@@ -130,8 +97,8 @@ func New(o Options) *Streamer {
 // Guest). The first Stream's audio is fetched before Resolve returns,
 // unless it is live, so that it can play at once.
 func (s *Streamer) Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error) {
-	if !webLink(link) {
-		return nil, ErrNotALink
+	if !weblink.Valid(link) {
+		return nil, weblink.ErrNotALink
 	}
 	rt, err := s.o.Router.Route(ctx, egress.Job{User: user, URL: link})
 	if err != nil {
@@ -155,12 +122,12 @@ func (s *Streamer) Resolve(ctx context.Context, link string, user int64) ([]inst
 		}
 		if len(out) == 0 {
 			rt.Done(context.WithoutCancel(ctx))
-			return nil, ErrEmptyPlaylist
+			return nil, ytdlp.ErrEmptyPlaylist
 		}
 	} else {
 		if info.Upcoming() {
 			rt.Done(context.WithoutCancel(ctx))
-			return nil, ErrNotStarted
+			return nil, ytdlp.ErrNotStarted
 		}
 		t := stream(info, user)
 		if t.URL == "" {
@@ -196,13 +163,6 @@ func stream(info ytdlp.Info, user int64) instance.Track {
 	return t
 }
 
-// webLink reports whether link is an http or https link: yt-dlp is never
-// handed a file, or one of its search prefixes.
-func webLink(link string) bool {
-	u, err := url.Parse(link)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
-}
-
 // Cached returns the file in the Stream cache that holds the audio of the
 // Stream from link, if the cache has it.
 func (s *Streamer) Cached(link string) (string, bool) {
@@ -230,7 +190,7 @@ func (s *Streamer) Upcoming(t instance.Track) {
 // fetch returns the cached file with t's audio, downloading it through rt
 // or, if nil, a Route for t's requester. A download already under way is
 // waited for, not started again. It ends rt.
-func (s *Streamer) fetch(ctx context.Context, t instance.Track, rt Route) (string, error) {
+func (s *Streamer) fetch(ctx context.Context, t instance.Track, rt egress.Exit) (string, error) {
 	if path, ok := s.Cached(t.URL); ok {
 		if rt != nil {
 			rt.Done(context.WithoutCancel(ctx))
@@ -259,7 +219,7 @@ func (s *Streamer) fetch(ctx context.Context, t instance.Track, rt Route) (strin
 // for t's requester, into the cache, and then prunes the cache. It runs
 // to its end even if whoever started it stops waiting, so that others
 // can use it.
-func (s *Streamer) download(f *fetch, t instance.Track, rt Route) {
+func (s *Streamer) download(f *fetch, t instance.Track, rt egress.Exit) {
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
 	defer func() {

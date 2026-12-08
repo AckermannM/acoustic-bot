@@ -16,7 +16,7 @@ import (
 // decide whether it holds secrets.
 var dumpScrub = map[string][]string{
 	// Settings are kept, the SMTP password isn't.
-	"settings": {`UPDATE settings SET value = json_remove(value, '$.password') WHERE key = 'smtp' AND json_valid(value)`},
+	"settings": {`UPDATE settings SET value = json_remove(value, '$.password') WHERE key = '` + string(SettingSMTP) + `' AND json_valid(value)`},
 	// Usernames, email addresses and Owners are kept; passwords, even
 	// hashed, aren't.
 	"users": {`UPDATE users SET password_hash = ''`},

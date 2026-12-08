@@ -43,11 +43,8 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 // Only its hash is stored. It returns ErrEmailTaken if another User has
 // the address.
 func (s *Store) StartEmailChange(ctx context.Context, userID int64, email string, now, expires time.Time) (string, error) {
-	token, err := newToken()
-	if err != nil {
-		return "", err
-	}
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
+	token := newToken()
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var taken bool
 		if err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS (SELECT 1 FROM users WHERE email = ? AND id <> ?)`, email, userID).Scan(&taken); err != nil {

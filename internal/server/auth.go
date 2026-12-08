@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -77,9 +76,15 @@ func (n need) allows(perms access.Set) bool {
 		return true
 	}
 	if n.all {
-		return !slices.ContainsFunc(n.perms, func(p access.Permission) bool { return !perms.Has(p) })
+		return perms.HasAll(n.perms...)
 	}
-	return slices.ContainsFunc(n.perms, perms.Has)
+	return perms.HasAny(n.perms...)
+}
+
+// mayChange reports whether c may change something createdBy made, which
+// the "own" and "any" Permissions guard: any, or own for what c made.
+func (c *caller) mayChange(own, anyOf access.Permission, createdBy int64) bool {
+	return c.perms.MayChange(own, anyOf, createdBy, c.user.ID)
 }
 
 func (n need) String() string {

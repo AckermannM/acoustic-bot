@@ -39,6 +39,9 @@ type egressBody struct {
 	BytesUp    int64      `json:"bytesUp"`
 	BytesDown  int64      `json:"bytesDown"`
 	Paused     bool       `json:"paused"`
+	// SharedWithYou is set for an Egress someone else shared with the
+	// caller.
+	SharedWithYou bool `json:"sharedWithYou"`
 }
 
 type checkBody struct {
@@ -344,6 +347,27 @@ func TestEgressesBelongToWhoPairedThem(t *testing.T) {
 	}
 	if res := bob.do(http.MethodPost, fmt.Sprintf("/api/v1/egresses/%d/test", bobs.ID), ""); res.Code != http.StatusOK {
 		t.Errorf("bob tests his own: status = %d, want 200", res.Code)
+	}
+	// Someone bob shares it with sees it and may test it too, but not
+	// pause or revoke it.
+	if res := bob.do(http.MethodPost, fmt.Sprintf("/api/v1/egresses/%d/shares", bobs.ID), `{"username":"carol"}`); res.Code != http.StatusCreated && res.Code != http.StatusOK {
+		t.Fatalf("share with carol: status = %d, body %s", res.Code, res.Body)
+	}
+	if got := carol.egresses(); len(got) != 1 || got[0].ID != bobs.ID || !got[0].SharedWithYou {
+		t.Errorf("carol sees %+v, want bob's, shared with her", got)
+	}
+	res := carol.do(http.MethodPost, fmt.Sprintf("/api/v1/egresses/%d/test", bobs.ID), "")
+	if res.Code != http.StatusOK || !decodeAs[checkBody](t, res).OK {
+		t.Errorf("carol tests bob's shared one: status = %d, body %s", res.Code, res.Body)
+	}
+	if res := carol.do(http.MethodPatch, fmt.Sprintf("/api/v1/egresses/%d", bobs.ID), `{"paused":true}`); res.Code != http.StatusNotFound {
+		t.Errorf("carol pauses bob's: status = %d, want 404", res.Code)
+	}
+	uses := decodeAs[[]struct {
+		Who string `json:"who"`
+	}](t, bob.do(http.MethodGet, fmt.Sprintf("/api/v1/egresses/%d/uses", bobs.ID), ""))
+	if len(uses) != 2 || uses[0].Who != "carol (Test)" || uses[1].Who != "bob (Test)" {
+		t.Errorf("usage log = %+v, want carol's Test, then bob's", uses)
 	}
 	if res := h.owner.do(http.MethodDelete, fmt.Sprintf("/api/v1/egresses/%d", bobs.ID), ""); res.Code != http.StatusNoContent {
 		t.Errorf("the Owner removes bob's: status = %d, want 204", res.Code)

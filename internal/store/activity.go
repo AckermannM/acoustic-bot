@@ -3,10 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/activity"
@@ -66,24 +63,12 @@ func (s *Store) Activity(ctx context.Context, before int64, limit int) ([]activi
 var ErrRetentionOutOfRange = fmt.Errorf("store: the activity log keeps entries %d to %d days",
 	activity.MinRetentionDays, activity.MaxRetentionDays)
 
-// activityRetentionKey is the Host setting that holds how many days the
-// activity log keeps entries.
-const activityRetentionKey = "activity_retention_days"
-
 // ActivityRetention returns how many days the activity log keeps
 // entries: the Host setting, or activity.DefaultRetentionDays.
 func (s *Store) ActivityRetention(ctx context.Context) (int, error) {
-	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, activityRetentionKey).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return activity.DefaultRetentionDays, nil
-	}
-	if err != nil {
+	days := activity.DefaultRetentionDays
+	if _, err := s.Setting(ctx, SettingActivityRetention, &days); err != nil {
 		return 0, err
-	}
-	var days int
-	if err := json.Unmarshal([]byte(raw), &days); err != nil {
-		return 0, fmt.Errorf("read %s: %w", activityRetentionKey, err)
 	}
 	return days, nil
 }
@@ -95,11 +80,7 @@ func (s *Store) SetActivityRetention(ctx context.Context, days int) error {
 	if days < activity.MinRetentionDays || days > activity.MaxRetentionDays {
 		return ErrRetentionOutOfRange
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO settings (key, value) VALUES (?, ?)
-		ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-		activityRetentionKey, strconv.Itoa(days))
-	return err
+	return s.SetSetting(ctx, SettingActivityRetention, days)
 }
 
 // PruneActivity deletes the activity log's entries that are older at now

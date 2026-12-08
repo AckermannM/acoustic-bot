@@ -199,12 +199,6 @@ func (a *api) writePlaylist(w http.ResponseWriter, r *http.Request, p store.Play
 	writeJSON(w, status, out)
 }
 
-// mayChangePlaylist reports whether the caller may change p with the
-// "own" or the "any" Permission.
-func mayChangePlaylist(c *caller, p store.Playlist, own, anyPlaylist access.Permission) bool {
-	return c.perms.Has(anyPlaylist) || (c.perms.Has(own) && p.CreatedBy != 0 && p.CreatedBy == c.user.ID)
-}
-
 // editablePlaylist returns the Playlist the path names if the caller may
 // edit it, or answers with why not.
 func (a *api) editablePlaylist(w http.ResponseWriter, r *http.Request, c *caller) (store.Playlist, bool) {
@@ -212,7 +206,7 @@ func (a *api) editablePlaylist(w http.ResponseWriter, r *http.Request, c *caller
 	if !ok {
 		return p, false
 	}
-	if !mayChangePlaylist(c, p, access.PlaylistsEditOwn, access.PlaylistsEditAny) {
+	if !c.mayChange(access.PlaylistsEditOwn, access.PlaylistsEditAny, p.CreatedBy) {
 		writeError(w, http.StatusForbidden, "You may edit only Playlists you created.")
 		return p, false
 	}
@@ -297,7 +291,7 @@ func (a *api) deletePlaylist(w http.ResponseWriter, r *http.Request, c *caller) 
 	if !ok {
 		return
 	}
-	if !mayChangePlaylist(c, p, access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny) {
+	if !c.mayChange(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny, p.CreatedBy) {
 		writeError(w, http.StatusForbidden, "You may delete only Playlists you created.")
 		return
 	}

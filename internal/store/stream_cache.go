@@ -19,12 +19,10 @@ var DefaultStreamCacheLimits = StreamCacheLimits{MaxAgeDays: 7, MaxGB: 5}
 // ErrBadStreamCacheLimits refuses limits that aren't both above 0.
 var ErrBadStreamCacheLimits = errors.New("the Stream cache's limits must both be above 0")
 
-const streamCacheKey = "stream_cache"
-
 // StreamCacheLimits returns the Stream cache's limits.
 func (s *Store) StreamCacheLimits(ctx context.Context) (StreamCacheLimits, error) {
 	l := DefaultStreamCacheLimits
-	if _, err := s.Setting(ctx, streamCacheKey, &l); err != nil {
+	if _, err := s.Setting(ctx, SettingStreamCache, &l); err != nil {
 		return StreamCacheLimits{}, err
 	}
 	return l, nil
@@ -36,5 +34,5 @@ func (s *Store) SetStreamCacheLimits(ctx context.Context, l StreamCacheLimits) e
 	if l.MaxAgeDays <= 0 || l.MaxGB <= 0 {
 		return ErrBadStreamCacheLimits
 	}
-	return s.SetSetting(ctx, streamCacheKey, l)
+	return s.SetSetting(ctx, SettingStreamCache, l)
 }

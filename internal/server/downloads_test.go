@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
@@ -42,7 +43,7 @@ func (s *saver) got() []string {
 	return append([]string(nil), s.asked...)
 }
 
-func (s *saver) Download(ctx context.Context, link string, user int64) (downloads.Result, error) {
+func (s *saver) Download(ctx context.Context, link string, user int64, _ access.Set) (downloads.Result, error) {
 	s.ask(fmt.Sprintf("download %s for %d", link, user))
 	if link == "https://x/none" {
 		return downloads.Result{}, egress.ErrNoEgress

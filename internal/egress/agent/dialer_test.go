@@ -118,7 +118,9 @@ func TestTheAllowlistIsExtendedByEnvironment(t *testing.T) {
 	}
 }
 
-func TestTheAllowlistCanBeTurnedOffButPrivateRangesStayBlocked(t *testing.T) {
+// The allowlist can be extended, never turned off: a public address or a
+// domain not on it stays refused.
+func TestTheAllowlistCantBeTurnedOff(t *testing.T) {
 	allow, err := agent.AllowlistFromEnv(func(name string) (string, bool) {
 		if name == "ACOUSTIC_EGRESS_ALLOW_ANY" {
 			return "true", true
@@ -128,19 +130,11 @@ func TestTheAllowlistCanBeTurnedOffButPrivateRangesStayBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeNet{names: map[string][]netip.Addr{
-		"example.org": addrs("198.51.100.9"),
-		"router.lan":  addrs("192.168.1.1"),
-	}}
+	f := &fakeNet{names: map[string][]netip.Addr{"example.org": addrs("198.51.100.9")}}
 	d := newDialer(f, allow)
 	for _, host := range []string{"example.org", "198.51.100.20"} {
-		if _, err := d.Dial(t.Context(), host, 443); err != nil {
-			t.Errorf("dial %s: %v", host, err)
-		}
-	}
-	for _, host := range []string{"router.lan", "10.0.0.1"} {
-		if _, err := d.Dial(t.Context(), host, 443); !errors.Is(err, agent.ErrBlockedAddress) {
-			t.Errorf("dial %s: err = %v, want ErrBlockedAddress", host, err)
+		if _, err := d.Dial(t.Context(), host, 443); !errors.Is(err, agent.ErrNotAllowed) {
+			t.Errorf("dial %s: err = %v, want ErrNotAllowed", host, err)
 		}
 	}
 }

@@ -837,9 +837,13 @@ export type ActivityPage = { entries: ActivityEntry[]; retentionDays: number };
 export const getActivity = (before?: number) =>
   call<ActivityPage>("GET", before === undefined ? "/activity" : `/activity?before=${before}`);
 
-/** Sets how many days the activity log keeps entries (needs Host settings). */
-export const setActivityRetention = (days: number) =>
-  call<{ days: number }>("PUT", "/activity/retention", { days });
+/** The activity log's Host settings: how many days entries are kept. */
+export type ActivitySettings = { retentionDays: number };
+
+export const getActivitySettings = () => call<ActivitySettings>("GET", "/settings/activity");
+
+/** Sets how many days the activity log keeps entries (needs Host settings); older ones go at once. */
+export const saveActivitySettings = (s: ActivitySettings) => call<ActivitySettings>("PUT", "/settings/activity", s);
 
 /** A residential Egress: yt-dlp traffic leaves through its home connection. */
 export type Egress = {
@@ -855,6 +859,8 @@ export type Egress = {
   /** A paused Egress carries no new job. */
   paused: boolean;
   createdAt: string;
+  /** Set for someone else's Egress shared with the caller: they may use and test it. */
+  sharedWithYou: boolean;
 };
 
 /** An Egress shared with one User; a null quota (per day) is unlimited. */
@@ -880,7 +886,7 @@ export type EgressPairing = { token: string; expiresAt: string };
 /** What the Test button's yt-dlp check through an Egress found. */
 export type EgressCheck = { ok: boolean; message: string; durationMs: number };
 
-/** The caller's Egresses; an Owner gets every one. */
+/** The caller's Egresses and those shared with them; an Owner gets every one. */
 export const listEgresses = () => call<Egress[]>("GET", "/egresses");
 
 export const createEgressPairing = (name: string) =>

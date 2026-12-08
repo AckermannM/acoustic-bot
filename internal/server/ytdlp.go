@@ -51,13 +51,13 @@ func (a *api) putYtDlp(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !readJSON(w, r, &req, `Send a JSON object with channel ("stable" or "nightly") and egressId.`) {
 		return
 	}
-	s := ytdlp.Settings{Channel: req.Channel}
+	s := ytdlp.Settings{Channel: req.Channel, PickedBy: c.user.ID}
 	if req.EgressID != nil {
 		s.Egress = *req.EgressID
 	}
 	err := a.o.YtDlp.Configure(r.Context(), s)
 	switch {
-	case errors.Is(err, ytdlp.ErrUnknownChannel), errors.Is(err, ytdlp.ErrUnknownEgress):
+	case errors.Is(err, ytdlp.ErrUnknownChannel), errors.Is(err, ytdlp.ErrUnknownEgress), errors.Is(err, ytdlp.ErrEgressNotYours):
 		writeError(w, http.StatusBadRequest, "Check the yt-dlp settings: "+err.Error()+".")
 		return
 	case err != nil:

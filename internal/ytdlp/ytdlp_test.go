@@ -84,6 +84,12 @@ func (p *pypi) Extract(ctx context.Context, bin, proxy string) (string, error) {
 	return "Me at the zoo", nil
 }
 
+func (p *pypi) setDown(down bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.down = down
+}
+
 func (p *pypi) checks() []check {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -133,7 +139,7 @@ func (h *host) newUpdater() *ytdlp.Updater {
 		Dir:    h.dir,
 		Env:    h.pypi,
 		Store:  h.db,
-		Router: egress.NewRouter(egress.RouterOptions{Store: h.db, Hub: h.hub}),
+		Router: egress.NewRouter(egress.RouterOptions{Store: h.db, Hub: h.hub}).Routes(),
 		Now:    h.clock.now,
 		Log:    slog.New(slog.DiscardHandler),
 		// Run looks whether an update is due every millisecond.
@@ -235,19 +241,44 @@ func TestTheUpdaterCountsTheDayFromTheLastUpdateBeforeARestart(t *testing.T) {
 	h.noUpdateSince(at)
 }
 
-func TestAnUpdateNotTestedIsTriedAgainAtTheNextCheck(t *testing.T) {
+func TestAnUpdateNotTestedIsTriedAgainAnHourLater(t *testing.T) {
 	h := newHost(t)
 	id := h.paired("Bob's")
-	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id})
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id, PickedBy: h.owner})
 	h.pypi.release(ytdlp.Stable, "2026.12.7")
 	h.run()
-	if r := h.lastAt(h.clock.now()); r.Outcome != ytdlp.NotTested {
+	first := h.clock.now()
+	if r := h.lastAt(first); r.Outcome != ytdlp.NotTested {
 		t.Fatalf("with the Egress offline: %+v, want not tested", r)
 	}
 
-	// Without waiting a day.
 	h.online(id)
-	h.waitLast(func(r ytdlp.Result) bool { return r.Outcome == ytdlp.Updated }, "an update once the Egress is online")
+	h.clock.advance(59 * time.Minute)
+	h.noUpdateSince(first)
+	// Without waiting a day.
+	next := h.clock.advance(time.Minute)
+	if r := h.lastAt(next); r.Outcome != ytdlp.Updated {
+		t.Errorf("an hour later = %+v, want updated", r)
+	}
+}
+
+func TestAFailedUpdateIsTriedAgainTheNextDay(t *testing.T) {
+	h := newHost(t)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.pypi.down = true
+	h.run()
+	first := h.clock.now()
+	if r := h.lastAt(first); r.Outcome != ytdlp.Failed {
+		t.Fatalf("with PyPI down: %+v, want failed", r)
+	}
+
+	h.pypi.setDown(false)
+	h.clock.advance(time.Hour)
+	h.noUpdateSince(first)
+	next := h.clock.advance(23 * time.Hour)
+	if r := h.lastAt(next); r.Outcome != ytdlp.Updated {
+		t.Errorf("a day later = %+v, want updated", r)
+	}
 }
 
 // update runs an update and returns its result, as Status reports it
@@ -426,7 +457,7 @@ func TestTheCheckRunsThroughThePickedEgress(t *testing.T) {
 	h.paired("Alice's")
 	bobs := h.paired("Bob's")
 	h.online(bobs)
-	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: bobs})
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: bobs, PickedBy: h.owner})
 	h.pypi.release(ytdlp.Stable, "2026.12.7")
 
 	if r := h.update(); r.Outcome != ytdlp.Updated {
@@ -436,15 +467,61 @@ func TestTheCheckRunsThroughThePickedEgress(t *testing.T) {
 		t.Errorf("checks = %+v, want one through a proxy", got)
 	}
 	uses, err := h.db.EgressUses(t.Context(), bobs)
-	if err != nil || len(uses) != 1 || uses[0].Who != "yt-dlp update" {
+	if err != nil || len(uses) != 1 || uses[0].Who != "alice (yt-dlp update)" || uses[0].User != h.owner {
 		t.Errorf("usage log of the picked Egress = %+v, %v; want the yt-dlp update's check", uses, err)
+	}
+}
+
+// pairedFor pairs an Egress for the User user, not yet connected.
+func (h *host) pairedFor(user int64, name string) int64 {
+	h.t.Helper()
+	token, _, err := h.db.CreateEgressPairing(h.t.Context(), user, name, time.Now())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	e, _, err := h.db.PairEgress(h.t.Context(), token, time.Now())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return e.ID
+}
+
+// An Owner sees every Egress but uses only those they paired or that are
+// shared with them, for the check as for anything else.
+func TestTheCheckRunsOnlyThroughAnEgressItsPickerMayUse(t *testing.T) {
+	h := newHost(t)
+	bob, err := h.db.CreateUser(t.Context(), "bob", "h", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobs := h.pairedFor(bob.ID, "Bob's")
+	h.online(bobs)
+	s := ytdlp.Settings{Channel: ytdlp.Stable, Egress: bobs, PickedBy: h.owner}
+	if err := h.updater.Configure(t.Context(), s); !errors.Is(err, ytdlp.ErrEgressNotYours) {
+		t.Errorf("pick bob's unshared Egress: err = %v, want ErrEgressNotYours", err)
+	}
+	if err := h.db.ShareEgress(t.Context(), store.EgressShare{Egress: bobs, User: h.owner}); err != nil {
+		t.Fatal(err)
+	}
+	h.configure(s)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	if err := h.db.UnshareEgress(t.Context(), bobs, h.owner); err != nil {
+		t.Fatal(err)
+	}
+
+	r := h.update()
+	if r.Outcome != ytdlp.NotTested || !strings.Contains(r.Message, "shared") {
+		t.Errorf("after bob stopped sharing: %+v, want not tested, saying why", r)
+	}
+	if got := h.pypi.checks(); len(got) != 0 {
+		t.Errorf("checks = %+v, want none", got)
 	}
 }
 
 func TestAnUpdateIsSkippedAsNotTestedWhenThePickedEgressIsOffline(t *testing.T) {
 	h := newHost(t)
 	id := h.paired("Bob's")
-	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id})
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id, PickedBy: h.owner})
 	h.pypi.release(ytdlp.Stable, "2026.12.7")
 
 	r := h.update()
@@ -463,7 +540,7 @@ func TestAnUpdateIsSkippedAsNotTestedWhenThePickedEgressIsPaused(t *testing.T) {
 	h := newHost(t)
 	id := h.paired("Bob's")
 	h.online(id)
-	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id})
+	h.configure(ytdlp.Settings{Channel: ytdlp.Stable, Egress: id, PickedBy: h.owner})
 	if err := h.db.SetEgressPaused(t.Context(), id, true); err != nil {
 		t.Fatal(err)
 	}
