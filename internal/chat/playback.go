@@ -72,7 +72,24 @@ func (r *Router) playback() []Command {
 	}
 }
 
-const notConnectedReply = "This Instance isn't connected."
+const (
+	notConnectedReply   = "This Instance isn't connected."
+	nothingPlayingReply = "Nothing is playing."
+	nothingPausedReply  = "Nothing is paused."
+)
+
+// playerReplies are the errors with which an Instance refuses a playback
+// control in the state it is in, and the reply to each.
+var playerReplies = []struct {
+	err   error
+	reply string
+}{
+	{instance.ErrNotConnected, notConnectedReply},
+	{instance.ErrNothingPlaying, nothingPlayingReply},
+	{instance.ErrNotPaused, nothingPausedReply},
+	{instance.ErrNotSeekable, "Can't seek in live audio."},
+	{instance.ErrNothingBefore, "There is nothing to go back to."},
+}
 
 // track finds the Track c's arguments name: "#12" or "12" by ID, anything
 // else by title, artist or album. It returns the answer to send instead
@@ -186,31 +203,21 @@ func (r *Router) previous(c Call) string {
 	if c.User != nil {
 		addedBy, by = c.User.ID, c.User.Username
 	}
-	err := r.o.Player.Previous(c.Instance.ID, addedBy, by)
-	if errors.Is(err, instance.ErrNothingBefore) {
-		return "There is nothing to go back to."
-	}
-	if err != nil {
+	if err := r.o.Player.Previous(c.Instance.ID, addedBy, by); err != nil {
 		return r.playerError("go back", err)
 	}
 	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
 		return "Now playing: " + p.Name() + "."
 	}
-	return "Nothing is playing."
+	return nothingPlayingReply
 }
-
-const nothingPausedReply = "Nothing is paused."
 
 // pause pauses what plays, or resumes it when it is paused.
 func (r *Router) pause(c Call) string {
 	if r.o.Player.Status(c.Instance.ID).Paused {
 		return r.resume(c)
 	}
-	err := r.o.Player.Pause(c.Instance.ID)
-	if errors.Is(err, instance.ErrNothingPlaying) {
-		return "Nothing is playing."
-	}
-	if err != nil {
+	if err := r.o.Player.Pause(c.Instance.ID); err != nil {
 		return r.playerError("pause", err)
 	}
 	msg := "Paused."
@@ -222,11 +229,7 @@ func (r *Router) pause(c Call) string {
 
 // resume plays on what was paused.
 func (r *Router) resume(c Call) string {
-	err := r.o.Player.Resume(c.Instance.ID)
-	if errors.Is(err, instance.ErrNotPaused) {
-		return nothingPausedReply
-	}
-	if err != nil {
+	if err := r.o.Player.Resume(c.Instance.ID); err != nil {
 		return r.playerError("resume", err)
 	}
 	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
@@ -264,12 +267,7 @@ func (r *Router) seek(c Call) string {
 	} else {
 		err = r.o.Player.SeekBy(c.Instance.ID, time.Duration(sign)*d)
 	}
-	switch {
-	case errors.Is(err, instance.ErrNothingPlaying):
-		return "Nothing is playing."
-	case errors.Is(err, instance.ErrNotSeekable):
-		return "Can't seek in live audio."
-	case err != nil:
+	if err != nil {
 		return r.playerError("seek", err)
 	}
 	st := r.o.Player.Status(c.Instance.ID)
@@ -333,7 +331,7 @@ func (r *Router) volume(c Call) string {
 
 func (r *Router) playing(c Call) string {
 	st := r.o.Player.Status(c.Instance.ID)
-	msg := "Nothing is playing."
+	msg := nothingPlayingReply
 	switch {
 	case st.Playing != nil && st.Paused:
 		msg = "Paused: " + st.Playing.Name() + "."
@@ -378,9 +376,14 @@ func (r *Router) search(c Call) string {
 	return b.String()
 }
 
+// playerError is the reply to a playback control that failed with err:
+// what playerReplies says for it, or else a sorry, logged as failing to do
+// what.
 func (r *Router) playerError(what string, err error) string {
-	if errors.Is(err, instance.ErrNotConnected) {
-		return notConnectedReply
+	for _, x := range playerReplies {
+		if errors.Is(err, x.err) {
+			return x.reply
+		}
 	}
 	r.log.Error("chat: "+what, "err", err)
 	return internalErrorReply
