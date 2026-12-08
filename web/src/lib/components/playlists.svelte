@@ -270,7 +270,7 @@
         </Dialog.Header>
         <div class="grid gap-2">
           <Label for="playlist-name">Name</Label>
-          <Input id="playlist-name" required maxlength={255} bind:value={naming.name} />
+          <Input id="playlist-name" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore required maxlength={255} bind:value={naming.name} />
         </div>
         <Dialog.Footer>
           <Button type="button" variant="outline" onclick={() => (naming = null)}>Cancel</Button>

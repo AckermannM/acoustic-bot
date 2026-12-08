@@ -790,7 +790,7 @@
         </Dialog.Header>
         <div class="grid gap-2">
           <Label for="folder-name">Name</Label>
-          <Input id="folder-name" required maxlength={255} bind:value={naming.name} />
+          <Input id="folder-name" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore required maxlength={255} bind:value={naming.name} />
         </div>
         <Dialog.Footer>
           <Button type="button" variant="outline" onclick={() => (naming = null)}>Cancel</Button>
@@ -851,7 +851,7 @@
         {#if adding.to === ""}
           <div class="grid gap-2">
             <Label for="new-playlist-name">Name of the new Playlist</Label>
-            <Input id="new-playlist-name" required maxlength={255} bind:value={adding.name} />
+            <Input id="new-playlist-name" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore required maxlength={255} bind:value={adding.name} />
           </div>
         {/if}
         <Dialog.Footer>

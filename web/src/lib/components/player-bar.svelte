@@ -9,6 +9,7 @@
   import Volume2Icon from "@lucide/svelte/icons/volume-2";
   import { Button } from "$lib/components/ui/button/index.js";
   import Timeline from "$lib/components/timeline.svelte";
+  import { Slider } from "$lib/components/ui/slider/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
     nextOnInstance,
@@ -23,6 +24,8 @@
   let { instances }: { instances: Instances } = $props();
 
   let error = $state<string | null>(null);
+  // The volume being dragged to, shown until the Host confirms it.
+  let dragging = $state<number | null>(null);
 
   async function act(f: () => Promise<Instance>) {
     error = null;
@@ -81,24 +84,40 @@
             </Tooltip.Trigger>
             <Tooltip.Content>Shuffle the Playlist: {st.shuffle ? "on" : "off"}</Tooltip.Content>
           </Tooltip.Root>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Stop"
-            disabled={!st.playing}
-            onclick={() => act(() => stopInstance(i.id))}
-          >
-            <SquareIcon />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Next"
-            disabled={!st.playing && st.queue.length === 0 && !st.playlist}
-            onclick={() => act(() => nextOnInstance(i.id))}
-          >
-            <SkipForwardIcon />
-          </Button>
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Stop"
+                  disabled={!st.playing}
+                  onclick={() => act(() => stopInstance(i.id))}
+                >
+                  <SquareIcon />
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Stop</Tooltip.Content>
+          </Tooltip.Root>
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Next"
+                  disabled={!st.playing && st.queue.length === 0 && !st.playlist}
+                  onclick={() => act(() => nextOnInstance(i.id))}
+                >
+                  <SkipForwardIcon />
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Next</Tooltip.Content>
+          </Tooltip.Root>
           <Tooltip.Root>
             <Tooltip.Trigger>
               {#snippet child({ props })}
@@ -131,16 +150,17 @@
     <div class="flex items-center gap-2 sm:justify-end">
       {#if control}
         <Volume2Icon class="size-4 text-muted-foreground" aria-hidden="true" />
-        <input
+        <Slider
+          type="single"
           class="w-28"
-          type="range"
-          min="0"
-          max="100"
-          aria-label="Volume"
-          value={i.volume}
-          onchange={(e) => act(() => setInstanceVolume(i.id, Number(e.currentTarget.value)))}
+          min={0}
+          max={100}
+          thumbLabel="Volume"
+          value={dragging ?? i.volume}
+          onValueChange={(v) => (dragging = v)}
+          onValueCommit={(v) => act(() => setInstanceVolume(i.id, v)).finally(() => (dragging = null))}
         />
-        <span class="w-10 text-xs text-muted-foreground tabular-nums">{i.volume} %</span>
+        <span class="w-10 text-xs text-muted-foreground tabular-nums">{dragging ?? i.volume} %</span>
       {/if}
     </div>
   </div>
