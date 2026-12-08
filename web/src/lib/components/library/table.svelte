@@ -1,9 +1,17 @@
+<script lang="ts" module>
+  import type { Folder } from "$lib/api";
+
+  /** A folder being named in place: an existing one, or null for a new one. */
+  export type Naming = { folder: Folder | null; initial: string };
+</script>
+
 <script lang="ts">
   // The Library's file-manager table: the open folder's subfolders, then
-  // its Tracks (or a search's Tracks), sortable by column with folders
+  // its Tracks (or a search's folders and Tracks), sortable by column with folders
   // always on top. ↑/↓, Home/End move between rows; Enter and double-click
-  // open a folder or do a Track's primary action. Long lists render only
-  // the rows near the screen.
+  // open a folder or do a Track's primary action. F2 renames a folder in
+  // place, and a new folder is named on its own row at the top. Long lists
+  // render only the rows near the screen.
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
@@ -12,7 +20,7 @@
   import PlayIcon from "@lucide/svelte/icons/play";
   import { tick, untrack, type Snippet } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import { trackCoverUrl, type Subfolder, type Track } from "$lib/api";
+  import { trackCoverUrl, type Track } from "$lib/api";
   import type { Sort, SortColumn } from "$lib/router";
   import { formatTime } from "$lib/utils";
   import { follow } from "$lib/navigation.svelte";
@@ -20,7 +28,9 @@
   import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { sortRows, type Row } from "./sort";
+  import FolderNameInput from "./folder-name-input.svelte";
+  import Highlighted from "./highlighted.svelte";
+  import { sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
 
   type Menu<T> = Snippet<[T, typeof DropdownMenu.Item, typeof DropdownMenu.Separator]>;
 
@@ -39,14 +49,19 @@
     trackMenu,
     folderMenu,
     onCopyTitle,
+    naming = $bindable(),
+    onName,
   }: {
-    folders: Subfolder[];
-    tracks: Track[];
+    folders: FolderItem[];
+    tracks: TrackItem[];
     sort: Sort;
     onSort: (sort: Sort) => void;
-    /** Whether tracks are a search's results, best first, with their folder shown. */
+    /**
+     * Whether folders and tracks are a search's results, best first, with
+     * the letters matched in bold and the folder each is in shown.
+     */
     searching: boolean;
-    /** The name of a Track's folder, for search results. */
+    /** The name of a folder a search result is in. */
     folderName: (id: number | null) => string;
     folderHref: (id: number | null) => string;
     onOpenFolder: (id: number | null) => void;
@@ -58,11 +73,23 @@
     /** A Track's menu items, or null when there are none. */
     trackMenu: Menu<Track> | null;
     /** A folder's menu items, or null when there are none. */
-    folderMenu: Menu<Subfolder> | null;
+    folderMenu: Menu<FolderItem> | null;
     onCopyTitle: (t: Track) => void;
+    /** The folder being named in place, if any; set it to start naming. */
+    naming: Naming | null;
+    /**
+     * Names folder, or creates a new one for null; resolves to the folder's
+     * ID once done, or to what went wrong.
+     */
+    onName: ((folder: Folder | null, name: string) => Promise<{ id: number } | { error: string }>) | null;
   } = $props();
 
-  const rows = $derived(sortRows(folders, tracks, sort, searching));
+  type Shown = Row | { kind: "new" };
+  const sorted = $derived(sortRows(folders, tracks, sort, searching));
+  // A new folder is named on a row of its own above the rest.
+  const rows: Shown[] = $derived(naming && !naming.folder ? [{ kind: "new" }, ...sorted] : sorted);
+  const rowKey = (row: Shown) =>
+    row.kind === "new" ? "new" : row.kind === "folder" ? `f${row.folder.id}` : `t${row.track.id}`;
 
   // --- Sorting -------------------------------------------------------
 
@@ -144,28 +171,76 @@
     return document.scrollingElement ?? document.documentElement;
   }
 
-  async function focusRow(i: number) {
-    if (rows.length === 0) return;
-    active = Math.max(0, Math.min(rows.length - 1, i));
-    let el = rowElement(active);
+  /** Renders row i if it is scrolled away, and returns it. */
+  async function showRow(i: number) {
+    let el = rowElement(i);
     if (!el && body) {
       // Scroll the row near the middle of the screen so it renders.
-      const top = body.getBoundingClientRect().top + active * rowHeight;
+      const top = body.getBoundingClientRect().top + i * rowHeight;
       scroller(body).scrollBy({ top: top - innerHeight / 2 });
       measure();
       await tick();
-      el = rowElement(active);
+      el = rowElement(i);
     }
-    el?.focus();
+    return el;
   }
 
-  function openRow(row: Row) {
+  async function focusRow(i: number) {
+    if (rows.length === 0) return;
+    active = Math.max(0, Math.min(rows.length - 1, i));
+    (await showRow(active))?.focus();
+  }
+
+  function openRow(row: Shown) {
     if (row.kind === "folder") onOpenFolder(row.folder.id);
-    else if (primary) onPlay(row.track);
+    else if (row.kind === "track" && primary) onPlay(row.track);
+  }
+
+  // --- Naming folders in place ---------------------------------------
+
+  const folderIndex = (id: number) => rows.findIndex((r) => r.kind === "folder" && r.folder.id === id);
+
+  // The row being named is brought on screen, where its box takes focus.
+  $effect(() => {
+    const n = naming;
+    if (!n) return;
+    untrack(() => {
+      const i = n.folder ? folderIndex(n.folder.id) : 0;
+      if (i >= 0) {
+        active = i;
+        showRow(i);
+      }
+    });
+  });
+
+  /** Ends naming and puts the keyboard back on the folder's row. */
+  async function endNaming(id: number | null) {
+    naming = null;
+    await tick();
+    const i = id === null ? -1 : folderIndex(id);
+    focusRow(i >= 0 ? i : active);
+  }
+
+  // A menu that started naming leaves the keyboard in the name's box
+  // rather than on the button or row it opened from.
+  function onMenuClosed(e: Event) {
+    const input = naming && body?.querySelector("input");
+    if (!input) return;
+    e.preventDefault();
+    input.focus();
+    input.select();
+  }
+
+  async function saveName(n: Naming, name: string) {
+    if (!onName) return null;
+    const got = await onName(n.folder, name);
+    if ("error" in got) return got.error;
+    endNaming(got.id);
+    return null;
   }
 
   // The row's own keys, not those of its ▶ and ⋯, nor a held Enter's repeats.
-  function onRowKey(e: KeyboardEvent, i: number, row: Row) {
+  function onRowKey(e: KeyboardEvent, i: number, row: Shown) {
     if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
     const moves: Record<string, number> = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 };
     if (e.key in moves) {
@@ -174,11 +249,14 @@
     } else if (e.key === "Enter" && !e.repeat) {
       e.preventDefault();
       openRow(row);
+    } else if (e.key === "F2" && row.kind === "folder" && onName && !e.shiftKey) {
+      e.preventDefault();
+      naming = { folder: row.folder, initial: row.folder.name };
     }
   }
 
-  function onRowDoubleClick(e: MouseEvent, row: Row) {
-    if ((e.target as Element).closest("button, a")) return;
+  function onRowDoubleClick(e: MouseEvent, row: Shown) {
+    if ((e.target as Element).closest("button, a, input")) return;
     openRow(row);
   }
 
@@ -202,13 +280,34 @@
         </Button>
       {/snippet}
     </DropdownMenu.Trigger>
-    <DropdownMenu.Content align="end" class="min-w-44">
+    <DropdownMenu.Content align="end" class="min-w-44" onCloseAutoFocus={onMenuClosed}>
       {@render items()}
     </DropdownMenu.Content>
   </DropdownMenu.Root>
 {/snippet}
 
-{#snippet folderCells(f: Subfolder)}
+{#snippet folderLink(id: number | null)}
+  <td class="py-1 pr-4">
+    <a
+      href={folderHref(id)}
+      class="text-left text-muted-foreground underline-offset-4 hover:underline"
+      onclick={(e) => follow(e, () => onOpenFolder(id))}
+    >
+      {folderName(id)}
+    </a>
+  </td>
+{/snippet}
+
+{#snippet nameInput(n: Naming)}
+  <FolderNameInput
+    initial={n.initial}
+    label={n.folder ? `New name for folder ${n.folder.name}` : "Name of the new folder"}
+    onSave={(name) => saveName(n, name)}
+    onCancel={() => endNaming(n.folder?.id ?? null)}
+  />
+{/snippet}
+
+{#snippet newFolderCells(n: Naming)}
   {#if primary}
     <td class="py-1"></td>
   {/if}
@@ -217,11 +316,30 @@
       <FolderIcon class="size-4" />
     </div>
   </td>
-  <td class="py-1 pr-4 font-medium">{f.name}</td>
+  <td class="py-1 pr-4 font-medium">{@render nameInput(n)}</td>
+  <td colspan={(searching ? 6 : 5) + (hasMenu ? 1 : 0)}></td>
+{/snippet}
+
+{#snippet folderCells(f: FolderItem)}
+  {#if primary}
+    <td class="py-1"></td>
+  {/if}
+  <td class="py-1 pr-2">
+    <div class="grid size-8 place-items-center rounded bg-muted text-muted-foreground">
+      <FolderIcon class="size-4" />
+    </div>
+  </td>
+  <td class="py-1 pr-4 font-medium">
+    {#if naming?.folder?.id === f.id}
+      {@render nameInput(naming)}
+    {:else}
+      <Highlighted text={f.name} matches={f.matches?.name} />
+    {/if}
+  </td>
   <td class="py-1 pr-4"></td>
   <td class="py-1 pr-4"></td>
   {#if searching}
-    <td class="py-1 pr-4"></td>
+    {@render folderLink(f.parentId)}
   {/if}
   <td class="py-1 pr-4 text-muted-foreground">{f.createdBy?.username ?? ""}</td>
   <td class="py-1 pr-4 text-right tabular-nums">{f.durationMs ? formatTime(f.durationMs) : ""}</td>
@@ -236,7 +354,7 @@
   {/if}
 {/snippet}
 
-{#snippet trackCells(t: Track)}
+{#snippet trackCells(t: TrackItem)}
   {#if primary}
     <td class="py-1">
       <Tooltip.Root>
@@ -274,19 +392,11 @@
       </div>
     {/if}
   </td>
-  <td class="py-1 pr-4">{t.title}</td>
-  <td class="py-1 pr-4">{t.artist}</td>
-  <td class="py-1 pr-4">{t.album}</td>
+  <td class="py-1 pr-4"><Highlighted text={t.title} matches={t.matches?.title} /></td>
+  <td class="py-1 pr-4"><Highlighted text={t.artist} matches={t.matches?.artist} /></td>
+  <td class="py-1 pr-4"><Highlighted text={t.album} matches={t.matches?.album} /></td>
   {#if searching}
-    <td class="py-1 pr-4">
-      <a
-        href={folderHref(t.folderId)}
-        class="text-left text-muted-foreground underline-offset-4 hover:underline"
-        onclick={(e) => follow(e, () => onOpenFolder(t.folderId))}
-      >
-        {folderName(t.folderId)}
-      </a>
-    </td>
+    {@render folderLink(t.folderId)}
   {/if}
   <td class="py-1 pr-4 text-muted-foreground">{t.addedBy?.username ?? ""}</td>
   <td class="py-1 pr-4 text-right tabular-nums">{t.durationMs ? formatTime(t.durationMs) : ""}</td>
@@ -339,43 +449,49 @@
       {#if first > 0}
         <tr aria-hidden="true" style:height="{first * rowHeight}px"></tr>
       {/if}
-      {#each rows.slice(first, last) as row, n (row.kind === "folder" ? `f${row.folder.id}` : `t${row.track.id}`)}
+      {#each rows.slice(first, last) as row, n (rowKey(row))}
         {@const i = first + n}
-        <ContextMenu.Root>
-          <ContextMenu.Trigger
-            class={rowClass}
-            data-index={i}
-            tabindex={i === tabbable ? 0 : -1}
-            onfocus={() => (active = i)}
-            ondblclick={(e: MouseEvent) => onRowDoubleClick(e, row)}
-            onkeydown={(e: KeyboardEvent) => onRowKey(e, i, row)}
-          >
-            {#snippet child({ props })}
-              <tr {...props}>
-                {#if row.kind === "folder"}
-                  {@render folderCells(row.folder)}
-                {:else}
-                  {@render trackCells(row.track)}
+        {#if row.kind === "new"}
+          <tr class={rowClass} data-index={i}>
+            {#if naming}{@render newFolderCells(naming)}{/if}
+          </tr>
+        {:else}
+          <ContextMenu.Root>
+            <ContextMenu.Trigger
+              class={rowClass}
+              data-index={i}
+              tabindex={i === tabbable ? 0 : -1}
+              onfocus={() => (active = i)}
+              ondblclick={(e: MouseEvent) => onRowDoubleClick(e, row)}
+              onkeydown={(e: KeyboardEvent) => onRowKey(e, i, row)}
+            >
+              {#snippet child({ props })}
+                <tr {...props}>
+                  {#if row.kind === "folder"}
+                    {@render folderCells(row.folder)}
+                  {:else}
+                    {@render trackCells(row.track)}
+                  {/if}
+                </tr>
+              {/snippet}
+            </ContextMenu.Trigger>
+            <ContextMenu.Content onCloseAutoFocus={onMenuClosed}>
+              {#if row.kind === "folder"}
+                <ContextMenu.Item onSelect={() => onOpenFolder(row.folder.id)}>Open</ContextMenu.Item>
+                {#if folderMenu}
+                  <ContextMenu.Separator />
+                  {@render folderMenu(row.folder, ContextMenu.Item, ContextMenu.Separator)}
                 {/if}
-              </tr>
-            {/snippet}
-          </ContextMenu.Trigger>
-          <ContextMenu.Content>
-            {#if row.kind === "folder"}
-              <ContextMenu.Item onSelect={() => onOpenFolder(row.folder.id)}>Open</ContextMenu.Item>
-              {#if folderMenu}
-                <ContextMenu.Separator />
-                {@render folderMenu(row.folder, ContextMenu.Item, ContextMenu.Separator)}
+              {:else}
+                {#if trackMenu}
+                  {@render trackMenu(row.track, ContextMenu.Item, ContextMenu.Separator)}
+                  <ContextMenu.Separator />
+                {/if}
+                <ContextMenu.Item onSelect={() => onCopyTitle(row.track)}>Copy title</ContextMenu.Item>
               {/if}
-            {:else}
-              {#if trackMenu}
-                {@render trackMenu(row.track, ContextMenu.Item, ContextMenu.Separator)}
-                <ContextMenu.Separator />
-              {/if}
-              <ContextMenu.Item onSelect={() => onCopyTitle(row.track)}>Copy title</ContextMenu.Item>
-            {/if}
-          </ContextMenu.Content>
-        </ContextMenu.Root>
+            </ContextMenu.Content>
+          </ContextMenu.Root>
+        {/if}
       {/each}
       {#if last < rows.length}
         <tr aria-hidden="true" style:height="{(rows.length - last) * rowHeight}px"></tr>
