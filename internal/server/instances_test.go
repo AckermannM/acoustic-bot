@@ -55,9 +55,21 @@ type host struct {
 	blobs string
 	o     server.Options
 	m     *instance.Manager
+	// decode is how its Instances decode Tracks; nil means a long tone.
+	decode decodeFunc
 }
 
+// decodeFunc is an instance.Options.Decode.
+type decodeFunc func(path string, from time.Duration) (io.ReadCloser, error)
+
 func newHost(t *testing.T) *host {
+	t.Helper()
+	return newHostDecoding(t, nil)
+}
+
+// newHostDecoding is newHost whose Instances decode every Track with
+// decode; nil means a long tone.
+func newHostDecoding(t *testing.T, decode decodeFunc) *host {
 	t.Helper()
 	db := openStore(t)
 	p := &voicetest.Platform{Channels: []voice.Channel{
@@ -65,27 +77,32 @@ func newHost(t *testing.T) *host {
 		{ID: "2", Name: "Music", Path: "Music"},
 		{ID: "3", ParentID: "2", Name: "Lounge", Path: "Music/Lounge"},
 	}}
-	h := startHost(t, db, p, options(t, db))
+	h := startHost(t, db, p, options(t, db), decode)
 	if res := h.owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("setup: status = %d", res.Code)
 	}
 	return h
 }
 
-// startHost runs a Host on db with o, its Instances on p.
-func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Options) *host {
+// startHost runs a Host on db with o, its Instances on p decoding Tracks
+// with decode, or as a long tone for nil.
+func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Options, decode decodeFunc) *host {
 	t.Helper()
+	dec := decode
+	if dec == nil {
+		dec = func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil }
+	}
 	m := instance.NewManager(instance.Options{
 		Platform:   p,
 		Store:      db,
 		NewEncoder: audiotest.NewEncoderFunc(),
-		Decode:     func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil },
+		Decode:     dec,
 		Fallback:   instance.Library{Store: db, TrackPath: o.Blobs.Path}.Fallback,
 	})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })
 	o.Instances = m
 	h := server.New(o)
-	return &host{t: t, db: db, platform: p, h: h, owner: newClient(t, h), blobs: o.Blobs.Dir(), o: o, m: m}
+	return &host{t: t, db: db, platform: p, h: h, owner: newClient(t, h), blobs: o.Blobs.Dir(), o: o, m: m, decode: decode}
 }
 
 // restarted stops the Host's Instances and returns the same Host started
@@ -93,7 +110,7 @@ func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Op
 func (h *host) restarted() *host {
 	h.t.Helper()
 	h.m.Shutdown(h.t.Context())
-	h2 := startHost(h.t, h.db, h.platform, h.o)
+	h2 := startHost(h.t, h.db, h.platform, h.o, h.decode)
 	h2.owner.cookie = h.owner.cookie
 	return h2
 }
