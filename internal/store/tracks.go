@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 )
 
@@ -58,6 +57,10 @@ func (s *Store) CreateTrack(ctx context.Context, blob string, folder int64, meta
 	if err != nil {
 		return Track{}, err
 	}
+	if err := s.reindexTrack(ctx, id); err != nil {
+		return Track{}, err
+	}
+	s.libraryChanged(folder)
 	return s.Track(ctx, id)
 }
 
@@ -71,38 +74,33 @@ type TrackTags struct {
 // SetTrackTags changes a Track's title, artist and album. Its blob stays
 // as it is.
 func (s *Store) SetTrackTags(ctx context.Context, id int64, tags TrackTags) error {
-	return one(s.db.ExecContext(ctx, `UPDATE tracks SET title = ?, artist = ?, album = ? WHERE id = ?`,
-		tags.Title, tags.Artist, tags.Album, id))
+	var folder int64
+	err := s.db.QueryRowContext(ctx, `UPDATE tracks SET title = ?, artist = ?, album = ? WHERE id = ?
+		RETURNING ifnull(folder_id, 0)`,
+		tags.Title, tags.Artist, tags.Album, id).Scan(&folder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.reindexTrack(ctx, id); err != nil {
+		return err
+	}
+	s.libraryChanged(folder)
+	return nil
 }
 
 // MoveTrack moves a Track into folder, or to the top of the Library for 0.
 // A Track or folder that doesn't exist is ErrNotFound.
 func (s *Store) MoveTrack(ctx context.Context, id, folder int64) error {
-	return fkErr(one(s.db.ExecContext(ctx, `UPDATE tracks SET folder_id = ? WHERE id = ?`, nullID(folder), id)))
-}
-
-// DeleteTrack removes a Track and returns its blob, and whether another
-// Track still uses that blob.
-func (s *Store) DeleteTrack(ctx context.Context, id int64) (blob string, used bool, err error) {
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `DELETE FROM tracks WHERE id = ? RETURNING blob`, id).Scan(&blob)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		return tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tracks WHERE blob = ?)`, blob).Scan(&used)
-	})
-	if err != nil {
-		return "", false, err
-	}
-	return blob, used, nil
+	_, err := s.MoveItems(ctx, Items{Tracks: []int64{id}}, folder)
+	return err
 }
 
 // Tracks returns every Track, oldest first.
 func (s *Store) Tracks(ctx context.Context) ([]Track, error) {
-	return s.queryTracks(ctx, ` ORDER BY t.id`)
+	return queryTracks(ctx, s.db, ` ORDER BY t.id`)
 }
 
 // Track returns the Track with that ID.
@@ -114,32 +112,34 @@ func (s *Store) Track(ctx context.Context, id int64) (Track, error) {
 	return t, err
 }
 
-// CountPlay counts one more play of the Track.
-func (s *Store) CountPlay(ctx context.Context, id int64) error {
-	return one(s.db.ExecContext(ctx, `UPDATE tracks SET play_count = play_count + 1 WHERE id = ?`, id))
+// TrackOnBlobIn returns the oldest Track on the blob with that hash in
+// folder, or at the top of the Library for 0; ErrNotFound if there is
+// none.
+func (s *Store) TrackOnBlobIn(ctx context.Context, blob string, folder int64) (Track, error) {
+	t, err := scanTrack(s.db.QueryRowContext(ctx, selectTracks+` WHERE t.blob = ? AND t.folder_id IS ? ORDER BY t.id LIMIT 1`,
+		blob, nullID(folder)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Track{}, ErrNotFound
+	}
+	return t, err
 }
 
-// SearchTracks returns up to limit Tracks with every word of query in
-// their title, artist or album, ignoring case (ASCII only), oldest first.
-// A query without words finds nothing.
-func (s *Store) SearchTracks(ctx context.Context, query string, limit int) ([]Track, error) {
-	words := strings.Fields(query)
-	if len(words) == 0 {
-		return []Track{}, nil
+// CountPlay counts one more play of the Track.
+func (s *Store) CountPlay(ctx context.Context, id int64) error {
+	if err := one(s.db.ExecContext(ctx, `UPDATE tracks SET play_count = play_count + 1 WHERE id = ?`, id)); err != nil {
+		return err
 	}
-	var where []string
-	var args []any
-	for _, w := range words {
-		where = append(where, `(t.title LIKE ? ESCAPE '\' OR t.artist LIKE ? ESCAPE '\' OR t.album LIKE ? ESCAPE '\')`)
-		pattern := "%" + likeEscaper.Replace(w) + "%"
-		args = append(args, pattern, pattern, pattern)
-	}
-	return s.queryTracks(ctx, ` WHERE `+strings.Join(where, " AND ")+` ORDER BY t.id LIMIT ?`, append(args, limit)...)
+	return s.reindexTrack(ctx, id)
+}
+
+// queryer runs queries: the database or a transaction.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 // queryTracks returns the Tracks selectTracks+rest selects.
-func (s *Store) queryTracks(ctx context.Context, rest string, args ...any) ([]Track, error) {
-	rows, err := s.db.QueryContext(ctx, selectTracks+rest, args...)
+func queryTracks(ctx context.Context, q queryer, rest string, args ...any) ([]Track, error) {
+	rows, err := q.QueryContext(ctx, selectTracks+rest, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +154,6 @@ func (s *Store) queryTracks(ctx context.Context, rest string, args ...any) ([]Tr
 	}
 	return out, rows.Err()
 }
-
-// likeEscaper makes LIKE's wildcards in a query match themselves.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 	var t Track

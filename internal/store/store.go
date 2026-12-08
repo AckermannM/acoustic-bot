@@ -24,6 +24,10 @@ const FileName = "acoustic-bot.db"
 // Store is the Host's database.
 type Store struct {
 	db *sql.DB
+	// index is the Library's search index, built when the store opens.
+	index *searchIndex
+	// watchers hear of every change to the Library.
+	watchers libraryWatchers
 }
 
 // Open opens the database in dataDir, creating the directory and the
@@ -61,7 +65,12 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
-	return &Store{db: db}, nil
+	s := &Store{db: db}
+	if err := s.loadIndex(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("build the search index: %w", err)
+	}
+	return s, nil
 }
 
 // Ping checks that the database answers.

@@ -1,7 +1,10 @@
 // The Host's Instances as the web UI knows them, kept current through the
 // Host's live events without polling, and the Instance the User picked in
-// the header: the one the page and the player bar show.
+// the sidebar: the one the page and the player bar show. The URL names the
+// pick; the last pick is remembered only as the default for URLs without
+// one.
 import { listInstances, watchEvents, type Instance, type InstanceState } from "$lib/api";
+import { libraryChanged } from "$lib/library-events";
 
 /** The colour of the dot that shows an Instance's state. */
 export const stateDot: Record<InstanceState, string> = {
@@ -30,20 +33,36 @@ export class Instances {
   error = $state<string | null>(null);
   /** Whether the form for a new Instance is open. */
   creating = $state(false);
-  #picked = $state<number | null>(loadSelected());
+  #remembered = $state<number | null>(loadSelected());
+  #named: () => number | null;
+  #onSelect: (id: number) => void;
 
-  /** The picked Instance, or the first one when none is picked or it is gone. */
-  selected = $derived(
-    this.list?.find((i) => i.id === this.#picked) ?? this.list?.[0] ?? null,
-  );
+  /**
+   * named gives the Instance the URL names, if any; onSelect puts a new
+   * pick in the URL.
+   */
+  constructor(named: () => number | null, onSelect: (id: number) => void) {
+    this.#named = named;
+    this.#onSelect = onSelect;
+  }
+
+  /**
+   * The Instance the URL names, else the one picked last, else the first:
+   * one that is gone counts as not named.
+   */
+  selected = $derived.by(() => {
+    const find = (id: number | null) => this.list?.find((i) => i.id === id);
+    return find(this.#named()) ?? find(this.#remembered) ?? this.list?.[0] ?? null;
+  });
 
   select(id: number) {
-    this.#picked = id;
+    this.#remembered = id;
     try {
       localStorage.setItem(selectedKey, String(id));
     } catch {
       // not kept: the first Instance is picked next time
     }
+    this.#onSelect(id);
   }
 
   /** Puts i in the list, in place of the Instance it was. */
@@ -64,11 +83,28 @@ export class Instances {
       (l) => (this.list = l),
       (e) => (this.error = e instanceof Error ? e.message : String(e)),
     );
+    // Every connection but the first may follow Library changes missed
+    // while it was down.
+    let connected = false;
     const stop = watchEvents(
       (e) => {
-        if (e.type === "instances") this.list = e.instances;
-        else if (e.type === "instance") this.replace(e.instance);
-        else this.remove(e.id);
+        switch (e.type) {
+          case "instances":
+            this.list = e.instances;
+            if (connected) libraryChanged("all");
+            connected = true;
+            break;
+          case "instance":
+            this.replace(e.instance);
+            break;
+          case "instanceRemoved":
+            this.remove(e.id);
+            break;
+          case "library":
+            libraryChanged(e.folders);
+            break;
+          // Events a newer Host sends are left alone.
+        }
       },
       (l) => (this.live = l),
     );

@@ -17,6 +17,11 @@
   import { Separator } from "$lib/components/ui/separator/index.js";
   import { Instances as InstanceStore } from "$lib/instances.svelte";
   import { pageInfo, type Page } from "$lib/pages";
+  import { Navigation, follow, pageView } from "$lib/navigation.svelte";
+  import { defaultSort, type Sort } from "$lib/router";
+  import { toast } from "svelte-sonner";
+  import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import {
     getAbout,
     getSession,
@@ -41,24 +46,78 @@
   let session = $state<Session | null | undefined>(undefined);
   let setupRequired = $state(false);
 
-  let page = $state<Page>("instance");
+  // Where the User is, kept in the URL.
+  const nav = new Navigation();
+  $effect(() => nav.listen());
+  const view = $derived(nav.route.view);
+  /** The page shown; null for an unknown path. */
+  const page = $derived<Page | null>(view.page === "notFound" ? null : view.page);
   const may = (s: Session, p: Page) => {
     const needs = pageInfo(p).needs;
     return !needs || s.permissions.includes(needs);
   };
-  // A page the User may no longer open falls back to the first.
-  const shown = $derived(session && may(session, page) ? page : "instance");
-  const info = $derived(pageInfo(shown));
+  const info = $derived(page && pageInfo(page));
+  const open = (p: Page) => nav.visit(pageView(p));
 
-  // The Instances, followed live while someone is signed in.
-  const instances = new InstanceStore();
+  // The Instances, followed live while someone is signed in. The URL names
+  // the picked one; picking another changes the URL without a history
+  // entry.
+  const instances = new InstanceStore(
+    () => nav.route.instance,
+    (id) => nav.go({ ...nav.route, instance: id }, "pick"),
+  );
   $effect(() => {
     if (session) return instances.watch();
   });
+  // A link naming an Instance that's gone works without it, and says so,
+  // unless the Instance was listed here before it went.
+  const listedInstances = new SvelteSet<number>();
+  $effect(() => {
+    const named = nav.route.instance;
+    const list = instances.list;
+    if (!list) return;
+    untrack(() => {
+      if (named !== null && !list.some((i) => i.id === named)) {
+        nav.go({ ...nav.route, instance: null }, "redirect");
+        if (!listedInstances.has(named)) toast.error("That Instance doesn't exist any more");
+      }
+      for (const i of list) listedInstances.add(i.id);
+    });
+  });
 
   function newInstance() {
-    page = "instance";
+    open("instance");
     instances.creating = true;
+  }
+
+  // The Library's folder, search and sort, and the open Playlist, kept in
+  // the URL. The sort stays the same from folder to folder. The folder and
+  // search are passed on only when they change, not whenever the route
+  // does (a sort, an Instance picked), so the Library fetches only then.
+  const librarySort = () => (view.page === "library" ? view.sort : defaultSort);
+  const libraryFolder = $derived(view.page === "library" ? view.folder : null);
+  const libraryQuery = $derived(view.page === "library" ? view.query : "");
+  const openFolder = (folder: number | null) =>
+    nav.visit({ page: "library", folder, query: "", sort: librarySort() });
+  const folderHref = (folder: number | null) =>
+    nav.href({ page: "library", folder, query: "", sort: librarySort() });
+  function sortLibrary(sort: Sort) {
+    if (view.page !== "library") return;
+    nav.go({ ...nav.route, view: { ...view, sort } }, "sort");
+  }
+  function search(query: string, committed: boolean) {
+    if (view.page !== "library") return;
+    nav.go({ ...nav.route, view: { ...view, query } }, committed ? "visit" : "type");
+  }
+  function folderGone() {
+    nav.go({ ...nav.route, view: { page: "library", folder: null, query: "", sort: librarySort() } }, "redirect");
+    toast.error("That folder doesn't exist any more", { description: "Showing the top of the Library." });
+  }
+  const openPlaylist = (playlist: number) => nav.visit({ page: "playlists", playlist });
+  // A link to a Playlist that's gone says so; one deleted while open goes quietly.
+  function playlistGone(shown: boolean) {
+    nav.go({ ...nav.route, view: pageView("playlists") }, "redirect");
+    if (!shown) toast.error("That Playlist doesn't exist any more", { description: "Showing all Playlists." });
   }
 
   async function loadSession() {
@@ -79,7 +138,7 @@
       await signOut();
       session = null;
       setupRequired = false;
-      page = "instance";
+      open("instance");
     } catch (e) {
       showError(e);
     }
@@ -94,8 +153,9 @@
     <AppSidebar
       {session}
       {instances}
-      current={shown}
-      onOpen={(p) => (page = p)}
+      current={page}
+      onOpen={open}
+      href={(p) => nav.href(pageView(p))}
       onCreateInstance={newInstance}
       onSignOut={doSignOut}
       {about}
@@ -109,14 +169,16 @@
         <Separator orientation="vertical" class="me-2 data-vertical:h-4 data-vertical:self-auto" />
         <Breadcrumb.Root>
           <Breadcrumb.List>
-            <Breadcrumb.Item class="hidden md:block">{info.section}</Breadcrumb.Item>
-            <Breadcrumb.Separator class="hidden md:block" />
-            {#if info.section === "Music" && instances.selected}
-              <Breadcrumb.Item class="hidden md:block">{instances.selected.name}</Breadcrumb.Item>
+            {#if info}
+              <Breadcrumb.Item class="hidden md:block">{info.section}</Breadcrumb.Item>
               <Breadcrumb.Separator class="hidden md:block" />
+              {#if info.section === "Music" && instances.selected}
+                <Breadcrumb.Item class="hidden md:block">{instances.selected.name}</Breadcrumb.Item>
+                <Breadcrumb.Separator class="hidden md:block" />
+              {/if}
             {/if}
             <Breadcrumb.Item>
-              <Breadcrumb.Page>{info.title}</Breadcrumb.Page>
+              <Breadcrumb.Page>{info?.title ?? "Not found"}</Breadcrumb.Page>
             </Breadcrumb.Item>
           </Breadcrumb.List>
         </Breadcrumb.Root>
@@ -126,18 +188,52 @@
         <div class="p-4">
           {#if error}
             <p class="text-destructive" role="alert">The Host isn't answering: {error}</p>
-          {:else if shown === "users"}
+          {:else if !page || !info}
+            <section class="grid justify-items-start gap-2">
+              <h1 class="text-xl font-semibold">Not found</h1>
+              <p class="text-muted-foreground">There's no page at this address.</p>
+              <a
+                class="underline underline-offset-4"
+                href={nav.href(pageView("library"))}
+                onclick={(e) => follow(e, () => open("library"))}>Go to the Library</a
+              >
+            </section>
+          {:else if !may(session, page)}
+            <p class="text-muted-foreground" role="status">
+              You don't have the Permission to open {info.title}.
+            </p>
+          {:else if view.page === "users"}
             <Users {session} />
-          {:else if shown === "roles"}
+          {:else if view.page === "roles"}
             <Roles {session} onChanged={reloadSession} />
-          {:else if shown === "account"}
+          {:else if view.page === "account"}
             <Account {session} onSignOut={doSignOut} />
-          {:else if shown === "voice"}
+          {:else if view.page === "voice"}
             <VoiceIdentities />
-          {:else if shown === "playlists"}
-            <Playlists permissions={session.permissions} userId={session.user.id} {instances} />
-          {:else if shown === "library"}
-            <Library permissions={session.permissions} userId={session.user.id} {instances} />
+          {:else if view.page === "playlists"}
+            <Playlists
+              permissions={session.permissions}
+              userId={session.user.id}
+              {instances}
+              openId={view.playlist}
+              onOpen={openPlaylist}
+              playlistHref={(playlist) => nav.href({ page: "playlists", playlist })}
+              onGone={playlistGone}
+            />
+          {:else if view.page === "library"}
+            <Library
+              permissions={session.permissions}
+              userId={session.user.id}
+              {instances}
+              folderId={libraryFolder}
+              query={libraryQuery}
+              sort={view.sort}
+              onSort={sortLibrary}
+              onOpenFolder={openFolder}
+              {folderHref}
+              onSearch={search}
+              onFolderGone={folderGone}
+            />
           {:else}
             <Instances
               {instances}

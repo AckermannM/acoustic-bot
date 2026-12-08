@@ -3,6 +3,7 @@
   // a TeamSpeak server group or the Guests, Host-wide or on one Instance.
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
+  import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import {
@@ -138,16 +139,16 @@
     await refresh();
   }
 
-  function removeGrant(g: Grant) {
+  async function removeGrant(g: Grant) {
     const own = g.subject.kind === "user" && g.subject.userId === session.user.id;
-    if (
-      own &&
-      !session.user.owner &&
-      !window.confirm(
-        `Remove your own ${roleName(g.roleId)} Grant? You may lose access to this page.`,
-      )
-    )
-      return;
+    if (own && !session.user.owner) {
+      const yes = await confirmDialog?.ask({
+        title: `Remove your own ${roleName(g.roleId)} Grant?`,
+        description: "You may lose access to this page.",
+        action: "Remove",
+      });
+      if (!yes) return;
+    }
     act(() => deleteGrant(g.id));
   }
 
@@ -162,8 +163,13 @@
     });
   }
 
-  function removeRole(r: Role) {
-    if (!window.confirm(`Delete the Role "${r.name}"? Its Grants go with it.`)) return;
+  async function removeRole(r: Role) {
+    const yes = await confirmDialog?.ask({
+      title: `Delete the Role "${r.name}"?`,
+      description: "Its Grants go with it.",
+      action: "Delete",
+    });
+    if (!yes) return;
     act(() => deleteRole(r.id));
   }
 
@@ -219,6 +225,8 @@
     id === null ? "Host-wide" : (instances.find((i) => i.id === id)?.name ?? `Instance ${id}`);
 
   const voiceServers = $derived([...new Set(instances.map((i) => i.serverAddress))]);
+
+  let confirmDialog = $state<ConfirmDialog>();
 </script>
 
 <section class="grid gap-4">
@@ -427,3 +435,5 @@
     </table>
   </div>
 </section>
+
+<ConfirmDialog bind:this={confirmDialog} />

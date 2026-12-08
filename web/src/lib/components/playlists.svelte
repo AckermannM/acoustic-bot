@@ -10,6 +10,7 @@
   import XIcon from "@lucide/svelte/icons/x";
   import { toast } from "svelte-sonner";
   import { formatTime } from "$lib/utils";
+  import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
@@ -26,36 +27,58 @@
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import { follow } from "$lib/navigation.svelte";
 
   let {
     permissions,
     userId,
     instances,
-  }: { permissions: string[]; userId: number; instances: Instances } = $props();
+    openId,
+    onOpen,
+    playlistHref,
+    onGone,
+  }: {
+    permissions: string[];
+    userId: number;
+    instances: Instances;
+    /** The open Playlist, from the URL; null for none. */
+    openId: number | null;
+    onOpen: (id: number) => void;
+    /** The URL of a Playlist, for its link. */
+    playlistHref: (id: number) => string;
+    /**
+     * Called when the Playlist in the URL doesn't exist; shown says whether
+     * it was open here before it went.
+     */
+    onGone: (shown: boolean) => void;
+  } = $props();
   const can = (p: string) => permissions.includes(p);
 
   let playlists = $state<Playlist[] | null>(null);
-  let openId = $state<number | null>(null);
   let open = $state<PlaylistDetail | null>(null);
   let error = $state<string | null>(null);
 
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   async function refresh() {
+    const id = openId;
     try {
-      playlists = await listPlaylists();
-      if (openId !== null && !playlists.some((p) => p.id === openId)) openId = null;
-      open = openId === null ? null : await getPlaylist(openId);
+      const all = await listPlaylists();
+      const detail = id === null || !all.some((p) => p.id === id) ? null : await getPlaylist(id);
+      if (id !== openId) return; // another Playlist was opened meanwhile
+      const shown = id !== null && open?.id === id;
+      playlists = all;
+      open = detail;
+      if (id !== null && !detail) onGone(shown);
     } catch (e) {
       error = message(e);
     }
   }
-  refresh();
-
-  function show(id: number) {
-    openId = id;
+  // Shows the Playlists, again whenever another one is opened.
+  $effect(() => {
+    void openId;
     refresh();
-  }
+  });
 
   const mine = (p: Playlist) => p.createdBy?.id === userId;
   const mayEdit = (p: Playlist) => can("playlists.edit.any") || (can("playlists.edit.own") && mine(p));
@@ -84,13 +107,18 @@
     if (!n) return;
     const ok = await change(async () => {
       if (n.playlist) await editPlaylist(n.playlist.id, { name: n.name });
-      else openId = (await createPlaylist(n.name)).id; // shown once created
+      else onOpen((await createPlaylist(n.name)).id); // shown once created
     });
     if (ok) naming = null;
   }
 
   async function remove(p: Playlist) {
-    if (!window.confirm(`Delete the Playlist "${p.name}"? Its Tracks stay in the Library.`)) return;
+    const yes = await confirmDialog?.ask({
+      title: `Delete the Playlist "${p.name}"?`,
+      description: "Its Tracks stay in the Library.",
+      action: "Delete",
+    });
+    if (!yes) return;
     await change(() => deletePlaylist(p.id), "Playlist deleted");
   }
 
@@ -132,6 +160,8 @@
 
   const trackName = (t: Track) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
   const count = (n: number) => (n === 1 ? "1 Track" : `${n} Tracks`);
+
+  let confirmDialog = $state<ConfirmDialog>();
 </script>
 
 <section class="grid gap-4">
@@ -160,19 +190,19 @@
       <ul class="grid content-start gap-1" aria-label="Playlists">
         {#each playlists as p (p.id)}
           <li>
-            <button
-              type="button"
+            <a
+              href={playlistHref(p.id)}
               class={[
                 "flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
                 openId === p.id && "bg-muted",
               ]}
-              aria-current={openId === p.id ? "true" : undefined}
-              onclick={() => show(p.id)}
+              aria-current={openId === p.id ? "page" : undefined}
+              onclick={(e) => follow(e, () => onOpen(p.id))}
             >
               <ListMusicIcon class="size-4 shrink-0 text-muted-foreground" />
               <span class="min-w-0 flex-1 truncate">{p.name}</span>
               <span class="text-xs text-muted-foreground tabular-nums">{p.length}</span>
-            </button>
+            </a>
           </li>
         {/each}
       </ul>
@@ -280,3 +310,5 @@
     {/if}
   </Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog bind:this={confirmDialog} />

@@ -275,7 +275,13 @@ export const moveInQueue = (id: number, item: number, position: number) =>
 export type LiveEvent =
   | { type: "instances"; instances: Instance[] }
   | { type: "instance"; instance: Instance }
-  | { type: "instanceRemoved"; id: number };
+  | { type: "instanceRemoved"; id: number }
+  /**
+   * The contents of these folders changed, null for the top of the
+   * Library. It carries no Library data: whoever shows one of them fetches
+   * it again. Only Users who may view the Library get it.
+   */
+  | { type: "library"; folders: (number | null)[] };
 
 /**
  * Listens to the Host's live events over the /api/v1/events WebSocket,
@@ -328,15 +334,48 @@ export type Track = {
   playCount: number;
 };
 
-/** Every Track, or with a query those with every word of it in their title, artist or album. */
-export const listTracks = (query = "") =>
-  call<Track[]>("GET", query ? `/tracks?q=${encodeURIComponent(query)}` : "/tracks");
+/** Every Track. */
+export const listTracks = () => call<Track[]>("GET", "/tracks");
 
-/** Uploads audio files to the Library, one Track each, into a folder or at the top. */
-export function uploadTracks(files: Iterable<File>, folderId: number | null = null) {
-  const form = new FormData();
-  for (const f of files) form.append("file", f);
-  return call<Track[]>("POST", folderId === null ? "/tracks" : `/tracks?folder=${folderId}`, form);
+/**
+ * What uploading one file did: the Track it added, or with duplicate the
+ * Track already on the same audio in that folder, which it didn't add again.
+ */
+export type Uploaded = Track & { duplicate: boolean };
+
+/**
+ * Uploads one audio file into a folder, or at the top of the Library for
+ * null, telling onProgress the fraction sent so far. It fails with an
+ * ApiError, status 415 for a file that isn't audio.
+ */
+export function uploadTrack(
+  file: File,
+  folderId: number | null,
+  onProgress: (sent: number) => void,
+): Promise<Uploaded> {
+  // fetch can't report upload progress; XMLHttpRequest can.
+  const path = folderId === null ? "/tracks" : `/tracks?folder=${folderId}`;
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/v1${path}`);
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      const body = xhr.response as Uploaded[] | { error?: string } | null;
+      if (xhr.status >= 200 && xhr.status < 300 && Array.isArray(body) && body.length === 1) {
+        resolve(body[0]);
+        return;
+      }
+      if (xhr.status === 403) forbiddenListeners.forEach((f) => f());
+      const message = body && !Array.isArray(body) && body.error;
+      reject(new ApiError(xhr.status, message || `POST /api/v1${path}: ${xhr.status} ${xhr.statusText}`));
+    };
+    xhr.onerror = () => reject(new Error("The upload broke off."));
+    const form = new FormData();
+    form.append("file", file);
+    xhr.send(form);
+  });
 }
 
 /** Changes a Track's metadata or moves it to a folder (null: the top). Its audio stays as uploaded. */
@@ -345,25 +384,101 @@ export const editTrack = (
   edit: Partial<{ title: string; artist: string; album: string; folderId: number | null }>,
 ) => call<Track>("PATCH", `/tracks/${id}`, edit);
 
-export const deleteTrack = (id: number) => call<void>("DELETE", `/tracks/${id}`);
-
 /** Where a Track's cover art is, when it has any. */
 export const trackCoverUrl = (id: number) => `/api/v1/tracks/${id}/cover`;
 
 /** A folder in the Library; parentId is null at the top. */
-export type Folder = { id: number; name: string; parentId: number | null };
+export type Folder = {
+  id: number;
+  name: string;
+  parentId: number | null;
+  /** Who created it, null once that User is gone or for an older folder. */
+  createdBy: { id: number; username: string } | null;
+};
 
+/** Every folder, for the Move to… picker. */
 export const listFolders = () => call<Folder[]>("GET", "/folders");
 
-export const createFolder = (name: string, parentId: number | null) =>
-  call<Folder>("POST", "/folders", { name, parentId });
+/** A folder as its parent lists it, with the length of everything inside. */
+export type Subfolder = Folder & { durationMs: number };
+
+/** What the Library view shows of one folder. */
+export type FolderContents = {
+  /** The open folder, null at the top of the Library. */
+  folder: Folder | null;
+  /** The folders it is in, from the top down, for the breadcrumb. */
+  ancestors: Folder[];
+  /** Its subfolders and its Tracks, each A–Z in natural order. */
+  folders: Subfolder[];
+  tracks: Track[];
+};
+
+/** What a folder holds, or the top of the Library for null; 404 for a missing folder. */
+export const folderContents = (id: number | null) =>
+  call<FolderContents>("GET", id === null ? "/library" : `/library?folder=${id}`);
+
+/** What a search of the whole Library found, ranked fzf-style by the Host. */
+export type SearchResult = {
+  /** Every folder whose name matches, best first. */
+  folders: (Folder & { matches: { name: number[] } })[];
+  /** The best matching Tracks, best first, at most 200. */
+  tracks: (Track & { matches: { title: number[]; artist: number[]; album: number[] } })[];
+  /** Whether more Tracks matched than are listed. */
+  more: boolean;
+};
+
+/**
+ * Searches the whole Library. Each hit's matches are the matched characters
+ * of each field, as code point indexes (Array.from(text)), not UTF-16 ones.
+ */
+export const searchLibrary = (query: string) =>
+  call<SearchResult>("GET", `/search?q=${encodeURIComponent(query)}`);
+
+/**
+ * Creates a folder in parentId (null: the top). With reuse, a folder of that
+ * name already there, ignoring case, is returned instead of refused.
+ */
+export const createFolder = (name: string, parentId: number | null, reuse = false) =>
+  call<Folder>("POST", "/folders", { name, parentId, reuse });
 
 /** Renames a folder or moves it into another (null: the top). */
 export const editFolder = (id: number, edit: Partial<{ name: string; parentId: number | null }>) =>
   call<Folder>("PATCH", `/folders/${id}`, edit);
 
-/** Deletes an empty folder. */
-export const deleteFolder = (id: number) => call<void>("DELETE", `/folders/${id}`);
+/** Folders and Tracks, by ID, for an operation on several at once. */
+export type LibraryItems = { folderIds: number[]; trackIds: number[] };
+
+/** Folders and Tracks a bulk move moved, each with the folder it was in (null: the top). */
+export type MovedItems = {
+  folders: { id: number; from: number | null }[];
+  tracks: { id: number; from: number | null }[];
+};
+
+/**
+ * Moves folders and Tracks into target (null: the top), all or nothing.
+ * Items inside a listed folder stay inside it.
+ */
+export const moveItems = ({ folderIds, trackIds }: LibraryItems, target: number | null) =>
+  call<MovedItems>("POST", "/library/move", { folderIds, trackIds, target });
+
+/** What a delete would take away, and the Tracks that stop it. */
+export type DeletionSummary = {
+  /** How many folders and Tracks would go, everything inside the folders included. */
+  folders: number;
+  tracks: number;
+  /** The first 10 names listed, without those inside a listed folder. */
+  names: string[];
+  /** Tracks the User may not delete: while there are any, nothing is deleted. */
+  blockers: { id: number; title: string }[];
+};
+
+/** What deleting folders, with everything inside them, and Tracks would take away. */
+export const previewDelete = ({ folderIds, trackIds }: LibraryItems) =>
+  call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, dryRun: true });
+
+/** Deletes folders, with everything inside them, and Tracks, all or nothing. */
+export const deleteItems = ({ folderIds, trackIds }: LibraryItems) =>
+  call<void>("POST", "/library/delete", { folderIds, trackIds });
 
 /** A Playlist in the Library. */
 export type Playlist = {
@@ -387,7 +502,7 @@ export const listPlaylists = (trackId?: number) =>
 export const getPlaylist = (id: number) => call<PlaylistDetail>("GET", `/playlists/${id}`);
 
 /** Tracks and folders (each standing for its Tracks in tree order) to put in a Playlist. */
-export type PlaylistItems = { trackIds?: number[]; folderIds?: number[] };
+export type PlaylistItems = Partial<LibraryItems>;
 
 export const createPlaylist = (name: string, items: PlaylistItems = {}) =>
   call<PlaylistDetail>("POST", "/playlists", { name, ...items });

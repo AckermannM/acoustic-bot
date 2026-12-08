@@ -7,6 +7,7 @@
   import XIcon from "@lucide/svelte/icons/x";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
+  import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import InstanceForm from "$lib/components/instance-form.svelte";
   import {
     connectInstance,
@@ -80,9 +81,13 @@
     });
   }
 
-  function remove(i: Instance) {
-    if (!window.confirm(`Delete the Instance "${i.name}"? Its TeamSpeak identity is lost for good.`))
-      return;
+  async function remove(i: Instance) {
+    const yes = await confirmDialog?.ask({
+      title: `Delete the Instance "${i.name}"?`,
+      description: "Its TeamSpeak identity is lost for good.",
+      action: "Delete",
+    });
+    if (!yes) return;
     act(async () => {
       await deleteInstance(i.id);
       instances.remove(i.id);
@@ -95,6 +100,8 @@
     connected: "Connected",
     reconnecting: "Reconnecting…",
   };
+
+  let confirmDialog = $state<ConfirmDialog>();
 </script>
 
 <section class="grid gap-4">
@@ -297,3 +304,5 @@
     </Card.Root>
   {/if}
 </section>
+
+<ConfirmDialog bind:this={confirmDialog} />

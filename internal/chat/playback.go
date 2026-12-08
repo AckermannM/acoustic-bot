@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/fuzzy"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -35,6 +36,9 @@ const queueListMax = 10
 
 // searchMax is how many Tracks !search lists.
 const searchMax = 10
+
+// closestMax is how many Tracks a refused weak match lists instead.
+const closestMax = 3
 
 // playback returns the playback commands, with SinusBot's names and
 // aliases (PRD 4.6).
@@ -92,8 +96,9 @@ var playerReplies = []struct {
 }
 
 // track finds the Track c's arguments name: "#12" or "12" by ID, anything
-// else by title, artist or album. It returns the answer to send instead
-// when there is none.
+// else by the best fuzzy match of its title, artist and album, if that is
+// a close one (see fuzzy.Close). It returns the answer to send instead
+// when there is none: for a weak match, the closest few with their IDs.
 func (r *Router) track(c Call) (instance.Track, string) {
 	if c.Args == "" {
 		return instance.Track{}, "Name a Track by its title, artist or album, or by #ID."
@@ -103,13 +108,21 @@ func (r *Router) track(c Call) (instance.Track, string) {
 	if id, perr := strconv.ParseInt(strings.TrimPrefix(c.Args, "#"), 10, 64); perr == nil {
 		t, err = r.o.Store.Track(c.Ctx, id)
 	} else {
-		var found []store.Track
-		found, err = r.o.Store.SearchTracks(c.Ctx, c.Args, 1)
-		if err == nil && len(found) == 0 {
+		var hits store.LibraryHits
+		hits, err = r.o.Store.SearchLibrary(c.Ctx, c.Args, closestMax)
+		switch {
+		case err != nil:
+		case len(hits.Tracks) == 0:
 			err = store.ErrNotFound
-		}
-		if err == nil {
-			t = found[0]
+		case !fuzzy.Close(c.Args, hits.Tracks[0].Score):
+			var b strings.Builder
+			fmt.Fprintf(&b, "No close match for %q. The closest:", c.Args)
+			for _, h := range hits.Tracks {
+				fmt.Fprintf(&b, "\n#%d %s", h.ID, instance.NewTrack(h.Track, "").Name())
+			}
+			return instance.Track{}, b.String()
+		default:
+			t = hits.Tracks[0].Track
 		}
 	}
 	if errors.Is(err, store.ErrNotFound) {
@@ -349,27 +362,27 @@ func (r *Router) playing(c Call) string {
 	return msg
 }
 
-// search lists the Tracks with every word of the arguments in their
-// title, artist or album, with the IDs to queue them by.
+// search lists the Tracks that best match the arguments fzf-style, with
+// the IDs to queue them by.
 func (r *Router) search(c Call) string {
 	prefix := c.Prefix()
 	if c.Args == "" {
 		return fmt.Sprintf("Send %ssearch and words from a title, artist or album, such as %ssearch blue monday.", prefix, prefix)
 	}
-	found, err := r.o.Store.SearchTracks(c.Ctx, c.Args, searchMax+1)
+	hits, err := r.o.Store.SearchLibrary(c.Ctx, c.Args, searchMax)
 	if err != nil {
 		r.log.Error("chat: search Tracks", "err", err)
 		return internalErrorReply
 	}
-	if len(found) == 0 {
+	if len(hits.Tracks) == 0 {
 		return fmt.Sprintf("No Track matches %q.", c.Args)
 	}
 	var b strings.Builder
 	b.WriteString("Found:")
-	for _, t := range found[:min(len(found), searchMax)] {
-		fmt.Fprintf(&b, "\n#%d %s", t.ID, instance.NewTrack(t, "").Name())
+	for _, h := range hits.Tracks {
+		fmt.Fprintf(&b, "\n#%d %s", h.ID, instance.NewTrack(h.Track, "").Name())
 	}
-	if len(found) > searchMax {
+	if hits.More {
 		b.WriteString("\n… and more. Add words to narrow it down.")
 	}
 	if c.Permissions.Has(access.QueueAdd) {

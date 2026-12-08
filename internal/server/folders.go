@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,10 +22,17 @@ type folderInfo struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	ParentID *int64 `json:"parentId"`
+	// CreatedBy is who created it, null once that User is gone or for a
+	// folder older than creators.
+	CreatedBy *userRef `json:"createdBy"`
 }
 
 func newFolderInfo(f store.Folder) folderInfo {
-	return folderInfo{ID: f.ID, Name: f.Name, ParentID: idOrNull(f.Parent)}
+	info := folderInfo{ID: f.ID, Name: f.Name, ParentID: idOrNull(f.Parent)}
+	if f.CreatedBy != 0 {
+		info.CreatedBy = &userRef{ID: f.CreatedBy, Username: f.CreatedByName}
+	}
+	return info
 }
 
 // idOrNull is id for JSON, null for 0.
@@ -86,8 +95,18 @@ type folderEdit struct {
 
 var badFolderName = fmt.Sprintf("A folder's name is 1 to %d characters.", maxNameRunes)
 
+// folderCreate is a new folder: folderEdit, and whether to reuse a sibling
+// of that name instead of refusing it.
+type folderCreate struct {
+	folderEdit
+	Reuse bool `json:"reuse"`
+}
+
+// createFolder adds a folder, 201. With reuse, a folder of that name
+// beside it, ignoring case, is answered instead with 200, so that dropped
+// directories merge into existing folders.
 func (a *api) createFolder(w http.ResponseWriter, r *http.Request, c *caller) {
-	var e folderEdit
+	var e folderCreate
 	if !readJSON(w, r, &e, "Send a JSON object with name and, for a subfolder, parentId.") {
 		return
 	}
@@ -100,7 +119,21 @@ func (a *api) createFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, badFolderName)
 		return
 	}
-	f, err := a.o.Store.CreateFolder(r.Context(), name, e.ParentID.id, time.Now())
+	f, err := a.o.Store.CreateFolder(r.Context(), name, e.ParentID.id, c.user.ID, time.Now())
+	if e.Reuse && errors.Is(err, store.ErrFolderNameTaken) {
+		existing, err := a.o.Store.FolderNamed(r.Context(), e.ParentID.id, name)
+		if errors.Is(err, store.ErrNotFound) {
+			// Renamed or deleted since; it can be tried again.
+			writeError(w, http.StatusConflict, "A folder beside it just changed. Try again.")
+			return
+		}
+		if err != nil {
+			internalError(w, r, "look up folder", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, newFolderInfo(existing))
+		return
+	}
 	if !folderError(w, r, "create folder", err) {
 		return
 	}
@@ -150,16 +183,73 @@ func (a *api) folder(w http.ResponseWriter, r *http.Request, id int64) (store.Fo
 	return f, true
 }
 
+// deleteFolder deletes a folder with everything inside it, as a bulk
+// delete of that folder alone does.
 func (a *api) deleteFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 	id, ok := pathID(w, r, "No such folder.")
 	if !ok {
 		return
 	}
-	if !folderError(w, r, "delete folder", a.o.Store.DeleteFolder(r.Context(), id)) {
+	a.deleteLibraryItems(w, r, c, store.Items{Folders: []int64{id}}, false, "No such folder.")
+}
+
+// subfolderInfo is a folder as its parent lists it, with the total length
+// of everything inside it.
+type subfolderInfo struct {
+	folderInfo
+	DurationMs int64 `json:"durationMs"`
+}
+
+// contentsInfo is a folder's contents as the Library view shows them.
+type contentsInfo struct {
+	// Folder is the open folder, null at the top of the Library.
+	Folder *folderInfo `json:"folder"`
+	// Ancestors are the folders it is in, from the top down, for the
+	// breadcrumb.
+	Ancestors []folderInfo `json:"ancestors"`
+	// Folders and Tracks are what it holds, each A–Z in natural order.
+	Folders []subfolderInfo `json:"folders"`
+	Tracks  []trackInfo     `json:"tracks"`
+}
+
+// folderContents returns what the folder ?folder= names holds, or the top
+// of the Library without it.
+func (a *api) folderContents(w http.ResponseWriter, r *http.Request, _ *caller) {
+	var id int64
+	if q := r.URL.Query().Get("folder"); q != "" {
+		n, err := strconv.ParseInt(q, 10, 64)
+		if err != nil || n <= 0 {
+			writeError(w, http.StatusNotFound, "No such folder.")
+			return
+		}
+		id = n
+	}
+	got, err := a.o.Store.FolderContents(r.Context(), id)
+	if !folderError(w, r, "list folder contents", err) {
 		return
 	}
-	slog.InfoContext(r.Context(), "folder deleted", "folder_id", id, "by", c.user.ID)
-	w.WriteHeader(http.StatusNoContent)
+	slices.SortStableFunc(got.Folders, func(a, b store.Subfolder) int { return naturalCompare(a.Name, b.Name) })
+	slices.SortStableFunc(got.Tracks, func(a, b store.Track) int { return naturalCompare(a.Title, b.Title) })
+
+	out := contentsInfo{
+		Ancestors: make([]folderInfo, 0, len(got.Ancestors)),
+		Folders:   make([]subfolderInfo, 0, len(got.Folders)),
+		Tracks:    make([]trackInfo, 0, len(got.Tracks)),
+	}
+	if id != 0 {
+		f := newFolderInfo(got.Folder)
+		out.Folder = &f
+	}
+	for _, f := range got.Ancestors {
+		out.Ancestors = append(out.Ancestors, newFolderInfo(f))
+	}
+	for _, f := range got.Folders {
+		out.Folders = append(out.Folders, subfolderInfo{newFolderInfo(f.Folder), f.Duration.Milliseconds()})
+	}
+	for _, t := range got.Tracks {
+		out.Tracks = append(out.Tracks, newTrackInfo(t))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // folderError reports whether an operation on a folder succeeded, and
@@ -174,8 +264,6 @@ func folderError(w http.ResponseWriter, r *http.Request, what string, err error)
 		writeError(w, http.StatusConflict, "A folder beside it already has that name.")
 	case errors.Is(err, store.ErrFolderCycle):
 		writeError(w, http.StatusConflict, "A folder can't be moved into itself or its own subfolders.")
-	case errors.Is(err, store.ErrFolderNotEmpty):
-		writeError(w, http.StatusConflict, "Only an empty folder can be deleted. Move or delete what is in it first.")
 	default:
 		internalError(w, r, what, err)
 	}

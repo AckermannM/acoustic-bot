@@ -8,12 +8,14 @@
   import type { About, Session } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
   import { pages, type Page } from "$lib/pages";
+  import { follow } from "$lib/navigation.svelte";
 
   let {
     session,
     instances,
     current,
     onOpen,
+    href,
     onCreateInstance,
     onSignOut,
     about,
@@ -21,8 +23,11 @@
   }: {
     session: Session;
     instances: Instances;
-    current: Page;
+    /** The page shown; null for none of them. */
+    current: Page | null;
     onOpen: (p: Page) => void;
+    /** The URL of a page, for its link. */
+    href: (p: Page) => string;
     onCreateInstance: () => void;
     onSignOut: () => void;
     about: About | null;
@@ -60,10 +65,13 @@
               <Sidebar.MenuButton
                 isActive={current === p.page}
                 tooltipContent={p.title}
-                onclick={() => onOpen(p.page)}
               >
-                <p.icon />
-                <span>{p.title}</span>
+                {#snippet child({ props })}
+                  <a {...props} href={href(p.page)} onclick={(e) => follow(e, () => onOpen(p.page))}>
+                    <p.icon />
+                    <span>{p.title}</span>
+                  </a>
+                {/snippet}
               </Sidebar.MenuButton>
             </Sidebar.MenuItem>
           {/each}

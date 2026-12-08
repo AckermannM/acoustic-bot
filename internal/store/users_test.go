@@ -11,7 +11,13 @@ import (
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(t.Context(), t.TempDir())
+	return openStoreIn(t, t.TempDir())
+}
+
+// openStoreIn opens the store in dir, closing it when the test ends.
+func openStoreIn(t *testing.T, dir string) *store.Store {
+	t.Helper()
+	s, err := store.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}

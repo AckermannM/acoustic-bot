@@ -64,19 +64,34 @@ type Store interface {
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
-	SearchTracks(ctx context.Context, query string, limit int) ([]store.Track, error)
+	// TrackOnBlobIn returns a Track on that blob in that folder, or
+	// ErrNotFound.
+	TrackOnBlobIn(ctx context.Context, blob string, folder int64) (store.Track, error)
+	// SearchLibrary ranks the Library for query: every matching folder
+	// and the best limit Tracks.
+	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
 	SetTrackTags(ctx context.Context, id int64, tags store.TrackTags) error
 	MoveTrack(ctx context.Context, id, folder int64) error
-	// DeleteTrack removes a Track and returns its blob, and whether
-	// another Track still uses it.
-	DeleteTrack(ctx context.Context, id int64) (blob string, used bool, err error)
 
 	Folders(ctx context.Context) ([]store.Folder, error)
 	Folder(ctx context.Context, id int64) (store.Folder, error)
-	CreateFolder(ctx context.Context, name string, parent int64, now time.Time) (store.Folder, error)
+	// FolderNamed returns the folder in parent with that name, ignoring
+	// case, or ErrNotFound.
+	FolderNamed(ctx context.Context, parent int64, name string) (store.Folder, error)
+	CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (store.Folder, error)
 	RenameFolder(ctx context.Context, id int64, name string) error
 	MoveFolder(ctx context.Context, id, parent int64) error
-	DeleteFolder(ctx context.Context, id int64) error
+	// FolderContents returns a folder, the folders it is in and what it
+	// holds, or the top of the Library's for 0.
+	FolderContents(ctx context.Context, id int64) (store.FolderContents, error)
+	// MoveItems moves folders and Tracks into a folder, all or nothing,
+	// and returns what moved and where from.
+	MoveItems(ctx context.Context, items store.Items, target int64) (store.MovedItems, error)
+	// DeleteItems deletes folders, with everything inside them, and
+	// Tracks, all or nothing, once allow agrees to what would go.
+	DeleteItems(ctx context.Context, items store.Items, allow func(store.Deletion) error) (store.Deletion, error)
+	// WatchLibrary hears which folders' contents change.
+	WatchLibrary() *store.LibraryWatcher
 
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	PlaylistsWithTrack(ctx context.Context, trackID int64) ([]store.Playlist, error)
@@ -179,14 +194,18 @@ func (a *api) routes() []route {
 		{"GET /api/v1/events", signedIn, a.events},
 
 		{"GET /api/v1/tracks", requires(access.LibraryView), a.listTracks},
+		{"GET /api/v1/search", requires(access.LibraryView), a.search},
 		{"POST /api/v1/tracks", requires(access.LibraryAdd), a.uploadTracks},
 		{"PATCH /api/v1/tracks/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editTrack},
 		{"DELETE /api/v1/tracks/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteTrack},
 		{"GET /api/v1/tracks/{id}/cover", requires(access.LibraryView), a.trackCover},
+		{"GET /api/v1/library", requires(access.LibraryView), a.folderContents},
 		{"GET /api/v1/folders", requires(access.LibraryView), a.listFolders},
 		{"POST /api/v1/folders", requires(access.LibraryFolders), a.createFolder},
 		{"PATCH /api/v1/folders/{id}", requires(access.LibraryFolders), a.editFolder},
 		{"DELETE /api/v1/folders/{id}", requires(access.LibraryFolders), a.deleteFolder},
+		{"POST /api/v1/library/move", requires(access.LibraryFolders), a.moveItems},
+		{"POST /api/v1/library/delete", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny, access.LibraryFolders), a.deleteItems},
 		{"GET /api/v1/playlists", requires(access.LibraryView), a.listPlaylists},
 		{"POST /api/v1/playlists", requires(access.PlaylistsCreate), a.createPlaylist},
 		{"GET /api/v1/playlists/{id}", requires(access.LibraryView), a.getPlaylist},

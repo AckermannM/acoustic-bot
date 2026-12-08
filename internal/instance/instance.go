@@ -445,6 +445,11 @@ func (m *Manager) Previous(id int64, by Adder) error {
 	// With nothing playing (after stop, or once the Queue ran out), the
 	// latest Track of the history is the one that played last: it plays
 	// again below, and nothing returns to the Queue.
+	// A Track gone from the Library neither starts again nor returns to
+	// the Queue.
+	if cur != nil && cur.gone {
+		cur = nil
+	}
 	if cur != nil && (len(hist) == 0 || cur.from+r.player.Position() > previousRestart) {
 		return r.playLocked(*cur, true)
 	}
@@ -490,7 +495,7 @@ func (m *Manager) Pause(id int64) error {
 	if !r.player.Pause() {
 		return ErrNothingPlaying
 	}
-	r.describePauseLocked()
+	r.describeLocked()
 	return nil
 }
 
@@ -508,7 +513,7 @@ func (m *Manager) Resume(id int64) error {
 	if r.player == nil || !r.player.Resume() {
 		return ErrNotPaused
 	}
-	r.describePauseLocked()
+	r.describeLocked()
 	return nil
 }
 
@@ -748,6 +753,107 @@ func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) ([]Que
 	return nil
 }
 
+// ForgetTrack removes the Track with that ID, which left the Library, from
+// every Instance's Queue and play history. Where it plays, it plays on to
+// its end, since its audio is already open, but nothing starts it again:
+// not previous, not repeat one.
+func (m *Manager) ForgetTrack(trackID int64) {
+	for _, r := range m.allRuns() {
+		if r.forget(trackID) {
+			m.Changed(r.id)
+		}
+	}
+}
+
+// forget removes the Track with that ID from the Queue and play history,
+// as ForgetTrack does, and reports whether either changed.
+func (r *run) forget(trackID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := len(r.queue) + len(r.history)
+	r.queue = slices.DeleteFunc(slices.Clone(r.queue), func(it QueueItem) bool { return it.Track.ID == trackID })
+	r.history = slices.DeleteFunc(slices.Clone(r.history), func(p playing) bool { return p.ID == trackID })
+	if r.player != nil {
+		r.player.Retag(func(tag any) any {
+			p, ok := tag.(playing)
+			if !ok || p.ID != trackID {
+				return tag
+			}
+			// It is no longer in the play history.
+			p.gone, p.recorded = true, false
+			return p
+		})
+	}
+	return n != len(r.queue)+len(r.history)
+}
+
+// RenameTrack gives the Track with that ID, whose metadata was edited, its
+// new title and artist wherever an Instance has it queued, playing or in
+// its play history, and announces the change. A Playlist that plays keeps
+// its Tracks as they were when it started.
+func (m *Manager) RenameTrack(trackID int64, title, artist string) {
+	for _, r := range m.allRuns() {
+		if r.rename(trackID, title, artist) {
+			m.Changed(r.id)
+		}
+	}
+}
+
+// rename gives the Track with that ID its new title and artist, as
+// RenameTrack does, and reports whether an Instance event must announce
+// it: one where the Track plays is announced by the new description.
+func (r *run) rename(trackID int64, title, artist string) bool {
+	rename := func(t *Track) bool {
+		if t.ID != trackID {
+			return false
+		}
+		t.Title, t.Artist = title, artist
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	changed := false
+	q := slices.Clone(r.queue)
+	for i := range q {
+		changed = rename(&q[i].Track) || changed
+	}
+	r.queue = q
+	h := slices.Clone(r.history)
+	for i := range h {
+		var ok bool
+		h[i], ok = h[i].renamed(rename)
+		changed = ok || changed
+	}
+	r.history = h
+	plays := false
+	if r.player != nil {
+		r.player.Retag(func(tag any) any {
+			p, ok := tag.(playing)
+			if !ok {
+				return tag
+			}
+			p, plays = p.renamed(rename)
+			return p
+		})
+	}
+	if plays {
+		// The description names it.
+		r.describeLocked()
+	}
+	return changed && !plays
+}
+
+// allRuns returns the running Instances.
+func (m *Manager) allRuns() []*run {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*run, 0, len(m.runs))
+	for _, r := range m.runs {
+		out = append(out, r)
+	}
+	return out
+}
+
 // SetVolume sets the Instance's volume in percent, 0 to 100, at once if it
 // plays and for whenever it plays next.
 func (m *Manager) SetVolume(id int64, percent int) {
@@ -953,11 +1059,27 @@ type playing struct {
 	item *QueueItem
 	// recorded is whether it is the latest Track in the play history.
 	recorded bool
+	// gone is set once the Track left the Library while it played: it
+	// plays on to its end, but nothing starts it again.
+	gone bool
 	// from is where in the Track its decoder started.
 	from time.Duration
 	// heard is set, for audio a seek started, once some of it was read;
 	// it is nil for audio that didn't start with a seek.
 	heard *atomic.Bool
+}
+
+// renamed returns p with rename applied to its Track and to the Queue item
+// it came from, and whether rename changed either.
+func (p playing) renamed(rename func(*Track) bool) (playing, bool) {
+	ok := rename(&p.Track)
+	if p.item != nil {
+		it := *p.item
+		if rename(&it.Track) {
+			p.item, ok = &it, true
+		}
+	}
+	return p, ok
 }
 
 // seekWentPastTheEnd reports whether p started with a seek and ended
@@ -992,7 +1114,7 @@ func (r *run) ended(tag any) {
 		r.mu.Unlock()
 		return
 	}
-	if r.m.repeat(r.id) == store.RepeatOne && !p.seekWentPastTheEnd() {
+	if r.m.repeat(r.id) == store.RepeatOne && !p.seekWentPastTheEnd() && !p.gone {
 		err := r.loopLocked(p)
 		if err == nil {
 			r.mu.Unlock()
@@ -1188,10 +1310,9 @@ func (r *run) nowPlayingLocked(t *Track) {
 	r.announceLocked(t, chat, desc)
 }
 
-// describePauseLocked marks the Track that plays paused in the
-// description, or playing again, as the Instance's settings ask. r.mu is
-// held.
-func (r *run) describePauseLocked() {
+// describeLocked names the Track that plays in the description, marked
+// paused or playing, as the Instance's settings ask. r.mu is held.
+func (r *run) describeLocked() {
 	p, ok := r.player.Playing().(playing)
 	if !ok {
 		r.m.Changed(r.id)
