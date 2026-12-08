@@ -143,19 +143,23 @@ func (s *Store) SetInstanceConnected(ctx context.Context, id int64, connected bo
 	return one(s.db.ExecContext(ctx, `UPDATE instances SET connected = ? WHERE id = ?`, connected, id))
 }
 
-// RepeatMode is what an Instance repeats: nothing, or its Playlist when it
-// ends. Repeat one (#58) joins it.
+// RepeatMode is what an Instance repeats: nothing, the Track that plays,
+// or its Playlist when it ends.
 type RepeatMode string
 
 const (
 	// RepeatOff repeats nothing.
 	RepeatOff RepeatMode = "off"
+	// RepeatOne loops the Track that plays, ahead of the Queue.
+	RepeatOne RepeatMode = "one"
 	// RepeatPlaylist starts the Playlist over when it ends.
 	RepeatPlaylist RepeatMode = "playlist"
 )
 
 // Valid reports whether m is a repeat mode Instances offer.
-func (m RepeatMode) Valid() bool { return m == RepeatOff || m == RepeatPlaylist }
+func (m RepeatMode) Valid() bool {
+	return m == RepeatOff || m == RepeatOne || m == RepeatPlaylist
+}
 
 // DefaultVolume is a new Instance's volume in percent.
 const DefaultVolume = 50

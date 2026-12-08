@@ -45,7 +45,8 @@ type instanceInfo struct {
 	// description.
 	NowPlayingInChat        bool `json:"nowPlayingInChat"`
 	NowPlayingInDescription bool `json:"nowPlayingInDescription"`
-	// Repeat and Shuffle say how it plays Playlists.
+	// Repeat is what it repeats: nothing, the Track that plays or its
+	// Playlist. Shuffle is whether it plays Playlists in a random order.
 	Repeat  store.RepeatMode `json:"repeat"`
 	Shuffle bool             `json:"shuffle"`
 	// IdleSource plays when it has nothing to play, StartupSource when it
@@ -58,6 +59,10 @@ type instanceInfo struct {
 }
 
 func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
+	st := a.o.Instances.Status(in.ID)
+	// The Host keeps repeat and shuffle; the Manager learns them only when
+	// the Instance connects.
+	st.Repeat, st.Shuffle = in.Repeat, in.Shuffle
 	return instanceInfo{
 		ID:                      in.ID,
 		Name:                    in.Settings.Name,
@@ -77,7 +82,7 @@ func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 		Shuffle:                 in.Shuffle,
 		IdleSource:              newSourceRef(in.Settings.IdleSource),
 		StartupSource:           newSourceRef(in.Settings.StartupSource),
-		Status:                  a.o.Instances.Status(in.ID),
+		Status:                  st,
 		Permissions:             c.on(in).List(),
 	}
 }

@@ -71,18 +71,18 @@ type repeatRequest struct {
 	Mode store.RepeatMode `json:"mode"`
 }
 
-// setRepeat sets what the Instance repeats: "off" or "playlist".
+// setRepeat sets what the Instance repeats: "off", "one" or "playlist".
 func (a *api) setRepeat(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
 	}
 	var req repeatRequest
-	if !readJSON(w, r, &req, `Send a JSON object with mode, "off" or "playlist".`) {
+	if !readJSON(w, r, &req, `Send a JSON object with mode, "off", "one" or "playlist".`) {
 		return
 	}
 	if !req.Mode.Valid() {
-		writeError(w, http.StatusBadRequest, `The repeat mode is "off" or "playlist".`)
+		writeError(w, http.StatusBadRequest, `The repeat mode is "off", "one" or "playlist".`)
 		return
 	}
 	if err := a.o.Store.SetInstanceRepeat(r.Context(), in.ID, req.Mode); err != nil {
