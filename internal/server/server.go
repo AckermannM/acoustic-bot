@@ -183,6 +183,9 @@ type Options struct {
 	SMTP mail.Config
 	// Mail sends email; nil turns email off.
 	Mail mail.Sender
+	// ImportReports is the directory the SinusBot importer saves its
+	// reports in; empty means there are none.
+	ImportReports string
 }
 
 // New returns the root handler.
@@ -316,6 +319,7 @@ func (a *api) routes() []route {
 		// or its credential instead of a session.
 		{"POST " + wire.PairPath, public, a.pairEgress},
 		{"GET " + wire.TunnelPath, byEgress, a.egressTunnel},
+		{"GET /api/v1/imports/sinusbot/last", signedIn, a.lastImportReport},
 	}
 }
 

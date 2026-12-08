@@ -23,6 +23,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/server"
+	"github.com/AckermannM/acoustic-bot/internal/sinusbot"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ts3"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
@@ -37,8 +38,9 @@ const usage = `usage: acoustic-bot [command]
 commands:
   serve        run the Host (default)
   healthcheck  exit 0 if the running Host's /api/v1/health is OK
-  import       import sinusbot --check --data <copy> --config <config.ini>:
-               check a copy of a SinusBot install, read-only
+  import       import sinusbot --data <copy> --config <config.ini> [--dry-run]:
+               import a SinusBot Library from a copy of its data
+               (--check instead checks the copy, read-only)
   version      print the version
 `
 
@@ -54,7 +56,7 @@ func main() {
 	case "healthcheck":
 		err = healthcheck()
 	case "import":
-		err = runImport(context.Background(), os.Args[2:], os.Stdout)
+		err = runImport(context.Background(), productionImportEnv, os.Args[2:], os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -156,6 +158,8 @@ func serve() error {
 			PublicURL:   cfg.PublicURL,
 			SMTP:        cfg.SMTP,
 			Mail:        mail.SMTP{},
+			// The SinusBot importer saves its reports there.
+			ImportReports: filepath.Join(cfg.DataDir, sinusbot.ReportsDir),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

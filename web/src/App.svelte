@@ -12,6 +12,7 @@
   import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
   import Egresses from "$lib/components/egresses.svelte";
+  import ImportReport from "$lib/components/import-report.svelte";
   import AppSidebar from "$lib/components/app-sidebar.svelte";
   import PlayerBar from "$lib/components/player-bar.svelte";
   import { Toaster } from "$lib/components/ui/sonner/index.js";
@@ -225,6 +226,8 @@
             <Activity {session} />
           {:else if view.page === "settings"}
             <HostSettings {session} onChanged={loadAbout} />
+          {:else if view.page === "import"}
+            <ImportReport />
           {:else if view.page === "account"}
             <Account {session} {emailEnabled} onSignOut={doSignOut} onChanged={reloadSession} />
           {:else if view.page === "egresses"}

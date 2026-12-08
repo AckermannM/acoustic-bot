@@ -777,3 +777,38 @@ export const createEgressPairing = (name: string) =>
 export const revokeEgress = (id: number) => call<void>("DELETE", `/egresses/${id}`);
 
 export const testEgress = (id: number) => call<EgressCheck>("POST", `/egresses/${id}/test`);
+/** A SinusBot import run, as the importer's JSON report has it. */
+export type ImportReport = {
+  source: string;
+  dataDir: string;
+  botId: string;
+  at: string;
+  dryRun: boolean;
+  /** The Owner who ran it. */
+  owner: string;
+  /** Per kind ("folder", "track", "url", "playlist"), per action. */
+  counts: Record<string, Record<string, number>>;
+  items: {
+    kind: string;
+    sinusbotId: string;
+    id?: number;
+    name: string;
+    action: string;
+    note?: string;
+  }[];
+  skipped: { kind: string; sinusbotId: string; name: string; reason: string }[];
+  rehashFailures: { blob: string; actual: string }[];
+  notes: string[];
+};
+
+export type LastImport = { report: ImportReport; markdown: string };
+
+/** The last SinusBot import's report, or null if none has run (Owners only). */
+export async function getLastImportReport(): Promise<LastImport | null> {
+  try {
+    return await call<LastImport>("GET", "/imports/sinusbot/last");
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}

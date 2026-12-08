@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/sinusbot"
 	"github.com/AckermannM/acoustic-bot/internal/sinusbot/sinusbottest"
 )
@@ -75,6 +76,33 @@ func TestFixtureSchemaMatchesTheSandboxSnapshot(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: fixture schema\n%s\nwant\n%s", filepath.Base(pair[1]), got, want)
 		}
+	}
+}
+
+// The real snapshot imports in full, read-only, and with ffprobe its
+// Vorbis and Opus Tracks get back the tags SinusBot never read.
+func TestSandboxSnapshotImports(t *testing.T) {
+	dataDir, config := sandbox(t)
+	before := snapshot(t, filepath.Dir(dataDir))
+	chmodTree(t, filepath.Dir(dataDir), true)
+	t.Cleanup(func() { chmodTree(t, filepath.Dir(dataDir), false) })
+	tg := newTarget(t)
+
+	r, err := sinusbot.Import(t.Context(), sinusbot.ImportOptions{
+		DataDir: dataDir, ConfigPath: config, Store: tg.db, Blobs: tg.blobs, Owner: tg.owner, Probe: audio.Probe,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if r.Counts["folder"]["added"] != 4 || r.Counts["track"]["added"] != 10 || len(r.RehashFailures) != 0 {
+		t.Errorf("Counts = %v, re-hash failures %v; want 4 folders and 10 Tracks added, none failed", r.Counts, r.RehashFailures)
+	}
+	for _, title := range []string{"Tagged Vorbis", "Tagged Opus", "Tagged AAC", "Tagged FLAC"} {
+		tg.track(t, title)
+	}
+	if after := snapshot(t, filepath.Dir(dataDir)); !maps.Equal(before, after) {
+		t.Error("Import changed the snapshot")
 	}
 }
 
