@@ -14,8 +14,10 @@
   import {
     ApiError,
     connectInstance,
+    createFolder,
     deleteFolder,
     deleteTrack,
+    editFolder,
     enqueue,
     enqueueFolder,
     enqueueFront,
@@ -29,17 +31,18 @@
     type FolderContents,
     type Instance,
     type Playlist,
-    type Subfolder,
+    type SearchResult,
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
   import type { Sort } from "$lib/router";
   import AddToPlaylistDialog from "./library/add-to-playlist-dialog.svelte";
   import EditTrackDialog from "./library/edit-track-dialog.svelte";
-  import FolderNameDialog from "./library/folder-name-dialog.svelte";
   import FolderPath from "./library/folder-path.svelte";
   import MoveDialog from "./library/move-dialog.svelte";
-  import Table from "./library/table.svelte";
+  import { freeName } from "./library/naming";
+  import type { FolderItem, TrackItem } from "./library/sort";
+  import Table, { type Naming } from "./library/table.svelte";
   import UploadCard from "./library/upload-card.svelte";
   import DropOverlay from "./library/drop-overlay.svelte";
   import UploadList from "./library/upload-list.svelte";
@@ -136,16 +139,11 @@
   /** The open folder as loaded, and whether contents are for it. */
   const current = $derived(contents && (contents.folder?.id ?? null) === folderId ? contents : null);
   const openName = $derived(current?.folder?.name ?? "the Library");
-  const openPath = $derived(
-    current ? ["Library", ...current.ancestors.map((f) => f.name), ...(current.folder ? [current.folder.name] : [])].join(" / ") : "Library",
-  );
 
   // --- Search --------------------------------------------------------
 
-  /** The Tracks found for the query, or null while not searching. */
-  let results = $state<Track[] | null>(null);
-  /** Whether more Tracks matched than results holds. */
-  let more = $state(false);
+  /** What the query found in the whole Library, or null while not searching. */
+  let results = $state<SearchResult | null>(null);
   let searchRun = 0;
 
   async function search() {
@@ -157,7 +155,7 @@
     }
     try {
       const found = await searchLibrary(q);
-      if (run === searchRun) [results, more] = [found.tracks, found.more];
+      if (run === searchRun) results = found;
     } catch (e) {
       if (run === searchRun) show(e);
     }
@@ -166,7 +164,7 @@
   // Search as the User types, once they pause.
   $effect(() => {
     void query;
-    const timer = setTimeout(search, 250);
+    const timer = setTimeout(search, 150);
     return () => clearTimeout(timer);
   });
 
@@ -181,8 +179,17 @@
   });
 
   const searching = $derived(results !== null);
-  const shownFolders = $derived(searching ? [] : (current?.folders ?? []));
-  const shownTracks = $derived(results ?? current?.tracks ?? []);
+  const shownFolders = $derived<FolderItem[]>(results?.folders ?? current?.folders ?? []);
+  const shownTracks = $derived<TrackItem[]>(results?.tracks ?? current?.tracks ?? []);
+  /** How many folders and Tracks a search found, as words. */
+  const found = $derived(
+    [
+      shownFolders.length > 0 && (shownFolders.length === 1 ? "1 folder" : `${shownFolders.length} folders`),
+      shownTracks.length > 0 && (shownTracks.length === 1 ? "1 Track" : `${shownTracks.length} Tracks`),
+    ]
+      .filter(Boolean)
+      .join(" and "),
+  );
 
   // --- Editing -------------------------------------------------------
 
@@ -230,7 +237,6 @@
   });
 
   let editDialog = $state<EditTrackDialog>();
-  let nameDialog = $state<FolderNameDialog>();
   let moveDialog = $state<MoveDialog>();
   let playlistDialog = $state<AddToPlaylistDialog>();
 
@@ -250,6 +256,34 @@
     }
     if (!window.confirm(question)) return;
     await change(() => deleteTrack(t.id), "Track deleted");
+  }
+
+  // --- Naming folders in place --------------------------------------
+
+  /** The folder being named on its row, if any. */
+  let naming = $state<Naming | null>(null);
+
+  /** Starts naming a new folder in the open one. */
+  function newFolder() {
+    naming = { folder: null, initial: freeName("New folder", (current?.folders ?? []).map((f) => f.name)) };
+  }
+
+  // Naming ends on opening another folder or searching.
+  $effect(() => {
+    void [folderId, searching];
+    naming = null;
+  });
+
+  /** Renames f, or creates a folder in the open one for null. */
+  async function name(f: Folder | null, to: string): Promise<{ id: number } | { error: string }> {
+    if (f && to === f.name) return { id: f.id };
+    try {
+      const saved = f ? await editFolder(f.id, { name: to }) : await createFolder(to, folderId);
+      await refresh();
+      return { id: saved.id };
+    } catch (e) {
+      return { error: message(e) };
+    }
   }
 
   async function removeFolder(f: Folder) {
@@ -409,7 +443,7 @@
   {/if}
 {/snippet}
 
-{#snippet folderItems(f: Subfolder, Item: typeof DropdownMenu.Item, Separator: typeof DropdownMenu.Separator)}
+{#snippet folderItems(f: Folder, Item: typeof DropdownMenu.Item, Separator: typeof DropdownMenu.Separator)}
   {#each offered as a (a.label)}
     <Item disabled={!connected} onSelect={() => runFolder(a, f)}>{a.label}</Item>
   {/each}
@@ -420,7 +454,7 @@
     {#if offered.length > 0 || playlistsEditable}
       <Separator />
     {/if}
-    <Item onSelect={() => nameDialog?.start(f)}>Rename…</Item>
+    <Item onSelect={() => (naming = { folder: f, initial: f.name })}>Rename…</Item>
     <Item onSelect={() => moveDialog?.start({ folder: f })}>Move to…</Item>
     <Item variant="destructive" onSelect={() => removeFolder(f)}>Delete</Item>
   {/if}
@@ -462,10 +496,10 @@
 
   {#if searching}
     <p class="text-sm text-muted-foreground" role="status">
-      {#if more}
-        The best {shownTracks.length} Tracks in the whole Library. Type more to narrow it down.
-      {:else}
-        {shownTracks.length === 1 ? "1 Track" : `${shownTracks.length} Tracks`} found in the whole Library.
+      {#if results?.more}
+        Showing the best {shownTracks.length} — type more to narrow it down.
+      {:else if found}
+        {found} found in the whole Library.
       {/if}
     </p>
   {:else}
@@ -477,7 +511,7 @@
         {onOpenFolder}
       />
       {#if organise}
-        <Button size="sm" variant="outline" onclick={() => nameDialog?.start(null)}>
+        <Button size="sm" variant="outline" onclick={newFolder}>
           <FolderPlusIcon />
           New folder
         </Button>
@@ -493,10 +527,10 @@
     <UploadList {uploads} />
   {/if}
 
-  {#if shownFolders.length === 0 && shownTracks.length === 0}
+  {#if shownFolders.length === 0 && shownTracks.length === 0 && !naming}
     {#if searching || current}
       <p class="text-muted-foreground">
-        {searching ? "No Track matches." : folderId === null ? "No Tracks yet." : "This folder is empty."}
+        {searching ? "Nothing in the Library matches." : folderId === null ? "No Tracks yet." : "This folder is empty."}
       </p>
     {/if}
   {:else}
@@ -516,6 +550,8 @@
       folderMenu={folderActionable ? folderItems : null}
       onCopyTitle={copyTitle}
       {dropFolder}
+      bind:naming
+      onName={organise ? name : null}
     />
   {/if}
 </section>
@@ -533,6 +569,5 @@
 {/if}
 
 <EditTrackDialog bind:this={editDialog} {change} />
-<FolderNameDialog bind:this={nameDialog} {folderId} pathName={openPath} {change} />
 <MoveDialog bind:this={moveDialog} folders={allFolders} {pathName} {change} />
 <AddToPlaylistDialog bind:this={playlistDialog} {permissions} {userId} />
