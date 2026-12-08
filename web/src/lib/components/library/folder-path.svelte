@@ -1,12 +1,13 @@
 <script lang="ts">
-  // Where the open folder is: an Up button labelled with its parent's
-  // name, and the breadcrumb from the top of the Library. Alt+↑ goes up too.
+  // Where the open folder is: a small Up button, named after the folder it
+  // goes to, and the breadcrumb from the top of the Library. Alt+↑ goes up too.
   // Rows dragged onto the Up button or a breadcrumb segment move there.
-  import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import type { Folder } from "$lib/api";
   import { follow } from "$lib/navigation.svelte";
   import * as Breadcrumb from "$lib/components/ui/breadcrumb/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
+  import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { dropClass, type RowDrag } from "./row-drag.svelte";
 
   let {
@@ -31,6 +32,7 @@
 
   const parent = $derived(ancestors.at(-1) ?? null);
   const up = () => onOpenFolder(parent?.id ?? null);
+  const upLabel = $derived(`Up to ${parent?.name ?? "Library"}`);
 
   function onKey(e: KeyboardEvent) {
     if (folder && e.altKey && e.key === "ArrowUp" && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
@@ -42,23 +44,28 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="flex min-w-0 flex-wrap items-center gap-2">
+<div class="flex min-w-0 items-center gap-1">
   {#if folder}
-    <!-- The name says where Up goes, and holds the text shown. -->
-    <Button
-      {...dropTarget(parent?.id ?? null, "up")}
-      class={dropClass}
-      size="sm"
-      variant="outline"
-      href={folderHref(parent?.id ?? null)}
-      onclick={(e: MouseEvent) => follow(e, up)}
-      title="Up (Alt+↑)"
-      aria-label="Up to {parent?.name ?? 'Library'}"
-      aria-keyshortcuts="Alt+ArrowUp"
-    >
-      <ArrowUpIcon />
-      {parent?.name ?? "Library"}
-    </Button>
+    <Tooltip.Root>
+      <Tooltip.Trigger>
+        {#snippet child({ props })}
+          <Button
+            {...props}
+            {...dropTarget(parent?.id ?? null, "up")}
+            class="text-muted-foreground {dropClass}"
+            size="icon-sm"
+            variant="ghost"
+            href={folderHref(parent?.id ?? null)}
+            onclick={(e: MouseEvent) => follow(e, up)}
+            aria-label={upLabel}
+            aria-keyshortcuts="Alt+ArrowUp"
+          >
+            <ArrowLeftIcon />
+          </Button>
+        {/snippet}
+      </Tooltip.Trigger>
+      <Tooltip.Content>{upLabel} (Alt+↑)</Tooltip.Content>
+    </Tooltip.Root>
   {/if}
   <Breadcrumb.Root>
     <Breadcrumb.List>

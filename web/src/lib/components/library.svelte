@@ -7,6 +7,7 @@
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
   import ListChecksIcon from "@lucide/svelte/icons/list-checks";
   import SearchIcon from "@lucide/svelte/icons/search";
+  import UploadIcon from "@lucide/svelte/icons/upload";
   import { untrack } from "svelte";
   import { MediaQuery, SvelteMap } from "svelte/reactivity";
   import { toast } from "svelte-sonner";
@@ -48,7 +49,7 @@
   import { itemKey, prune, split, undoMoves, type Item, type Move } from "./library/selection";
   import type { FolderItem, Row, TrackItem } from "./library/sort";
   import Table, { type Naming } from "./library/table.svelte";
-  import UploadCard from "./library/upload-card.svelte";
+  import UploadDialog from "./library/upload-dialog.svelte";
   import DropOverlay from "./library/drop-overlay.svelte";
   import UploadList from "./library/upload-list.svelte";
   import { uploads, type UploadTarget } from "$lib/uploads.svelte";
@@ -287,6 +288,9 @@
     mayCreateFolders: organise,
   });
 
+  /** Whether the Upload dialog is open. */
+  let uploadOpen = $state(false);
+
   /** The folder row files dragged from the desktop would go into. */
   let dropFolder = $state<number | null>(null);
 
@@ -416,8 +420,16 @@
   /** Renames f, or creates a folder in the open one for null. */
   async function name(f: Folder | null, to: string): Promise<{ id: number } | { error: string }> {
     if (f && to === f.name) return { id: f.id };
+    return saveFolder(() => (f ? editFolder(f.id, { name: to }) : createFolder(to, folderId)));
+  }
+
+  /** Creates a folder named to in parent, as Move to… does. */
+  const createIn = (to: string, parent: number | null) => saveFolder(() => createFolder(to, parent));
+
+  /** Saves a folder, then loads the Library afresh so every list holds it. */
+  async function saveFolder(save: () => Promise<Folder>): Promise<{ id: number } | { error: string }> {
     try {
-      const saved = f ? await editFolder(f.id, { name: to }) : await createFolder(to, folderId);
+      const saved = await save();
       await refresh();
       return { id: saved.id };
     } catch (e) {
@@ -595,44 +607,22 @@
 {/snippet}
 
 <section class="grid gap-4">
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <h1 class="text-xl font-semibold">Library</h1>
-    <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-      {#if selectable}
-        <Button
-          size="sm"
-          variant={selecting ? "secondary" : "outline"}
-          aria-pressed={selecting}
-          onclick={() => (selecting ? stopSelecting() : (selecting = true))}
-        >
-          <ListChecksIcon />
-          Select
-        </Button>
+  {#if searching}
+    <p class="text-sm text-muted-foreground" role="status">
+      {#if results?.more}
+        Showing the best {shownTracks.length} — type more to narrow it down.
+      {:else if found}
+        {found} found in the whole Library.
       {/if}
-      <label class="relative w-full sm:w-72">
-        <span class="sr-only">Search the Library</span>
-        <SearchIcon class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input class="pl-8" type="search" placeholder="Search title, artist, album"
-          value={query}
-          oninput={(e) => onSearch(e.currentTarget.value, false)}
-          onkeydown={(e) => e.key === "Enter" && commitSearch()}
-          onblur={commitSearch}
-        />
-      </label>
-    </div>
-  </div>
-
-  {#if selecting}
-    <div class="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm" role="toolbar" aria-label="Selection">
-      <span class="mr-auto" role="status">{picked.size} selected</span>
-      {#if organise}
-        <Button size="sm" variant="outline" disabled={picked.size === 0} onclick={moveSelection}>Move to…</Button>
-      {/if}
-      <Button size="sm" variant="destructive" disabled={picked.size === 0} onclick={() => askDelete(split(picked.values()))}>
-        Delete
-      </Button>
-      <Button size="sm" variant="ghost" disabled={picked.size === 0} onclick={() => picked.clear()}>Clear</Button>
-    </div>
+    </p>
+  {:else}
+    <FolderPath
+      folder={current?.folder ?? null}
+      ancestors={current?.ancestors ?? []}
+      {folderHref}
+      onOpenFolder={openFolder}
+      {drag}
+    />
   {/if}
 
   {#if offered.length > 0 && instances.list && !connected}
@@ -654,39 +644,60 @@
     <p class="text-sm text-destructive" role="alert">{error}</p>
   {/if}
 
-  {#if searching}
-    <p class="text-sm text-muted-foreground" role="status">
-      {#if results?.more}
-        Showing the best {shownTracks.length} — type more to narrow it down.
-      {:else if found}
-        {found} found in the whole Library.
-      {/if}
-    </p>
-  {:else}
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <FolderPath
-        folder={current?.folder ?? null}
-        ancestors={current?.ancestors ?? []}
-        {folderHref}
-        onOpenFolder={openFolder}
-        {drag}
-      />
-      {#if organise}
-        <Button size="sm" variant="outline" onclick={newFolder}>
-          <FolderPlusIcon />
-          New folder
-        </Button>
-      {/if}
-    </div>
-
-    {#if can("library.add")}
-      <UploadCard folderName={openName} onFiles={(files) => uploads.addFiles(files, uploadTarget(folderId))} />
-    {/if}
-  {/if}
-
   {#if uploads.items.length > 0}
     <UploadList {uploads} />
   {/if}
+
+  {#if selecting}
+    <div class="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm" role="toolbar" aria-label="Selection">
+      <span class="mr-auto" role="status">{picked.size} selected</span>
+      {#if organise}
+        <Button size="sm" variant="outline" disabled={picked.size === 0} onclick={moveSelection}>Move to…</Button>
+      {/if}
+      <Button size="sm" variant="destructive" disabled={picked.size === 0} onclick={() => askDelete(split(picked.values()))}>
+        Delete
+      </Button>
+      <Button size="sm" variant="ghost" disabled={picked.size === 0} onclick={() => picked.clear()}>Clear</Button>
+    </div>
+  {/if}
+
+  <!-- One row of controls right above the table, all one height. -->
+  <div class="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Library">
+    {#if selectable}
+      <Button
+        size="sm"
+        variant={selecting ? "secondary" : "outline"}
+        aria-pressed={selecting}
+        onclick={() => (selecting ? stopSelecting() : (selecting = true))}
+      >
+        <ListChecksIcon />
+        Select
+      </Button>
+    {/if}
+    {#if organise}
+      <!-- New folders go into the open folder, which search results hide. -->
+      <Button size="sm" variant="outline" disabled={searching} onclick={newFolder}>
+        <FolderPlusIcon />
+        New folder
+      </Button>
+    {/if}
+    {#if can("library.add")}
+      <Button size="sm" variant="outline" onclick={() => (uploadOpen = true)}>
+        <UploadIcon />
+        Upload
+      </Button>
+    {/if}
+    <label class="relative min-w-48 flex-1">
+      <span class="sr-only">Search the Library</span>
+      <SearchIcon class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input class="h-8 pl-8" type="search" placeholder="Search title, artist, album"
+        value={query}
+        oninput={(e) => onSearch(e.currentTarget.value, false)}
+        onkeydown={(e) => e.key === "Enter" && commitSearch()}
+        onblur={commitSearch}
+      />
+    </label>
+  </div>
 
   {#if shownFolders.length === 0 && shownTracks.length === 0 && !naming}
     {#if searching || current}
@@ -724,11 +735,17 @@
 </section>
 
 {#if can("library.add")}
+  <UploadDialog
+    bind:open={uploadOpen}
+    folderName={openName}
+    onFiles={(files) => uploads.addFiles(files, uploadTarget(folderId))}
+  />
   <DropOverlay
     {folderId}
     folderName={folderLabel}
     bind:rowFolder={dropFolder}
     onDrop={(entries, files, into) => {
+      uploadOpen = false;
       if (entries.length) void uploads.addEntries(entries, uploadTarget(into));
       else uploads.addFiles(files, uploadTarget(into));
     }}
@@ -736,6 +753,6 @@
 {/if}
 
 <EditTrackDialog bind:this={editDialog} {change} />
-<MoveDialog bind:this={moveDialog} folders={allFolders} {pathName} {move} />
+<MoveDialog bind:this={moveDialog} folders={allFolders} {pathName} {move} onCreateFolder={createIn} />
 <DeleteDialog bind:this={deleteDialog} onDeleted={deleted} />
 <AddToPlaylistDialog bind:this={playlistDialog} {permissions} {userId} />

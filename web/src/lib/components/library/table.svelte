@@ -621,7 +621,8 @@
 {/snippet}
 
 <div class="overflow-x-auto" data-library-table>
-  <table class={["w-full text-sm", widths && "table-fixed"]}>
+  <!-- Room at both ends of each row, so its first and last controls clear the edges. -->
+  <table class={["w-full text-sm [&_tr>:first-child]:pl-2 [&_tr>:last-child]:pr-2", widths && "table-fixed"]}>
     {#if widths}
       <colgroup>
         {#each widths as w, k (k)}
