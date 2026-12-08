@@ -64,6 +64,11 @@ type Options struct {
 	// Instance with that ID after its command returned, for link
 	// commands that take longer than LinkWait. Without it they wait.
 	Later func(ctx context.Context, instanceID int64, m voice.Message, text string)
+	// Whisper, if set, sends text privately to the sender to on the
+	// Instance with that ID, whatever the sender wrote in: !reset in the
+	// channel sends its link this way. Without it, !reset works only in
+	// a private message.
+	Whisper func(ctx context.Context, instanceID int64, to voice.Speaker, text string) error
 	// LinkWait is how long a link command waits for its answer before
 	// it says that the answer comes later; DefaultLinkWait if 0.
 	LinkWait time.Duration
@@ -301,14 +306,16 @@ const resetLinkLifetime = time.Hour
 
 // reset sends the User the sender's Voice identity is linked to a
 // one-time link to reset their password. The link signs in as the User,
-// so it is only ever sent privately.
+// so it is only ever sent privately: asked in the channel, it goes to the
+// sender in a private message.
 func (r *Router) reset(c Call) string {
 	prefix := c.Prefix()
 	if c.User == nil {
 		return fmt.Sprintf("This Voice identity isn't linked to a User. Link it first with %slink and a code from the web UI, or ask an Admin for a reset link.", prefix)
 	}
-	if !c.Message.Private {
-		return fmt.Sprintf("Send %sreset to me in a private message: a reset link must not be posted where others can read it.", prefix)
+	askPrivately := fmt.Sprintf("Send %sreset to me in a private message: a reset link must not be posted where others can read it.", prefix)
+	if !c.Message.Private && r.o.Whisper == nil {
+		return askPrivately
 	}
 	if r.o.PublicURL == "" {
 		return "This Host has no web address set, so it can't build a reset link. Ask an Admin for one."
@@ -319,7 +326,16 @@ func (r *Router) reset(c Call) string {
 		r.log.Error("chat: issue password reset", "err", err)
 		return internalErrorReply
 	}
-	r.log.Info("password reset link sent in chat", "user_id", c.User.ID)
-	return fmt.Sprintf("Open this link within an hour to choose a new password for %s: %s/reset-password#%s",
+	link := fmt.Sprintf("Open this link within an hour to choose a new password for %s: %s/reset-password#%s",
 		c.User.Username, r.o.PublicURL, token)
+	if c.Message.Private {
+		r.log.Info("password reset link sent in chat", "user_id", c.User.ID)
+		return link
+	}
+	if err := r.o.Whisper(c.Ctx, c.Instance.ID, c.Message.From, link); err != nil {
+		r.log.Warn("chat: send password reset link privately", "user_id", c.User.ID, "err", err)
+		return "I couldn't send you a private message. " + askPrivately
+	}
+	r.log.Info("password reset link sent in chat", "user_id", c.User.ID)
+	return "I've sent you the reset link in a private message."
 }

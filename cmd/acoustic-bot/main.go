@@ -214,6 +214,9 @@ func serve() error {
 				log.Warn("couldn't answer in chat", "instance", id, "err", err)
 			}
 		},
+		Whisper: func(ctx context.Context, id int64, to voice.Speaker, text string) error {
+			return instances.Reply(ctx, id, voice.Message{From: to, Private: true}, text)
+		},
 	})
 	if err := resumeInstances(ctx, db, instances); err != nil {
 		return err

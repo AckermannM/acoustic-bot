@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,34 @@ func TestResetSendsALinkedUserAResetLinkPrivately(t *testing.T) {
 	}
 }
 
-func TestResetInTheChannelSendsNoLink(t *testing.T) {
+// whispers records the private messages a Router sends on its own.
+type whispers struct {
+	to   []voice.Speaker
+	text []string
+}
+
+func (w *whispers) send(_ context.Context, _ int64, to voice.Speaker, text string) error {
+	w.to, w.text = append(w.to, to), append(w.text, text)
+	return nil
+}
+
+func TestResetInTheChannelSendsTheLinkPrivatelyToTheSender(t *testing.T) {
+	b := newBot(t, "!")
+	var w whispers
+	b.r = chat.New(chat.Options{Store: b.db, SourceURL: sourceURL, PublicURL: publicURL, Whisper: w.send, Now: func() time.Time { return now }})
+	b.link(aliceTS)
+
+	got := b.r.Handle(t.Context(), b.in.ID, voice.Message{Text: "!reset", From: aliceTS})
+
+	if strings.Contains(got, publicURL) || !strings.Contains(got, "private message") {
+		t.Errorf("!reset in the channel = %q, want no link and a word that it went privately", got)
+	}
+	if len(w.to) != 1 || w.to[0].ID != aliceTS.ID || !strings.Contains(w.text[0], publicURL+"/reset-password#") {
+		t.Errorf("private messages = %+v %q, want the link to Alice alone", w.to, w.text)
+	}
+}
+
+func TestResetInTheChannelWithoutPrivateMessagesSendsNoLink(t *testing.T) {
 	b := newBot(t, "!")
 	b.withPublicURL(publicURL)
 	b.link(aliceTS)
