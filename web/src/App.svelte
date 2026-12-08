@@ -235,11 +235,7 @@
               onFolderGone={folderGone}
             />
           {:else}
-            <Instances
-              {instances}
-              permissions={session.permissions}
-              userId={session.user.id}
-            />
+            <Instances {instances} permissions={session.permissions} />
           {/if}
         </div>
       </main>

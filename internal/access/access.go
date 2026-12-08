@@ -33,11 +33,11 @@ const (
 	PlaylistsDeleteOwn Permission = "playlists.delete.own"
 	PlaylistsDeleteAny Permission = "playlists.delete.any"
 
+	// PlaybackControl runs the bot: play, pause, stop, skip, seek, repeat,
+	// volume, and every Queue change, whoever added the item. Queueing
+	// starts playback while nothing plays, so no lesser Permission may
+	// queue.
 	PlaybackControl Permission = "playback.control" // ⓘ
-	QueueAdd        Permission = "queue.add"        // ⓘ
-	QueueAddFront   Permission = "queue.add_front"  // ⓘ
-	QueueManageOwn  Permission = "queue.manage.own" // ⓘ
-	QueueManageAny  Permission = "queue.manage.any" // ⓘ
 	PlaySound       Permission = "sounds.play"      // ⓘ
 
 	ManageSounds Permission = "sounds.manage"
@@ -57,7 +57,7 @@ var catalogue = []Permission{
 	LibraryView, LibraryAdd, LibraryEditOwn, LibraryEditAny, LibraryDeleteOwn, LibraryDeleteAny, LibraryFolders,
 	StreamFromLinks, DownloadToLibrary,
 	PlaylistsCreate, PlaylistsEditOwn, PlaylistsEditAny, PlaylistsDeleteOwn, PlaylistsDeleteAny,
-	PlaybackControl, QueueAdd, QueueAddFront, QueueManageOwn, QueueManageAny, PlaySound,
+	PlaybackControl, PlaySound,
 	ManageSounds,
 	InstanceConnect, InstanceSettings,
 	ManageInstances, ManageUsers, ManageRoles, EditHostSettings, PairEgress,
@@ -68,7 +68,7 @@ var catalogue = []Permission{
 // Instance-scoped Grant confers.
 var instanceLevel = map[Permission]bool{
 	StreamFromLinks: true,
-	PlaybackControl: true, QueueAdd: true, QueueAddFront: true, QueueManageOwn: true, QueueManageAny: true, PlaySound: true,
+	PlaybackControl: true, PlaySound: true,
 	InstanceConnect: true, InstanceSettings: true,
 }
 

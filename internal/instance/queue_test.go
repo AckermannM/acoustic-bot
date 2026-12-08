@@ -134,7 +134,7 @@ func TestNextSkipsToTheNextQueueItem(t *testing.T) {
 	})
 }
 
-func TestQueueItemsAreReorderedAndRemovedOnlyByWhoMay(t *testing.T) {
+func TestQueueItemsAreReorderedAndRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
 		m.Connect(7, cfg)
@@ -149,38 +149,27 @@ func TestQueueItemsAreReorderedAndRemovedOnlyByWhoMay(t *testing.T) {
 		for _, it := range m.Status(7).Queue {
 			ids = append(ids, it.ID)
 		}
-		own := func(user int64) func(instance.QueueItem) bool {
-			return func(it instance.QueueItem) bool { return it.AddedBy == user }
-		}
 
-		if err := m.RemoveFromQueue(7, ids[1], own(10)); !errors.Is(err, instance.ErrNotAllowed) {
-			t.Errorf("removing another's item = %v, want ErrNotAllowed", err)
-		}
-		// Moving one's own item past another's would jump the Queue.
-		if err := m.MoveInQueue(7, ids[2], 1, own(10)); !errors.Is(err, instance.ErrNotAllowed) {
-			t.Errorf("moving past another's item = %v, want ErrNotAllowed", err)
-		}
-		anyItem := func(instance.QueueItem) bool { return true }
-		if err := m.MoveInQueue(7, ids[2], 1, anyItem); err != nil {
+		if err := m.MoveInQueue(7, ids[2], 1); err != nil {
 			t.Fatal(err)
 		}
 		if got := queued(m, 7); !equal(got, []int64{4, 2, 3}) {
 			t.Errorf("after moving to 1: queue = %v, want [4 2 3]", got)
 		}
-		// Among one's own items, reordering is free.
-		if err := m.MoveInQueue(7, ids[0], 1, own(10)); err != nil {
+		// A position past the end means the end.
+		if err := m.MoveInQueue(7, ids[0], 9); err != nil {
 			t.Fatal(err)
 		}
-		if got := queued(m, 7); !equal(got, []int64{2, 4, 3}) {
-			t.Errorf("after reordering own items: queue = %v, want [2 4 3]", got)
+		if got := queued(m, 7); !equal(got, []int64{4, 3, 2}) {
+			t.Errorf("after moving past the end: queue = %v, want [4 3 2]", got)
 		}
-		if err := m.RemoveFromQueue(7, ids[1], own(20)); err != nil {
+		if err := m.RemoveFromQueue(7, ids[1]); err != nil {
 			t.Fatal(err)
 		}
-		if got := queued(m, 7); !equal(got, []int64{2, 4}) {
-			t.Errorf("after remove: queue = %v, want [2 4]", got)
+		if got := queued(m, 7); !equal(got, []int64{4, 2}) {
+			t.Errorf("after remove: queue = %v, want [4 2]", got)
 		}
-		if err := m.RemoveFromQueue(7, 9999, own(10)); !errors.Is(err, instance.ErrNoSuchItem) {
+		if err := m.RemoveFromQueue(7, 9999); !errors.Is(err, instance.ErrNoSuchItem) {
 			t.Errorf("removing a missing item = %v, want ErrNoSuchItem", err)
 		}
 	})

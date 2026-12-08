@@ -139,17 +139,18 @@ func TestAUserManagerCreatesUsersWhoCanSignIn(t *testing.T) {
 
 func TestRolesAreCreatedEditedAndDeletedButShippedOnesStay(t *testing.T) {
 	h := newHost(t)
-	res := h.owner.do(http.MethodPost, "/api/v1/roles", `{"name":"Moderator","permissions":["queue.manage.any","playback.control"]}`)
+	res := h.owner.do(http.MethodPost, "/api/v1/roles", `{"name":"Moderator","permissions":["sounds.manage","playback.control"]}`)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("create Role: status = %d, body %s", res.Code, res.Body)
 	}
 	mod := decodeAs[roleBody](t, res)
-	if mod.Shipped || !slices.Equal(mod.Permissions, []string{"playback.control", "queue.manage.any"}) {
+	if mod.Shipped || !slices.Equal(mod.Permissions, []string{"playback.control", "sounds.manage"}) {
 		t.Errorf("created Role = %+v", mod)
 	}
 
 	for name, body := range map[string]string{
 		"unknown Permission": `{"name":"X","permissions":["fly"]}`,
+		"a Queue Permission": `{"name":"X","permissions":["queue.add"]}`,
 		"no name":            `{"name":" ","permissions":[]}`,
 	} {
 		if res := h.owner.do(http.MethodPost, "/api/v1/roles", body); res.Code != http.StatusBadRequest {
@@ -161,11 +162,11 @@ func TestRolesAreCreatedEditedAndDeletedButShippedOnesStay(t *testing.T) {
 	}
 
 	path := fmt.Sprintf("/api/v1/roles/%d", mod.ID)
-	res = h.owner.do(http.MethodPatch, path, `{"name":"Mod","permissions":["queue.add"]}`)
+	res = h.owner.do(http.MethodPatch, path, `{"name":"Mod","permissions":["sounds.play"]}`)
 	if res.Code != http.StatusOK {
 		t.Fatalf("edit Role: status = %d, body %s", res.Code, res.Body)
 	}
-	if got := decodeAs[roleBody](t, res); got.Name != "Mod" || !slices.Equal(got.Permissions, []string{"queue.add"}) {
+	if got := decodeAs[roleBody](t, res); got.Name != "Mod" || !slices.Equal(got.Permissions, []string{"sounds.play"}) {
 		t.Errorf("edited Role = %+v", got)
 	}
 	if res := h.owner.do(http.MethodDelete, path, ""); res.Code != http.StatusNoContent {
@@ -198,7 +199,7 @@ func TestAHostWideGrantGivesAUserTheRolesPermissions(t *testing.T) {
 	}
 
 	g := h.grant(toUser(h.role("Listener"), bobUser))
-	want := []string{"library.view", "links.stream", "queue.add", "queue.manage.own", "sounds.play", "companion.authorise"}
+	want := []string{"library.view", "links.stream", "sounds.play", "companion.authorise"}
 	if got := hostPermissions(t, bob); !slices.Equal(got, want) {
 		t.Errorf("bob as Listener holds %v, want %v", got, want)
 	}
@@ -238,8 +239,7 @@ func TestAnInstanceGrantConfersOnlyInstanceLevelPermissionsThere(t *testing.T) {
 	}](t, res) {
 		perms[in.ID] = in.Permissions
 	}
-	want := []string{"links.stream", "playback.control", "queue.add", "queue.add_front", "queue.manage.own",
-		"queue.manage.any", "sounds.play", "instance.connect", "instance.settings"}
+	want := []string{"links.stream", "playback.control", "sounds.play", "instance.connect", "instance.settings"}
 	if !slices.Equal(perms[lounge.ID], want) {
 		t.Errorf("bob's Permissions on the Lounge = %v, want %v", perms[lounge.ID], want)
 	}

@@ -28,11 +28,11 @@ func TestAFreshHostHasTheFourShippedRoles(t *testing.T) {
 		"Curator": {
 			access.LibraryView, access.LibraryAdd, access.LibraryEditOwn, access.LibraryDeleteOwn,
 			access.PlaylistsCreate, access.PlaylistsEditOwn, access.PlaylistsDeleteOwn,
-			access.PlaybackControl, access.QueueAdd, access.QueueAddFront, access.QueueManageOwn, access.QueueManageAny, access.PlaySound,
+			access.PlaybackControl, access.PlaySound,
 			access.InstanceConnect, access.StreamFromLinks, access.DownloadToLibrary, access.ManageSounds, access.AuthoriseCompanion,
 		},
 		"Listener": {
-			access.LibraryView, access.QueueAdd, access.QueueManageOwn, access.PlaySound,
+			access.LibraryView, access.PlaySound,
 			access.StreamFromLinks, access.AuthoriseCompanion,
 		},
 		"Guest": {},
@@ -79,7 +79,7 @@ func TestACustomRoleCanBeCreatedEditedAndDeleted(t *testing.T) {
 	ctx := t.Context()
 	s := openStore(t)
 
-	r, err := s.CreateRole(ctx, "Moderator", []access.Permission{access.QueueManageAny, access.PlaybackControl}, now)
+	r, err := s.CreateRole(ctx, "Moderator", []access.Permission{access.ManageSounds, access.PlaybackControl}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +92,11 @@ func TestACustomRoleCanBeCreatedEditedAndDeleted(t *testing.T) {
 	if _, err := s.UpdateRole(ctx, r.ID, "curator", nil); !errors.Is(err, store.ErrRoleNameTaken) {
 		t.Errorf("renaming to an existing Role's name: err = %v, want ErrRoleNameTaken", err)
 	}
-	if _, err := s.UpdateRole(ctx, r.ID, "Mod", []access.Permission{access.QueueAdd}); err != nil {
+	if _, err := s.UpdateRole(ctx, r.ID, "Mod", []access.Permission{access.PlaySound}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Role(ctx, r.ID)
-	if err != nil || got.Name != "Mod" || !slices.Equal(got.Permissions, []access.Permission{access.QueueAdd}) {
+	if err != nil || got.Name != "Mod" || !slices.Equal(got.Permissions, []access.Permission{access.PlaySound}) {
 		t.Errorf("Role after edit = %+v, %v", got, err)
 	}
 	if err := s.DeleteRole(ctx, r.ID); err != nil {

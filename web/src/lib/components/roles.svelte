@@ -61,10 +61,6 @@
       title: "Playback",
       perms: [
         ["playback.control", "Control"],
-        ["queue.add", "Add to Queue"],
-        ["queue.add_front", "Add to front of Queue"],
-        ["queue.manage.own", "Manage own Queue items"],
-        ["queue.manage.any", "Manage any Queue items"],
         ["sounds.play", "Play a Sound"],
       ],
     },

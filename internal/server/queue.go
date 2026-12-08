@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -103,19 +102,9 @@ func (a *api) addToQueue(w http.ResponseWriter, r *http.Request, c *caller, fron
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 
-// mayManage says which Queue items the caller may reorder and remove on
-// in: every item with manage Queue any, their own with manage Queue own.
-func mayManage(c *caller, in store.Instance) func(instance.QueueItem) bool {
-	perms := c.on(in)
-	return func(it instance.QueueItem) bool {
-		return perms.Has(access.QueueManageAny) ||
-			(perms.Has(access.QueueManageOwn) && it.AddedBy != 0 && it.AddedBy == c.user.ID)
-	}
-}
-
 func (a *api) removeFromQueue(w http.ResponseWriter, r *http.Request, c *caller) {
 	a.editQueue(w, r, c, func(in store.Instance, item int64) error {
-		return a.o.Instances.RemoveFromQueue(in.ID, item, mayManage(c, in))
+		return a.o.Instances.RemoveFromQueue(in.ID, item)
 	})
 }
 
@@ -134,7 +123,7 @@ func (a *api) moveInQueue(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	a.editQueue(w, r, c, func(in store.Instance, item int64) error {
-		return a.o.Instances.MoveInQueue(in.ID, item, req.Position, mayManage(c, in))
+		return a.o.Instances.MoveInQueue(in.ID, item, req.Position)
 	})
 }
 
@@ -155,8 +144,6 @@ func (a *api) editQueue(w http.ResponseWriter, r *http.Request, c *caller, edit 
 		notConnected(w)
 	case errors.Is(err, instance.ErrNoSuchItem):
 		writeError(w, http.StatusNotFound, "No such item in the Queue.")
-	case errors.Is(err, instance.ErrNotAllowed):
-		writeError(w, http.StatusForbidden, "You may change only the Queue items you added, and not move them past other people's.")
 	case err != nil:
 		internalError(w, r, "change the Queue", err)
 	default:

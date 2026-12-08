@@ -21,24 +21,15 @@
     type Instance,
     type InstanceState,
     type PlayingTrack,
-    type QueueItem,
   } from "$lib/api";
 
   import { stateDot, type Instances } from "$lib/instances.svelte";
 
-  let {
-    instances,
-    permissions,
-    userId,
-  }: { instances: Instances; permissions: string[]; userId: number } = $props();
+  let { instances, permissions }: { instances: Instances; permissions: string[] } = $props();
   // Host-wide Permissions, and those on one Instance, where Grants for that
   // Instance count too.
   const can = (p: string) => permissions.includes(p);
   const canOn = (i: Instance, p: string) => i.permissions.includes(p);
-  // Whether the User may reorder and remove a Queue item. With manage Queue
-  // own, an item moves only past others the User may manage.
-  const mayManage = (i: Instance, it: QueueItem) =>
-    canOn(i, "queue.manage.any") || (canOn(i, "queue.manage.own") && it.addedBy === userId);
 
   let error = $state<string | null>(null);
   let editing = $state<number | null>(null);
@@ -207,12 +198,12 @@
                         {trackName(it.track)}
                         <span class="text-muted-foreground">· {it.by}</span>
                       </span>
-                      {#if mayManage(i, it)}
+                      {#if canOn(i, "playback.control")}
                         <Button
                           size="icon-sm"
                           variant="ghost"
                           aria-label="Move up"
-                          disabled={n === 0 || !mayManage(i, i.status.queue[n - 1])}
+                          disabled={n === 0}
                           onclick={() => update(() => moveInQueue(i.id, it.id, n))}
                         >
                           <ChevronUpIcon />
@@ -221,8 +212,7 @@
                           size="icon-sm"
                           variant="ghost"
                           aria-label="Move down"
-                          disabled={n === i.status.queue.length - 1 ||
-                            !mayManage(i, i.status.queue[n + 1])}
+                          disabled={n === i.status.queue.length - 1}
                           onclick={() => update(() => moveInQueue(i.id, it.id, n + 2))}
                         >
                           <ChevronDownIcon />
