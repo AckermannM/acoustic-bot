@@ -360,3 +360,34 @@ func TestTheDescriptionShowsTheTrackPlayingAfterPreviousEndsAPause(t *testing.T)
 		}
 	})
 }
+
+func TestATrackPreviousReplaysKeepsItsOriginalAdderWhenItReturnsToTheQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "a"), 10), false)
+		mustEnqueue(t, m, 7, item(tr(2, "b"), 20), false)
+		mustEnqueue(t, m, 7, item(tr(3, "c"), 30), false)
+		for range 2 {
+			if err := m.Next(7); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Back to 2, then back past it to 1: 2, which previous replayed,
+		// returns to the Queue still added by 20.
+		for range 2 {
+			if err := m.Previous(7, 99, "dj"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		q := m.Status(7).Queue
+		if got := playing(m, 7); got != 1 || !equal(queued(m, 7), []int64{2, 3}) {
+			t.Fatalf("playing %d, queue %v; want 1, [2 3]", got, queued(m, 7))
+		}
+		if q[0].AddedBy != 20 || q[1].AddedBy != 30 {
+			t.Errorf("queue = %+v, want 2 added by 20 and 3 by 30", q)
+		}
+	})
+}

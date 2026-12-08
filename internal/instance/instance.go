@@ -438,8 +438,10 @@ func (m *Manager) Previous(id, addedBy int64, by string) error {
 	if len(hist) == 0 {
 		return ErrNothingBefore
 	}
+	// The Track it goes back to keeps the Queue item it came with, so
+	// that it returns to the Queue as that item if it is left in turn.
 	back := hist[len(hist)-1]
-	if err := r.playLocked(playing{Track: back}, true); err != nil {
+	if err := r.playLocked(back, true); err != nil {
 		return err
 	}
 	r.history = hist[:len(hist)-1]
@@ -892,9 +894,10 @@ type run struct {
 	// playlist is the Playlist that plays whenever the Queue is empty, if
 	// any.
 	playlist *activePlaylist
-	// history holds the Tracks that started, the latest last, but for
-	// those started by Previous and loops. It lasts while the run does.
-	history []Track
+	// history is the play history: the Tracks that started, the latest
+	// last, each with the Queue item it came from, if any, but for those
+	// started by Previous and loops. It lasts while the run does.
+	history []playing
 	// started is set once the run has connected and played its startup
 	// source.
 	started bool
@@ -1058,14 +1061,16 @@ func (r *run) startItemLocked(it QueueItem) error {
 	return r.recordLocked(playing{Track: it.Track, item: &it})
 }
 
-// recordLocked plays p and adds it to the play history, which keeps the
-// latest historyMax Tracks. r.mu is held.
+// recordLocked plays p and adds it, with the Queue item it came from, to
+// the play history, which keeps the latest historyMax Tracks. r.mu is
+// held.
 func (r *run) recordLocked(p playing) error {
-	p.recorded = true
-	if err := r.playLocked(p, true); err != nil {
+	rec := p
+	rec.recorded = true
+	if err := r.playLocked(rec, true); err != nil {
 		return err
 	}
-	r.history = append(r.history, p.Track)
+	r.history = append(r.history, p)
 	if n := len(r.history) - historyMax; n > 0 {
 		r.history = slices.Delete(r.history, 0, n)
 	}
