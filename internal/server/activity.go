@@ -1,8 +1,6 @@
 package server
 
 import (
-	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -87,34 +85,4 @@ func (a *api) listActivity(w http.ResponseWriter, r *http.Request, _ *caller) {
 		out.Entries = append(out.Entries, info)
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// retentionInfo is how many days the activity log keeps entries.
-type retentionInfo struct {
-	Days int `json:"days"`
-}
-
-// setActivityRetention sets how long the activity log keeps entries, and
-// drops those older at once.
-func (a *api) setActivityRetention(w http.ResponseWriter, r *http.Request, c *caller) {
-	var body retentionInfo
-	if !readJSON(w, r, &body, "Send a JSON object with days.") {
-		return
-	}
-	err := a.o.Store.SetActivityRetention(r.Context(), body.Days)
-	if errors.Is(err, store.ErrRetentionOutOfRange) {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("The activity log keeps entries %d to %d days.",
-			activity.MinRetentionDays, activity.MaxRetentionDays))
-		return
-	}
-	if err != nil {
-		internalError(w, r, "set activity retention", err)
-		return
-	}
-	slog.InfoContext(r.Context(), "activity retention set", "days", body.Days, "by", c.user.ID)
-	if err := a.o.Store.PruneActivity(r.Context(), time.Now()); err != nil {
-		internalError(w, r, "prune activity", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, body)
 }

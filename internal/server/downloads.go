@@ -193,39 +193,6 @@ func (a *api) refreshPlaylist(w http.ResponseWriter, r *http.Request, c *caller)
 	writeJSON(w, http.StatusOK, refreshedPlaylist{playlistInfo: newPlaylistInfo(p), Added: res.Added, Failed: res.Failed})
 }
 
-// linkSettings are the Host settings for saving links.
-type linkSettings struct {
-	// PlaylistMax is how many items of a playlist link are saved.
-	PlaylistMax int `json:"playlistMax"`
-}
-
-func (a *api) getLinkSettings(w http.ResponseWriter, r *http.Request, _ *caller) {
-	n, err := a.o.Store.LinkPlaylistMax(r.Context())
-	if err != nil {
-		internalError(w, r, "look up the playlist cap", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, linkSettings{PlaylistMax: n})
-}
-
-func (a *api) putLinkSettings(w http.ResponseWriter, r *http.Request, c *caller) {
-	var s linkSettings
-	if !readJSON(w, r, &s, "Send a JSON object with playlistMax.") {
-		return
-	}
-	err := a.o.Store.SetLinkPlaylistMax(r.Context(), s.PlaylistMax)
-	if errors.Is(err, store.ErrBadLinkPlaylistMax) {
-		writeError(w, http.StatusBadRequest, "A playlist link saves between 1 and 5000 items.")
-		return
-	}
-	if err != nil {
-		internalError(w, r, "set the playlist cap", err)
-		return
-	}
-	slog.InfoContext(r.Context(), "playlist cap set", "playlist_max", s.PlaylistMax, "by", c.user.ID)
-	writeJSON(w, http.StatusOK, s)
-}
-
 // cookiesInfo says whether YouTube cookies are set. The cookies are never
 // shown again.
 type cookiesInfo struct {

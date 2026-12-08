@@ -837,9 +837,13 @@ export type ActivityPage = { entries: ActivityEntry[]; retentionDays: number };
 export const getActivity = (before?: number) =>
   call<ActivityPage>("GET", before === undefined ? "/activity" : `/activity?before=${before}`);
 
-/** Sets how many days the activity log keeps entries (needs Host settings). */
-export const setActivityRetention = (days: number) =>
-  call<{ days: number }>("PUT", "/activity/retention", { days });
+/** The activity log's Host settings: how many days entries are kept. */
+export type ActivitySettings = { retentionDays: number };
+
+export const getActivitySettings = () => call<ActivitySettings>("GET", "/settings/activity");
+
+/** Sets how many days the activity log keeps entries (needs Host settings); older ones go at once. */
+export const saveActivitySettings = (s: ActivitySettings) => call<ActivitySettings>("PUT", "/settings/activity", s);
 
 /** A residential Egress: yt-dlp traffic leaves through its home connection. */
 export type Egress = {

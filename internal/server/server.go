@@ -247,7 +247,7 @@ type api struct {
 // routes lists every /api/v1 endpoint with what it needs from the caller.
 // There is no other way to add one, so none can skip the check.
 func (a *api) routes() []route {
-	return []route{
+	return append([]route{
 		{"GET /api/v1/health", public, a.health},
 		{"GET /api/v1/about", public, a.about},
 		{"GET /api/v1/setup", public, a.setupStatus},
@@ -326,15 +326,11 @@ func (a *api) routes() []route {
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},
 		{"DELETE /api/v1/settings/smtp", ownerOnly, a.deleteSMTP},
 		{"POST /api/v1/settings/smtp/test", ownerOnly, a.testSMTP},
-		{"GET /api/v1/settings/stream-cache", requires(access.EditHostSettings), a.getStreamCache},
-		{"PUT /api/v1/settings/stream-cache", requires(access.EditHostSettings), a.putStreamCache},
 		{"GET /api/v1/settings/ytdlp", ownerOnly, a.getYtDlp},
 		{"PUT /api/v1/settings/ytdlp", ownerOnly, a.putYtDlp},
 		{"GET /api/v1/settings/ytdlp/cookies", ownerOnly, a.getCookies},
 		{"PUT /api/v1/settings/ytdlp/cookies", ownerOnly, a.putCookies},
 		{"DELETE /api/v1/settings/ytdlp/cookies", ownerOnly, a.deleteCookies},
-		{"GET /api/v1/settings/links", requires(access.EditHostSettings), a.getLinkSettings},
-		{"PUT /api/v1/settings/links", requires(access.EditHostSettings), a.putLinkSettings},
 
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},
@@ -355,7 +351,6 @@ func (a *api) routes() []route {
 		{"POST /api/v1/grants", requires(access.ManageRoles), a.createGrant},
 		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
 		{"GET /api/v1/activity", requires(access.ManageUsers), a.listActivity},
-		{"PUT /api/v1/activity/retention", requires(access.EditHostSettings), a.setActivityRetention},
 
 		{"GET /api/v1/egresses", signedIn, a.listEgresses},
 		{"POST /api/v1/egresses/pairings", requires(access.PairEgress), a.createEgressPairing},
@@ -371,7 +366,7 @@ func (a *api) routes() []route {
 		{"POST " + wire.PairPath, public, a.pairEgress},
 		{"GET " + wire.TunnelPath, byEgress, a.egressTunnel},
 		{"GET /api/v1/imports/sinusbot/last", signedIn, a.lastImportReport},
-	}
+	}, a.hostSettings()...)
 }
 
 func (a *api) health(w http.ResponseWriter, r *http.Request, _ *caller) {

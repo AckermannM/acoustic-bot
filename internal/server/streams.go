@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/AckermannM/acoustic-bot/internal/instance"
-	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
 // Links turns links into Streams; *streams.Streamer is one.
@@ -76,33 +75,4 @@ func (a *api) streamLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
-}
-
-func (a *api) getStreamCache(w http.ResponseWriter, r *http.Request, _ *caller) {
-	l, err := a.o.Store.StreamCacheLimits(r.Context())
-	if err != nil {
-		internalError(w, r, "look up the Stream cache's limits", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, l)
-}
-
-// putStreamCache sets how long and how much the Stream cache keeps. It
-// shrinks to them at its next pruning.
-func (a *api) putStreamCache(w http.ResponseWriter, r *http.Request, c *caller) {
-	var l store.StreamCacheLimits
-	if !readJSON(w, r, &l, "Send a JSON object with maxAgeDays and maxGB.") {
-		return
-	}
-	err := a.o.Store.SetStreamCacheLimits(r.Context(), l)
-	if errors.Is(err, store.ErrBadStreamCacheLimits) {
-		writeError(w, http.StatusBadRequest, "The Stream cache keeps audio for at least a day and up to some GB above 0.")
-		return
-	}
-	if err != nil {
-		internalError(w, r, "set the Stream cache's limits", err)
-		return
-	}
-	slog.InfoContext(r.Context(), "Stream cache limits set", "max_age_days", l.MaxAgeDays, "max_gb", l.MaxGB, "by", c.user.ID)
-	writeJSON(w, http.StatusOK, l)
 }
