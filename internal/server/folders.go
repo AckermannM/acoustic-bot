@@ -190,7 +190,7 @@ func (a *api) deleteFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
-	a.deleteLibraryItems(w, r, c, itemList{FolderIDs: []int64{id}}, false, "No such folder.")
+	a.deleteLibraryItems(w, r, c, store.Items{Folders: []int64{id}}, false, "No such folder.")
 }
 
 // subfolderInfo is a folder as its parent lists it, with the total length

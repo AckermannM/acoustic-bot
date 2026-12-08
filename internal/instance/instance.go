@@ -759,27 +759,32 @@ func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) ([]Que
 // not previous, not repeat one.
 func (m *Manager) ForgetTrack(trackID int64) {
 	for _, r := range m.allRuns() {
-		r.mu.Lock()
-		n := len(r.queue) + len(r.history)
-		r.queue = slices.DeleteFunc(slices.Clone(r.queue), func(it QueueItem) bool { return it.Track.ID == trackID })
-		r.history = slices.DeleteFunc(slices.Clone(r.history), func(p playing) bool { return p.ID == trackID })
-		changed := n != len(r.queue)+len(r.history)
-		if r.player != nil {
-			r.player.Retag(func(tag any) any {
-				p, ok := tag.(playing)
-				if !ok || p.ID != trackID {
-					return tag
-				}
-				// It is no longer in the play history.
-				p.gone, p.recorded = true, false
-				return p
-			})
-		}
-		r.mu.Unlock()
-		if changed {
+		if r.forget(trackID) {
 			m.Changed(r.id)
 		}
 	}
+}
+
+// forget removes the Track with that ID from the Queue and play history,
+// as ForgetTrack does, and reports whether either changed.
+func (r *run) forget(trackID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := len(r.queue) + len(r.history)
+	r.queue = slices.DeleteFunc(slices.Clone(r.queue), func(it QueueItem) bool { return it.Track.ID == trackID })
+	r.history = slices.DeleteFunc(slices.Clone(r.history), func(p playing) bool { return p.ID == trackID })
+	if r.player != nil {
+		r.player.Retag(func(tag any) any {
+			p, ok := tag.(playing)
+			if !ok || p.ID != trackID {
+				return tag
+			}
+			// It is no longer in the play history.
+			p.gone, p.recorded = true, false
+			return p
+		})
+	}
+	return n != len(r.queue)+len(r.history)
 }
 
 // RenameTrack gives the Track with that ID, whose metadata was edited, its
@@ -787,6 +792,17 @@ func (m *Manager) ForgetTrack(trackID int64) {
 // its play history, and announces the change. A Playlist that plays keeps
 // its Tracks as they were when it started.
 func (m *Manager) RenameTrack(trackID int64, title, artist string) {
+	for _, r := range m.allRuns() {
+		if r.rename(trackID, title, artist) {
+			m.Changed(r.id)
+		}
+	}
+}
+
+// rename gives the Track with that ID its new title and artist, as
+// RenameTrack does, and reports whether an Instance event must announce
+// it: one where the Track plays is announced by the new description.
+func (r *run) rename(trackID int64, title, artist string) bool {
 	rename := func(t *Track) bool {
 		if t.ID != trackID {
 			return false
@@ -794,41 +810,37 @@ func (m *Manager) RenameTrack(trackID int64, title, artist string) {
 		t.Title, t.Artist = title, artist
 		return true
 	}
-	for _, r := range m.allRuns() {
-		r.mu.Lock()
-		changed := false
-		q := slices.Clone(r.queue)
-		for i := range q {
-			changed = rename(&q[i].Track) || changed
-		}
-		r.queue = q
-		h := slices.Clone(r.history)
-		for i := range h {
-			var ok bool
-			h[i], ok = h[i].renamed(rename)
-			changed = ok || changed
-		}
-		r.history = h
-		plays := false
-		if r.player != nil {
-			r.player.Retag(func(tag any) any {
-				p, ok := tag.(playing)
-				if !ok {
-					return tag
-				}
-				p, plays = p.renamed(rename)
-				return p
-			})
-		}
-		if plays {
-			// The description names it.
-			r.describeLocked()
-		}
-		r.mu.Unlock()
-		if changed && !plays {
-			m.Changed(r.id)
-		}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	changed := false
+	q := slices.Clone(r.queue)
+	for i := range q {
+		changed = rename(&q[i].Track) || changed
 	}
+	r.queue = q
+	h := slices.Clone(r.history)
+	for i := range h {
+		var ok bool
+		h[i], ok = h[i].renamed(rename)
+		changed = ok || changed
+	}
+	r.history = h
+	plays := false
+	if r.player != nil {
+		r.player.Retag(func(tag any) any {
+			p, ok := tag.(playing)
+			if !ok {
+				return tag
+			}
+			p, plays = p.renamed(rename)
+			return p
+		})
+	}
+	if plays {
+		// The description names it.
+		r.describeLocked()
+	}
+	return changed && !plays
 }
 
 // allRuns returns the running Instances.

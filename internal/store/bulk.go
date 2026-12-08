@@ -7,6 +7,13 @@ import (
 	"slices"
 )
 
+// Items names folders and Tracks by ID, for an operation on several at
+// once.
+type Items struct {
+	Folders []int64
+	Tracks  []int64
+}
+
 // Moved is an item a bulk move moved, with the folder it was in, 0 at the
 // top of the Library.
 type Moved struct {
@@ -26,19 +33,12 @@ type MovedItems struct {
 // subfolders is ErrFolderCycle, a name taken in target
 // ErrFolderNameTaken, and a folder, Track or target that doesn't exist
 // ErrNotFound.
-func (s *Store) MoveItems(ctx context.Context, folders, tracks []int64, target int64) (MovedItems, error) {
+func (s *Store) MoveItems(ctx context.Context, items Items, target int64) (MovedItems, error) {
 	out := MovedItems{Folders: []Moved{}, Tracks: []Moved{}}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		parents, err := folderParents(ctx, tx)
+		parents, listed, err := listedFolders(ctx, tx, items.Folders)
 		if err != nil {
 			return err
-		}
-		listed := map[int64]bool{}
-		for _, id := range folders {
-			if _, ok := parents[id]; !ok {
-				return ErrNotFound
-			}
-			listed[id] = true
 		}
 		if target != 0 {
 			if _, ok := parents[target]; !ok {
@@ -48,9 +48,9 @@ func (s *Store) MoveItems(ctx context.Context, folders, tracks []int64, target i
 				return ErrFolderCycle
 			}
 		}
-		for _, id := range folders {
+		for _, id := range items.Folders {
 			from := parents[id]
-			if within(parents, listed, from) || has(out.Folders, id) {
+			if within(parents, listed, from) || movedHas(out.Folders, id) {
 				continue
 			}
 			if err := folderErr(one(tx.ExecContext(ctx, `UPDATE folders SET parent_id = ? WHERE id = ?`, nullID(target), id))); err != nil {
@@ -58,7 +58,7 @@ func (s *Store) MoveItems(ctx context.Context, folders, tracks []int64, target i
 			}
 			out.Folders = append(out.Folders, Moved{id, from})
 		}
-		for _, id := range tracks {
+		for _, id := range items.Tracks {
 			var from int64
 			err := tx.QueryRowContext(ctx, `SELECT ifnull(folder_id, 0) FROM tracks WHERE id = ?`, id).Scan(&from)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -67,7 +67,7 @@ func (s *Store) MoveItems(ctx context.Context, folders, tracks []int64, target i
 			if err != nil {
 				return err
 			}
-			if within(parents, listed, from) || has(out.Tracks, id) {
+			if within(parents, listed, from) || movedHas(out.Tracks, id) {
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE tracks SET folder_id = ? WHERE id = ?`, nullID(target), id); err != nil {
@@ -92,8 +92,9 @@ func (s *Store) MoveItems(ctx context.Context, folders, tracks []int64, target i
 	return out, nil
 }
 
-// has reports whether ms holds the item with that ID, listed twice.
-func has(ms []Moved, id int64) bool {
+// movedHas reports whether ms already holds the item with that ID: the
+// item was listed twice.
+func movedHas(ms []Moved, id int64) bool {
 	return slices.ContainsFunc(ms, func(m Moved) bool { return m.ID == id })
 }
 
@@ -124,11 +125,11 @@ type Deletion struct {
 // nothing changes and DeleteItems returns that error along with what
 // allow saw, so a dry run is an allow that always refuses. A folder or
 // Track that doesn't exist is ErrNotFound.
-func (s *Store) DeleteItems(ctx context.Context, folders, tracks []int64, allow func(Deletion) error) (Deletion, error) {
+func (s *Store) DeleteItems(ctx context.Context, items Items, allow func(Deletion) error) (Deletion, error) {
 	var d Deletion
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		d, err = deletionIn(ctx, tx, folders, tracks)
+		d, err = deletionIn(ctx, tx, items)
 		if err != nil {
 			return err
 		}
@@ -182,21 +183,14 @@ func (s *Store) DeleteItems(ctx context.Context, folders, tracks []int64, allow 
 
 // deletionIn works out, in tx, what deleting the folders and Tracks takes
 // away; its folders come deepest first.
-func deletionIn(ctx context.Context, tx *sql.Tx, folders, tracks []int64) (Deletion, error) {
+func deletionIn(ctx context.Context, tx *sql.Tx, items Items) (Deletion, error) {
 	d := Deletion{Names: []string{}, Folders: []int64{}, Tracks: []Track{}}
-	parents, err := folderParents(ctx, tx)
+	parents, listed, err := listedFolders(ctx, tx, items.Folders)
 	if err != nil {
 		return d, err
 	}
-	listed := map[int64]bool{}
-	for _, id := range folders {
-		if _, ok := parents[id]; !ok {
-			return d, ErrNotFound
-		}
-		listed[id] = true
-	}
 	named := map[int64]bool{}
-	for _, id := range folders {
+	for _, id := range items.Folders {
 		if named[id] || within(parents, listed, parents[id]) {
 			continue
 		}
@@ -232,7 +226,7 @@ func deletionIn(ctx context.Context, tx *sql.Tx, folders, tracks []int64) (Delet
 			d.Tracks = append(d.Tracks, t)
 		}
 	}
-	for _, id := range tracks {
+	for _, id := range items.Tracks {
 		t, err := scanTrack(tx.QueryRowContext(ctx, selectTracks+` WHERE t.id = ?`, id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return d, ErrNotFound
@@ -269,6 +263,24 @@ func folderParents(ctx context.Context, q queryer) (map[int64]int64, error) {
 		out[id] = parent
 	}
 	return out, rows.Err()
+}
+
+// listedFolders maps every folder to its parent, 0 at the top, and sets
+// out the listed folders; a listed folder that doesn't exist is
+// ErrNotFound.
+func listedFolders(ctx context.Context, q queryer, folders []int64) (parents map[int64]int64, listed map[int64]bool, err error) {
+	parents, err = folderParents(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	listed = map[int64]bool{}
+	for _, id := range folders {
+		if _, ok := parents[id]; !ok {
+			return nil, nil, ErrNotFound
+		}
+		listed[id] = true
+	}
+	return parents, listed, nil
 }
 
 // within reports whether folder or a folder it is in is one of listed.
