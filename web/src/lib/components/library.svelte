@@ -9,6 +9,7 @@
   import MusicIcon from "@lucide/svelte/icons/music";
   import PlayIcon from "@lucide/svelte/icons/play";
   import SearchIcon from "@lucide/svelte/icons/search";
+  import { SvelteSet } from "svelte/reactivity";
   import { toast } from "svelte-sonner";
   import { formatTime } from "$lib/utils";
   import * as Breadcrumb from "$lib/components/ui/breadcrumb/index.js";
@@ -355,7 +356,7 @@
   }
 
   // Cover art that failed to load shows the placeholder instead.
-  let brokenCovers = $state(new Set<number>());
+  const brokenCovers = new SvelteSet<number>();
 
   // ▶ and ⋯ show on hover and focus, and always on touch screens.
   const reveal =
@@ -572,7 +573,7 @@
                           alt=""
                           loading="lazy"
                           class="size-8 rounded object-cover"
-                          onerror={() => (brokenCovers = new Set(brokenCovers).add(t.id))}
+                          onerror={() => brokenCovers.add(t.id)}
                         />
                       {:else}
                         <div class="grid size-8 place-items-center rounded bg-muted text-muted-foreground">
