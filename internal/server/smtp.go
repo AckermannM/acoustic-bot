@@ -119,7 +119,7 @@ func (a *api) testSMTP(w http.ResponseWriter, r *http.Request, _ *caller) {
 		Body:    "This is a test mail from acoustic-bot. Its SMTP settings work.\n",
 	})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "The test mail wasn't sent: "+err.Error())
+		writeError(w, http.StatusBadGateway, "The test mail wasn't sent. "+acmail.Explain(err))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

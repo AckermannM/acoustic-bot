@@ -7,8 +7,10 @@
 
 <script lang="ts">
   // One Host setting's card: what it is, its form with a Save button, and
-  // an error line. It loads the setting once and saves it with the form;
-  // the fields, and the state they bind, belong to whoever uses it.
+  // an error line next to the action that failed: below Save for the form
+  // and its buttons, below the rest for an action shown below the form. It
+  // loads the setting once and saves it with the form; the fields, and the
+  // state they bind, belong to whoever uses it.
   import type { Snippet } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
@@ -46,25 +48,29 @@
 
   let loaded = $state(false);
   let busy = $state(false);
-  let error = $state<string | null>(null);
+  let error = $state<{ message: string; below: boolean } | null>(null);
 
-  const show = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
+  const show = (e: unknown, below = false) =>
+    (error = { message: e instanceof Error ? e.message : String(e), below });
 
   // svelte-ignore state_referenced_locally
   load().then(() => (loaded = true), show);
 
-  const run: Run = async (change, done) => {
-    busy = true;
-    error = null;
-    try {
-      await change();
-      toast.success(done);
-    } catch (e) {
-      show(e);
-    } finally {
-      busy = false;
-    }
-  };
+  const runAt =
+    (below: boolean): Run =>
+    async (change, done) => {
+      busy = true;
+      error = null;
+      try {
+        await change();
+        toast.success(done);
+      } catch (e) {
+        show(e, below);
+      } finally {
+        busy = false;
+      }
+    };
+  const run = runAt(false);
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -72,6 +78,7 @@
   }
 
   const context = $derived({ busy, loaded, run });
+  const belowContext = $derived({ busy, loaded, run: runAt(true) });
 </script>
 
 <Card.Root>
@@ -80,9 +87,6 @@
     <Card.Description>{@render description()}</Card.Description>
   </Card.Header>
   <Card.Content class="grid gap-6">
-    {#if error}
-      <p class="text-sm text-destructive" role="alert">{error}</p>
-    {/if}
     {@render intro?.(context)}
     <form class={formClass} onsubmit={submit}>
       {@render fields(context)}
@@ -90,7 +94,13 @@
         <Button type="submit" disabled={busy || !loaded}>Save</Button>
         {@render actions?.(context)}
       </div>
+      {#if error && !error.below}
+        <p class="text-sm text-destructive sm:col-span-2" role="alert">{error.message}</p>
+      {/if}
     </form>
-    {@render children?.(context)}
+    {@render children?.(belowContext)}
+    {#if error?.below}
+      <p class="-mt-4 text-sm text-destructive" role="alert">{error.message}</p>
+    {/if}
   </Card.Content>
 </Card.Root>

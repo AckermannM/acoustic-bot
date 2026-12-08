@@ -10,6 +10,8 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"mime"
@@ -148,7 +150,12 @@ func (s *smtpServer) serve() {
 			s.mu.Lock()
 			s.tlsOnAuth = isTLS
 			s.mu.Unlock()
-			w("235 ok")
+			// AUTH PLAIN <base64 of "\x00bot\x00s3cret">
+			if f := strings.Fields(line); len(f) == 3 && f[2] == base64.StdEncoding.EncodeToString([]byte("\x00bot\x00s3cret")) {
+				w("235 ok")
+			} else {
+				w("535 5.7.8 authentication failed")
+			}
 		case "MAIL", "RCPT", "RSET", "NOOP":
 			w("250 ok")
 		case "DATA":
@@ -322,4 +329,56 @@ func TestALineBreakInTheSubjectCantAddAHeader(t *testing.T) {
 	if got := srv.sent("RCPT"); len(got) != 1 {
 		t.Errorf("RCPT = %v, want dave alone", got)
 	}
+}
+
+func TestAFailedSendIsExplainedWithItsDetail(t *testing.T) {
+	send := func(t *testing.T, sender acmail.SMTP, cfg acmail.Config) error {
+		t.Helper()
+		err := sender.Send(t.Context(), cfg, acmail.Message{To: "dave@example.org", Subject: "Test", Body: "Hello"})
+		if err == nil {
+			t.Fatal("sent, want an error")
+		}
+		return err
+	}
+	check := func(t *testing.T, err error, want ...string) {
+		t.Helper()
+		got := acmail.Explain(err)
+		for _, w := range append(want, err.Error()) {
+			if !strings.Contains(got, w) {
+				t.Errorf("Explain = %q, want it to hold %q", got, w)
+			}
+		}
+	}
+
+	t.Run("wrong password", func(t *testing.T) {
+		_, sender, cfg := startSMTP(t, true, false)
+		cfg.Password = "wrong"
+		check(t, send(t, sender, cfg), "refused the username or password")
+	})
+	t.Run("nothing listening", func(t *testing.T) {
+		_, sender, cfg := startSMTP(t, true, false)
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Port = ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		check(t, send(t, sender, cfg), "Nothing answers on port "+strconv.Itoa(cfg.Port))
+	})
+	t.Run("untrusted certificate", func(t *testing.T) {
+		_, _, cfg := startSMTP(t, true, false)
+		check(t, send(t, acmail.SMTP{Timeout: 5 * time.Second}, cfg), "TLS")
+	})
+	t.Run("unknown host name", func(t *testing.T) {
+		err := &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "smtp.example.invalid", IsNotFound: true}}
+		check(t, err, "The SMTP host name smtp.example.invalid wasn't found")
+	})
+	t.Run("no answer in time", func(t *testing.T) {
+		check(t, fmt.Errorf("dial: %w", context.DeadlineExceeded), "didn't answer in time")
+	})
+	t.Run("anything else", func(t *testing.T) {
+		if got := acmail.Explain(errors.New("452 mailbox full")); got != "452 mailbox full" {
+			t.Errorf("Explain = %q, want the error as it is", got)
+		}
+	})
 }

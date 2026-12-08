@@ -26,7 +26,7 @@
   } = $props();
 </script>
 
-<div class="overflow-x-auto">
+<div class="relative overflow-x-auto">
   <table class="w-full text-sm [&_tr>:first-child]:pl-2 [&_tr>:last-child]:pr-2">
     <caption class="pb-1 text-left text-sm font-medium">Stations</caption>
     <thead class="text-left text-muted-foreground">

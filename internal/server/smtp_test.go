@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -176,6 +177,20 @@ func TestAFailingTestMailSaysWhy(t *testing.T) {
 	}
 	if msg, _ := decode(t, res)["error"].(string); !strings.Contains(msg, "535 authentication failed") {
 		t.Errorf("error = %q, want the SMTP server's answer", msg)
+	}
+}
+
+func TestAFailingTestMailSaysWhyInWords(t *testing.T) {
+	h := newHost(t)
+	h.setUpSMTP()
+	h.mailbox().fail(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "smtp.example.invalid", IsNotFound: true}})
+
+	res := h.owner.do(http.MethodPost, "/api/v1/settings/smtp/test", `{"to":"alice@example.org"}`)
+	msg, _ := decode(t, res)["error"].(string)
+	for _, want := range []string{"wasn't found", "lookup smtp.example.invalid"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error = %q, want it to hold %q", msg, want)
+		}
 	}
 }
 

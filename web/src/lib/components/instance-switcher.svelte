@@ -7,7 +7,7 @@
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import { useSidebar } from "$lib/components/ui/sidebar/index.js";
-  import type { Instance, InstanceState } from "$lib/api";
+  import { whereNow } from "$lib/connection";
   import { stateDot, type Instances } from "$lib/instances.svelte";
 
   let {
@@ -17,14 +17,6 @@
   }: { instances: Instances; canCreate: boolean; onCreate: () => void } = $props();
   const sidebar = useSidebar();
 
-  const stateLabel: Record<InstanceState, string> = {
-    disconnected: "Disconnected",
-    connecting: "Connecting…",
-    connected: "Connected",
-    reconnecting: "Reconnecting…",
-  };
-  const where = (i: Instance) =>
-    i.status.channel ? `in ${i.status.channel.path || i.status.channel.name}` : stateLabel[i.status.state];
 </script>
 
 <Sidebar.Menu>
@@ -53,7 +45,8 @@
             <div class="grid flex-1 text-start text-sm leading-tight">
               {#if instances.selected}
                 <span class="truncate font-medium">{instances.selected.name}</span>
-                <span class="truncate text-xs">{where(instances.selected)}</span>
+                {@const where = whereNow(instances.selected.status)}
+                <span class="truncate text-xs" title={where}>{where}</span>
               {:else}
                 <span class="truncate font-medium">acoustic-bot</span>
                 <span class="truncate text-xs">{instances.list ? "No Instances yet" : "Loading…"}</span>

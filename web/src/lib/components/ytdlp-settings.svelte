@@ -2,6 +2,7 @@
   // yt-dlp's daily self-update, in Host settings: the version in use, how
   // the last update went, the channel and the Egress its check runs
   // through.
+  import { formatWhen } from "$lib/format";
   import SettingsCard from "$lib/components/settings-card.svelte";
   import { Label } from "$lib/components/ui/label/index.js";
   import {
@@ -43,7 +44,6 @@
     not_tested: "Not tested",
     failed: "Failed",
   };
-  const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 </script>
 
 <SettingsCard
@@ -65,7 +65,7 @@
         <dd>
           {#if ytdlp.lastUpdate}
             <span class="font-medium">{outcomes[ytdlp.lastUpdate.outcome]}</span>,
-            {when(ytdlp.lastUpdate.at)} ({ytdlp.lastUpdate.channel})
+            {formatWhen(ytdlp.lastUpdate.at)} ({ytdlp.lastUpdate.channel})
             <p class="text-muted-foreground">{ytdlp.lastUpdate.message}</p>
           {:else}
             None yet
@@ -75,7 +75,7 @@
     {/if}
   {/snippet}
   {#snippet fields()}
-    <fieldset class="grid gap-2">
+    <fieldset class="grid content-start gap-2">
       <legend class="mb-2 text-sm font-medium">Channel</legend>
       <label class="flex items-center gap-2 text-sm">
         <input type="radio" name="ytdlp-channel" value="stable" bind:group={channel} />

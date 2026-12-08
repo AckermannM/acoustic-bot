@@ -5,12 +5,14 @@
   // own and those shared with them, which they may test; an Owner sees,
   // pauses and revokes every one, but tests only those they may use.
   // Tests go through the same rules as any job, into the usage log.
+  import { formatWhen } from "$lib/format";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import EgressDetails from "$lib/components/egress-details.svelte";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import { toast } from "svelte-sonner";
   import {
     createEgressPairing,
     listEgresses,
@@ -121,8 +123,17 @@
       "  ghcr.io/ackermannm/acoustic-bot-egress:main",
     ].join("\n");
 
-  const time = (s: string) =>
-    new Date(s).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+  const egressDocs = "https://github.com/AckermannM/acoustic-bot/blob/main/docs/egress.md";
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Command copied");
+    } catch (e) {
+      show(e);
+    }
+  }
 
   function bytes(n: number): string {
     const units = ["B", "KB", "MB", "GB", "TB"];
@@ -158,11 +169,11 @@
             {@const check = checks[e.id]}
             <li class="grid gap-1 rounded-md border p-3 text-sm">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
+                <div class="flex min-w-0 items-center gap-2">
                   <span
                     class={[
-                      "size-2 rounded-full",
-                      e.connected ? "bg-green-600" : "bg-muted-foreground/50",
+                      "size-2 shrink-0 rounded-full",
+                      e.paused ? "bg-amber-500" : e.connected ? "bg-green-600" : "bg-muted-foreground/50",
                     ]}
                     aria-hidden="true"
                   ></span>
@@ -173,7 +184,7 @@
                     </span>
                   {/if}
                 </div>
-                <div class="flex gap-1">
+                <div class="flex flex-wrap gap-1">
                   {#if e.owner.id === session.user.id || e.sharedWithYou}
                     <Button
                       size="sm"
@@ -209,7 +220,7 @@
                 {#if e.connected}
                   Connected
                 {:else if e.lastSeenAt}
-                  Offline, last seen {time(e.lastSeenAt)}
+                  Offline, last seen {formatWhen(e.lastSeenAt)}
                 {:else}
                   Not connected yet
                 {/if}
@@ -222,7 +233,7 @@
                 </p>
               {/if}
               {#if open[e.id]}
-                <EgressDetails egress={e} mine={e.owner.id === session.user.id} {bytes} {time} />
+                <EgressDetails egress={e} mine={e.owner.id === session.user.id} {bytes} />
               {/if}
             </li>
           {/each}
@@ -233,15 +244,21 @@
 
       {#if session.permissions.includes("egress.pair")}
         {#if pairing}
+          {@const cmd = command(pairing)}
           <div class="grid gap-2 rounded-md border p-3 text-sm">
             <p>
               Start the Egress at home with this command. The token works once, until
-              {time(pairing.expiresAt)}; the Egress then keeps its own credential in its volume.
+              {formatWhen(pairing.expiresAt)}; the Egress then keeps its own credential in its volume.
             </p>
-            <pre class="overflow-x-auto rounded bg-muted p-2 text-xs select-all">{command(pairing)}</pre>
+            <pre class="overflow-x-auto rounded bg-muted p-2 text-xs select-all">{cmd}</pre>
+            <div>
+              <Button size="sm" variant="outline" onclick={() => copy(cmd)}>Copy command</Button>
+            </div>
             <p class="text-muted-foreground">
-              Waiting for it to connect… See the Egress docs for running it in a Proxmox LXC or VM, or
-              as a plain binary with systemd.
+              Waiting for it to connect… See the
+              <a class="underline underline-offset-4 hover:text-foreground" href={egressDocs} target="_blank" rel="noreferrer"
+                >Egress docs</a>
+              for running it in a Proxmox LXC or VM, or as a plain binary with systemd.
             </p>
           </div>
         {/if}

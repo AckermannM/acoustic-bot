@@ -31,6 +31,13 @@
     editing = { station: s, folderId: s.folderId, folderName: "", name: s.name, url: s.url };
   }
 
+  // The browser's own word for a link that doesn't match is too vague.
+  function explainLink(e: Event & { currentTarget: HTMLInputElement }) {
+    const el = e.currentTarget;
+    el.setCustomValidity("");
+    if (el.validity.patternMismatch) el.setCustomValidity("A Station's link starts with http:// or https://.");
+  }
+
   async function save(e: SubmitEvent) {
     e.preventDefault();
     const ed = editing;
@@ -68,6 +75,7 @@
             maxlength={2048}
             pattern="https?://.+"
             placeholder="https://"
+            oninput={explainLink}
             bind:value={editing.url}
           />
         </div>

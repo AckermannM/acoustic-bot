@@ -1,6 +1,7 @@
 <script lang="ts">
   // The last SinusBot import's report, for Owners: what it imported,
   // skipped and found broken. Imports run from the Host's command line.
+  import { formatWhen } from "$lib/format";
   import * as Card from "$lib/components/ui/card/index.js";
   import { getLastImportReport, type LastImport } from "$lib/api";
 
@@ -32,7 +33,6 @@
     ["skipped", "Skipped"],
   ];
 
-  const when = (at: string) => new Date(at).toLocaleString();
 </script>
 
 <section class="grid gap-4">
@@ -56,11 +56,11 @@
           Last SinusBot import{r.dryRun ? " (dry run: nothing was changed)" : ""}
         </Card.Title>
         <Card.Description>
-          Run {when(r.at)} by {r.owner}, from <code class="break-all">{r.dataDir}</code>.
+          Run {formatWhen(r.at)} by {r.owner}, from <code class="break-all">{r.dataDir}</code>.
         </Card.Description>
       </Card.Header>
       <Card.Content class="grid gap-4">
-        <div class="overflow-x-auto">
+        <div class="relative overflow-x-auto">
           <table class="w-full text-sm">
             <thead>
               <tr class="border-b text-left text-muted-foreground">
