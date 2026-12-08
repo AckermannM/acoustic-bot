@@ -70,6 +70,8 @@ type Player struct {
 	src  io.ReadCloser
 	tag  any
 	tail int
+	// paused holds src where it is: the mixer makes no frames from it.
+	paused bool
 	// srcFrames counts the frames mixed from src.
 	srcFrames int
 	// mixedFrames counts every frame mixed, silence included.
@@ -116,7 +118,7 @@ func NewPlayer(o PlayerOptions) *Player {
 func (p *Player) Play(src io.ReadCloser, tag any) {
 	p.mu.Lock()
 	old := p.src
-	p.src, p.tag, p.tail, p.srcFrames = src, tag, 0, 0
+	p.src, p.tag, p.tail, p.srcFrames, p.paused = src, tag, 0, 0, false
 	p.mu.Unlock()
 	if old != nil {
 		old.Close()
@@ -132,12 +134,49 @@ func (p *Player) Stop() {
 	p.mu.Lock()
 	src := p.src
 	if src != nil {
-		p.src, p.tag, p.tail, p.srcFrames = nil, nil, flushFrames, 0
+		p.src, p.tag, p.tail, p.srcFrames, p.paused = nil, nil, flushFrames, 0, false
 	}
 	p.mu.Unlock()
 	if src != nil {
 		src.Close()
 	}
+}
+
+// Pause holds the source that plays now where it is, until Resume, Play
+// or Stop: the mixer makes no more frames from it, and the encoder keeps
+// running. What is already on its way to the Sink still goes out. It
+// reports false when nothing plays.
+func (p *Player) Pause() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.src == nil {
+		return false
+	}
+	p.paused = true
+	return true
+}
+
+// Resume plays the paused source on from the very next sample. It reports
+// false when nothing is paused.
+func (p *Player) Resume() bool {
+	p.mu.Lock()
+	ok := p.src != nil && p.paused
+	p.paused = false
+	p.mu.Unlock()
+	if ok {
+		select {
+		case p.wake <- struct{}{}:
+		default:
+		}
+	}
+	return ok
+}
+
+// Paused reports whether the source that plays now is paused.
+func (p *Player) Paused() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.paused
 }
 
 // Playing returns the tag of the source that plays now, or nil.
@@ -151,12 +190,16 @@ func (p *Player) Playing() any {
 // to the Sink: the frames mixed from it, less those still on their way
 // through the encoder. It is negative while audio from before the source
 // is still on its way, by how much; it holds still while no Sink is
-// attached, and is 0 while nothing plays.
+// attached, and is 0 while nothing plays. While paused it is where the
+// source resumes: what is still on its way goes out before then.
 func (p *Player) Position() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.src == nil {
 		return 0
+	}
+	if p.paused {
+		return time.Duration(p.srcFrames) * FrameDuration
 	}
 	inFlight := p.mixedFrames - p.stats.Sent - p.stats.Dropped
 	return time.Duration(p.srcFrames-inFlight) * FrameDuration
@@ -253,11 +296,16 @@ func (p *Player) mix() {
 }
 
 // fill reads the next frame of the source into buf, or makes it silence
-// after a source ended. It reports false when there is nothing to play.
+// after a source ended. It reports false when there is nothing to play,
+// or the source is paused.
 func (p *Player) fill(buf []byte) bool {
 	for {
 		p.mu.Lock()
 		src := p.src
+		if src != nil && p.paused {
+			p.mu.Unlock()
+			return false
+		}
 		if src == nil {
 			defer p.mu.Unlock()
 			if p.tail == 0 {
@@ -276,7 +324,7 @@ func (p *Player) fill(buf []byte) bool {
 		var ended any
 		if err != nil && !replaced {
 			ended = p.tag
-			p.src, p.tag, p.tail, p.srcFrames = nil, nil, flushFrames, 0
+			p.src, p.tag, p.tail, p.srcFrames, p.paused = nil, nil, flushFrames, 0, false
 		}
 		if !replaced && n > 0 {
 			p.mixedFrames++
@@ -368,7 +416,7 @@ func (p *Player) pace() {
 				t.Stop()
 			case <-t.C:
 				p.mu.Lock()
-				if p.src != nil || p.tail > 0 {
+				if (p.src != nil && !p.paused) || p.tail > 0 {
 					// The encoder fell behind while there was audio.
 					p.stats.Stalls++
 				}

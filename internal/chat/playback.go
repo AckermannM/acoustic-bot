@@ -16,6 +16,8 @@ type Player interface {
 	Play(id int64, t instance.Track) error
 	Stop(id int64) error
 	Next(id int64) error
+	Pause(id int64) error
+	Resume(id int64) error
 	Enqueue(id int64, it instance.QueueItem, front bool) (int, error)
 	SetVolume(id int64, percent int)
 	Status(id int64) instance.Status
@@ -34,8 +36,12 @@ const searchMax = 10
 // aliases (PRD 4.6).
 func (r *Router) playback() []Command {
 	return []Command{
-		{Name: "play", Aliases: []string{"p"}, Args: "<track>", Summary: "play a Track now, by name or #ID",
+		{Name: "play", Aliases: []string{"p"}, Args: "[<track>]", Summary: "play a Track now, by name or #ID, or resume",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.play},
+		{Name: "pause", Summary: "pause, or resume when paused",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.pause},
+		{Name: "resume", Summary: "play on from where it was paused",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.resume},
 		{Name: "queue", Aliases: []string{"q"}, Args: "[<track>]", Summary: "add a Track to the Queue, or list the Queue",
 			Needs: []access.Permission{access.QueueAdd}, Run: func(c Call) string { return r.enqueue(c, false) }},
 		{Name: "queuenext", Args: "<track>", Summary: "add a Track to the front of the Queue",
@@ -96,7 +102,15 @@ func (r *Router) track(c Call) (instance.Track, string) {
 	return instance.NewTrack(t, path), ""
 }
 
+// play plays the named Track now, or resumes when none is named.
 func (r *Router) play(c Call) string {
+	if c.Args == "" {
+		reply := r.resume(c)
+		if reply == nothingPausedReply {
+			reply += " To play a Track, name it by its title, artist or album, or by #ID."
+		}
+		return reply
+	}
 	t, reply := r.track(c)
 	if reply != "" {
 		return reply
@@ -157,6 +171,42 @@ func (r *Router) next(c Call) string {
 	return "Skipped. The Queue is empty."
 }
 
+const nothingPausedReply = "Nothing is paused."
+
+// pause pauses what plays, or resumes it when it is paused.
+func (r *Router) pause(c Call) string {
+	if r.o.Player.Status(c.Instance.ID).Paused {
+		return r.resume(c)
+	}
+	err := r.o.Player.Pause(c.Instance.ID)
+	if errors.Is(err, instance.ErrNothingPlaying) {
+		return "Nothing is playing."
+	}
+	if err != nil {
+		return r.playerError("pause", err)
+	}
+	msg := "Paused."
+	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
+		msg = "Paused " + p.Name() + "."
+	}
+	return msg + fmt.Sprintf(" Send %sresume to play on.", c.Prefix())
+}
+
+// resume plays on what was paused.
+func (r *Router) resume(c Call) string {
+	err := r.o.Player.Resume(c.Instance.ID)
+	if errors.Is(err, instance.ErrNotPaused) {
+		return nothingPausedReply
+	}
+	if err != nil {
+		return r.playerError("resume", err)
+	}
+	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
+		return "Resumed " + p.Name() + "."
+	}
+	return "Resumed."
+}
+
 func (r *Router) stop(c Call) string {
 	if err := r.o.Player.Stop(c.Instance.ID); err != nil {
 		return r.playerError("stop", err)
@@ -183,7 +233,10 @@ func (r *Router) volume(c Call) string {
 func (r *Router) playing(c Call) string {
 	st := r.o.Player.Status(c.Instance.ID)
 	msg := "Nothing is playing."
-	if st.Playing != nil {
+	switch {
+	case st.Playing != nil && st.Paused:
+		msg = "Paused: " + st.Playing.Name() + "."
+	case st.Playing != nil:
 		msg = "Now playing: " + st.Playing.Name() + "."
 	}
 	if st.Playlist != nil {

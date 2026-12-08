@@ -2,6 +2,8 @@
   // The player for the Instance picked in the header: what it plays, the
   // timeline, and, with playback control, its controls and volume.
   import ListMusicIcon from "@lucide/svelte/icons/list-music";
+  import PauseIcon from "@lucide/svelte/icons/pause";
+  import PlayIcon from "@lucide/svelte/icons/play";
   import RepeatIcon from "@lucide/svelte/icons/repeat";
   import Repeat1Icon from "@lucide/svelte/icons/repeat-1";
   import ShuffleIcon from "@lucide/svelte/icons/shuffle";
@@ -14,6 +16,8 @@
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
     nextOnInstance,
+    pauseInstance,
+    resumeInstance,
     setInstanceVolume,
     setRepeat,
     setShuffle,
@@ -47,12 +51,17 @@
   {@const i = instances.selected}
   {@const st = i.status}
   {@const control = i.permissions.includes("playback.control") && st.state !== "disconnected"}
+  {@const pausable = st.playing !== null && !st.paused}
   <div class="grid items-center gap-x-6 gap-y-2 sm:grid-cols-[1fr_2fr_1fr]">
     <div class="min-w-0 text-sm">
       {#if st.playing}
         <p class="truncate font-medium">{st.playing.title}</p>
         <p class="truncate text-muted-foreground">
-          {st.playing.artist}{st.state === "reconnecting" ? " · paused while reconnecting" : ""}
+          {st.playing.artist}{st.paused
+            ? " · paused"
+            : st.state === "reconnecting"
+              ? " · paused while reconnecting"
+              : ""}
         </p>
       {:else}
         <p class="text-muted-foreground">
@@ -106,6 +115,27 @@
               {/snippet}
             </Tooltip.Trigger>
             <Tooltip.Content>Stop</Tooltip.Content>
+          </Tooltip.Root>
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={pausable ? "Pause" : "Play"}
+                  disabled={!st.playing}
+                  onclick={() => act(() => (pausable ? pauseInstance(i.id) : resumeInstance(i.id)))}
+                >
+                  {#if pausable}
+                    <PauseIcon />
+                  {:else}
+                    <PlayIcon />
+                  {/if}
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>{pausable ? "Pause" : "Play"}</Tooltip.Content>
           </Tooltip.Root>
           <Tooltip.Root>
             <Tooltip.Trigger>

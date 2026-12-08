@@ -66,6 +66,37 @@ func (a *api) playPlaylist(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 }
 
+// pause holds what the Instance plays at its position, until resume.
+// Pausing a paused Instance changes nothing.
+func (a *api) pause(w http.ResponseWriter, r *http.Request, c *caller) {
+	a.pauseOrResume(w, r, c, a.o.Instances.Pause)
+}
+
+// resume plays on what the Instance paused, from where it stopped.
+func (a *api) resume(w http.ResponseWriter, r *http.Request, c *caller) {
+	a.pauseOrResume(w, r, c, a.o.Instances.Resume)
+}
+
+func (a *api) pauseOrResume(w http.ResponseWriter, r *http.Request, c *caller, do func(id int64) error) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	err := do(in.ID)
+	switch {
+	case errors.Is(err, instance.ErrNotConnected):
+		notConnected(w)
+	case errors.Is(err, instance.ErrNothingPlaying):
+		writeError(w, http.StatusConflict, "Nothing is playing.")
+	case errors.Is(err, instance.ErrNotPaused):
+		writeError(w, http.StatusConflict, "Nothing is paused.")
+	case err != nil:
+		internalError(w, r, "pause or resume", err)
+	default:
+		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+	}
+}
+
 // repeatRequest is the repeat mode to set.
 type repeatRequest struct {
 	Mode store.RepeatMode `json:"mode"`
