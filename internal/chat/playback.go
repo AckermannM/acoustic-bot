@@ -16,6 +16,7 @@ type Player interface {
 	Play(id int64, t instance.Track) error
 	Stop(id int64) error
 	Next(id int64) error
+	Previous(id, addedBy int64, by string) error
 	Enqueue(id int64, it instance.QueueItem, front bool) (int, error)
 	SetVolume(id int64, percent int)
 	Status(id int64) instance.Status
@@ -42,6 +43,8 @@ func (r *Router) playback() []Command {
 			Needs: []access.Permission{access.QueueAddFront}, Run: func(c Call) string { return r.enqueue(c, true) }},
 		{Name: "next", Summary: "skip to the next item in the Queue",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.next},
+		{Name: "prev", Aliases: []string{"previous"}, Summary: "go back to the Track before, or start this one again after its first 3 s",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.previous},
 		{Name: "stop", Summary: "stop playing; the Queue stays",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.stop},
 		{Name: "vol", Args: "[0-100]", Summary: "show or set the volume",
@@ -155,6 +158,26 @@ func (r *Router) next(c Call) string {
 		return "Skipped. Now playing " + p.Name() + "."
 	}
 	return "Skipped. The Queue is empty."
+}
+
+// previous goes back as the sender: the Track it leaves returns to the
+// Queue as theirs, unless it came from the Queue.
+func (r *Router) previous(c Call) string {
+	addedBy, by := int64(0), c.Message.From.Nickname
+	if c.User != nil {
+		addedBy, by = c.User.ID, c.User.Username
+	}
+	err := r.o.Player.Previous(c.Instance.ID, addedBy, by)
+	if errors.Is(err, instance.ErrNothingBefore) {
+		return "There is nothing to go back to."
+	}
+	if err != nil {
+		return r.playerError("go back", err)
+	}
+	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
+		return "Now playing: " + p.Name() + "."
+	}
+	return "Nothing is playing."
 }
 
 func (r *Router) stop(c Call) string {

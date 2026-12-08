@@ -216,6 +216,9 @@ var (
 	// ErrNotAllowed is returned when the caller may not change that
 	// Queue item.
 	ErrNotAllowed = errors.New("not allowed to change that Queue item")
+	// ErrNothingBefore is returned by Previous when nothing plays and the
+	// play history is empty.
+	ErrNothingBefore = errors.New("nothing to go back to")
 )
 
 // NewManager returns a Manager with no Instance running.
@@ -378,6 +381,66 @@ func (m *Manager) Next(id int64) error {
 	return nil
 }
 
+// previousRestart is how far into a Track Previous starts it again
+// rather than going back to the Track before.
+const previousRestart = 3 * time.Second
+
+// historyMax is how many Tracks an Instance's play history keeps.
+const historyMax = 20
+
+// Previous goes back on the Instance. Within the first 3 s of a Track, or
+// while nothing plays, it plays the latest Track of the play history and
+// puts the current Track back at Queue position 1: as the Queue item it
+// was, or else as one added by the User addedBy (0 for none), named by.
+// Later in a Track, or with no history, it starts the current Track again.
+// With neither a Track nor history it returns ErrNothingBefore.
+func (m *Manager) Previous(id, addedBy int64, by string) error {
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	m.mu.Lock()
+	m.lastItem++
+	itemID := m.lastItem
+	m.mu.Unlock()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return ErrNotConnected
+	}
+	var cur *playing
+	if r.player != nil {
+		if p, ok := r.player.Playing().(playing); ok {
+			cur = &p
+		}
+	}
+	hist := r.history
+	if cur != nil && cur.recorded {
+		// The current Track is the latest in the history.
+		hist = hist[:len(hist)-1]
+	}
+	if cur != nil && (len(hist) == 0 || r.player.Position() > previousRestart) {
+		return r.playLocked(*cur, true)
+	}
+	if len(hist) == 0 {
+		return ErrNothingBefore
+	}
+	back := hist[len(hist)-1]
+	if err := r.playLocked(playing{Track: back}, true); err != nil {
+		return err
+	}
+	r.history = hist[:len(hist)-1]
+	if cur != nil {
+		it := QueueItem{ID: itemID, Track: cur.Track, AddedBy: addedBy, By: by}
+		if cur.item != nil {
+			it = *cur.item
+		}
+		r.queue = slices.Insert(r.queue, 0, it)
+	}
+	return nil
+}
+
 // PlayPlaylist plays p on the Instance from its start, in place of what
 // plays now; the Queue stays and wins whenever a Track ends.
 func (m *Manager) PlayPlaylist(id int64, p Playlist) error {
@@ -487,7 +550,7 @@ func (m *Manager) EnqueueAll(id int64, items []QueueItem, front bool) (int, erro
 	}
 	pos := 1
 	if r.player == nil || r.player.Playing() == nil {
-		if err := r.startLocked(items[0].Track); err != nil {
+		if err := r.startItemLocked(items[0]); err != nil {
 			return 0, err
 		}
 		items, pos = items[1:], 0
@@ -718,6 +781,9 @@ type run struct {
 	// playlist is the Playlist that plays whenever the Queue is empty, if
 	// any.
 	playlist *activePlaylist
+	// history holds the Tracks that started, the latest last, but for
+	// those started by Previous and loops. It lasts while the run does.
+	history []Track
 	// started is set once the run has connected and played its startup
 	// source.
 	started bool
@@ -748,6 +814,10 @@ func (r *run) play(t Track) error {
 type playing struct {
 	Track
 	play uint64
+	// item is the Queue item it came from, if any.
+	item *QueueItem
+	// recorded is whether it is the latest Track in the play history.
+	recorded bool
 }
 
 // ended plays what comes next after the Track tagged tag ended on its own,
@@ -761,7 +831,7 @@ func (r *run) ended(tag any) {
 		return
 	}
 	if r.m.repeat(r.id) == store.RepeatOne {
-		err := r.loopLocked(p.Track)
+		err := r.loopLocked(p)
 		if err == nil {
 			r.mu.Unlock()
 			return
@@ -782,7 +852,7 @@ func (r *run) nextLocked() bool {
 	for len(r.queue) > 0 {
 		it := r.queue[0]
 		r.queue = r.queue[1:]
-		err := r.startLocked(it.Track)
+		err := r.startItemLocked(it)
 		if err == nil {
 			return true
 		}
@@ -863,21 +933,41 @@ func (r *run) fallback(startup bool) {
 	}
 }
 
-// startLocked starts the audio pipeline if need be and plays t on it. r.mu
-// is held.
+// startLocked starts the audio pipeline if need be, plays t on it and
+// adds it to the play history. r.mu is held.
 func (r *run) startLocked(t Track) error {
-	return r.playLocked(t, true)
+	return r.recordLocked(playing{Track: t})
 }
 
-// loopLocked plays t again after it ended, with repeat one: the loop
+// startItemLocked is startLocked for the Queue item it. r.mu is held.
+func (r *run) startItemLocked(it QueueItem) error {
+	return r.recordLocked(playing{Track: it.Track, item: &it})
+}
+
+// recordLocked plays p and adds it to the play history, which keeps the
+// latest historyMax Tracks. r.mu is held.
+func (r *run) recordLocked(p playing) error {
+	p.recorded = true
+	if err := r.playLocked(p, true); err != nil {
+		return err
+	}
+	r.history = append(r.history, p.Track)
+	if n := len(r.history) - historyMax; n > 0 {
+		r.history = slices.Delete(r.history, 0, n)
+	}
+	return nil
+}
+
+// loopLocked plays p again after it ended, with repeat one: the loop
 // counts as a play but isn't announced. r.mu is held.
-func (r *run) loopLocked(t Track) error {
-	return r.playLocked(t, false)
+func (r *run) loopLocked(p playing) error {
+	return r.playLocked(p, false)
 }
 
-// playLocked starts the audio pipeline if need be and plays t on it,
+// playLocked starts the audio pipeline if need be and plays p on it,
 // announcing it if announce. r.mu is held.
-func (r *run) playLocked(t Track, announce bool) error {
+func (r *run) playLocked(p playing, announce bool) error {
+	t := p.Track
 	if r.player == nil {
 		enc, err := r.m.o.NewEncoder()
 		if err != nil {
@@ -898,7 +988,8 @@ func (r *run) playLocked(t Track, announce bool) error {
 		return fmt.Errorf("decode the Track: %w", err)
 	}
 	r.plays++
-	r.player.Play(src, playing{Track: t, play: r.plays})
+	p.play = r.plays
+	r.player.Play(src, p)
 	if !announce {
 		r.countLocked(t)
 		return nil

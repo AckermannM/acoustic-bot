@@ -19,6 +19,25 @@ type player struct {
 	playlist *instance.Playlist
 	repeat   store.RepeatMode
 	shuffle  bool
+	// history holds the Tracks next skipped; previousBy and
+	// previousAddedBy who went back last.
+	history         []instance.Track
+	previousBy      string
+	previousAddedBy int64
+}
+
+func (p *player) Previous(_ int64, addedBy int64, by string) error {
+	if p.playing == nil && len(p.history) == 0 {
+		return instance.ErrNothingBefore
+	}
+	p.previousAddedBy, p.previousBy = addedBy, by
+	if n := len(p.history); n > 0 {
+		if p.playing != nil {
+			p.queue = append([]instance.QueueItem{{Track: *p.playing, AddedBy: addedBy, By: by}}, p.queue...)
+		}
+		p.playing, p.history = &p.history[n-1], p.history[:n-1]
+	}
+	return nil
 }
 
 func (p *player) PlayPlaylist(_ int64, pl instance.Playlist) error {
@@ -38,6 +57,9 @@ func (p *player) Play(_ int64, t instance.Track) error { p.playing = &t; return 
 func (p *player) Stop(int64) error { p.playing = nil; return nil }
 
 func (p *player) Next(int64) error {
+	if p.playing != nil {
+		p.history = append(p.history, *p.playing)
+	}
 	p.playing = nil
 	if len(p.queue) > 0 {
 		p.playing, p.queue = &p.queue[0].Track, p.queue[1:]
@@ -330,5 +352,47 @@ func TestPlaylistRepeatAndShuffleNeedPlaybackControl(t *testing.T) {
 	}
 	if p.playlist != nil || p.repeat != "" || p.shuffle {
 		t.Errorf("player changed: %+v", p)
+	}
+}
+
+func TestPrevAndPreviousGoBackAsWhoeverSentThem(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd)
+	if got := b.say(stranger, "!prev"); !strings.Contains(got, "nothing to go back to") {
+		t.Errorf("!prev on an idle Instance = %q, want nothing to go back to", got)
+	}
+	b.say(stranger, "!q blue")
+	b.say(stranger, "!q ceremony")
+	b.say(stranger, "!next")
+
+	if got := b.say(stranger, "!prev"); got != "Now playing: New Order – Blue Monday." {
+		t.Errorf("!prev = %q, want what plays now", got)
+	}
+	if p.previousBy != "Stranger" || p.previousAddedBy != 0 {
+		t.Errorf("previous by %q (User %d), want Stranger, no User", p.previousBy, p.previousAddedBy)
+	}
+	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, aliceTS.UID, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.say(aliceTS, "!previous"); got != "Now playing: New Order – Blue Monday." {
+		t.Errorf("!previous = %q, want what plays now", got)
+	}
+	if p.previousBy != "alice" || p.previousAddedBy != b.owner.ID {
+		t.Errorf("previous by %q (User %d), want alice", p.previousBy, p.previousAddedBy)
+	}
+}
+
+func TestPrevNeedsPlaybackControl(t *testing.T) {
+	b, p := newDJ(t, access.QueueAdd)
+	b.say(stranger, "!q blue")
+	for _, cmd := range []string{"!prev", "!previous"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
+			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
+		}
+	}
+	if p.previousBy != "" {
+		t.Error("previous went through")
+	}
+	if help := b.say(stranger, "!help"); strings.Contains(help, "!prev") {
+		t.Errorf("help = %q, want no !prev", help)
 	}
 }

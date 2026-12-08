@@ -5,6 +5,7 @@
   import RepeatIcon from "@lucide/svelte/icons/repeat";
   import Repeat1Icon from "@lucide/svelte/icons/repeat-1";
   import ShuffleIcon from "@lucide/svelte/icons/shuffle";
+  import SkipBackIcon from "@lucide/svelte/icons/skip-back";
   import SkipForwardIcon from "@lucide/svelte/icons/skip-forward";
   import SquareIcon from "@lucide/svelte/icons/square";
   import Volume2Icon from "@lucide/svelte/icons/volume-2";
@@ -14,6 +15,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
     nextOnInstance,
+    previousOnInstance,
     setInstanceVolume,
     setRepeat,
     setShuffle,
@@ -89,6 +91,22 @@
               {/snippet}
             </Tooltip.Trigger>
             <Tooltip.Content>Shuffle the Playlist: {st.shuffle ? "on" : "off"}</Tooltip.Content>
+          </Tooltip.Root>
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Previous"
+                  onclick={() => act(() => previousOnInstance(i.id))}
+                >
+                  <SkipBackIcon />
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Previous; after 3 s, from the start</Tooltip.Content>
           </Tooltip.Root>
           <Tooltip.Root>
             <Tooltip.Trigger>
