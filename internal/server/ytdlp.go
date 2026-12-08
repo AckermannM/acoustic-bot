@@ -1,0 +1,69 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
+)
+
+// YtDlp keeps yt-dlp current; *ytdlp.Updater is one.
+type YtDlp interface {
+	Status(ctx context.Context) (ytdlp.Status, error)
+	Configure(ctx context.Context, s ytdlp.Settings) error
+}
+
+// ytdlpInfo is what Owners see of yt-dlp updates.
+type ytdlpInfo struct {
+	// Version is the yt-dlp in use, "" if it doesn't run.
+	Version string        `json:"version"`
+	Channel ytdlp.Channel `json:"channel"`
+	// EgressID is the Egress the check runs through, nil if none is
+	// picked.
+	EgressID   *int64        `json:"egressId"`
+	LastUpdate *ytdlp.Result `json:"lastUpdate"`
+}
+
+func (a *api) getYtDlp(w http.ResponseWriter, r *http.Request, _ *caller) {
+	st, err := a.o.YtDlp.Status(r.Context())
+	if err != nil {
+		internalError(w, r, "read yt-dlp updates", err)
+		return
+	}
+	info := ytdlpInfo{Version: st.Version, Channel: st.Settings.Channel, LastUpdate: st.Last}
+	if st.Settings.Egress != 0 {
+		info.EgressID = &st.Settings.Egress
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+type ytdlpRequest struct {
+	Channel  ytdlp.Channel `json:"channel"`
+	EgressID *int64        `json:"egressId"`
+}
+
+// putYtDlp saves the channel yt-dlp updates come from and the Egress
+// their check runs through.
+func (a *api) putYtDlp(w http.ResponseWriter, r *http.Request, c *caller) {
+	var req ytdlpRequest
+	if !readJSON(w, r, &req, `Send a JSON object with channel ("stable" or "nightly") and egressId.`) {
+		return
+	}
+	s := ytdlp.Settings{Channel: req.Channel}
+	if req.EgressID != nil {
+		s.Egress = *req.EgressID
+	}
+	err := a.o.YtDlp.Configure(r.Context(), s)
+	switch {
+	case errors.Is(err, ytdlp.ErrUnknownChannel), errors.Is(err, ytdlp.ErrUnknownEgress):
+		writeError(w, http.StatusBadRequest, "Check the yt-dlp settings: "+err.Error()+".")
+		return
+	case err != nil:
+		internalError(w, r, "save yt-dlp settings", err)
+		return
+	}
+	slog.InfoContext(r.Context(), "yt-dlp settings saved", "channel", s.Channel, "egress", s.Egress, "by", c.user.ID)
+	a.getYtDlp(w, r, c)
+}

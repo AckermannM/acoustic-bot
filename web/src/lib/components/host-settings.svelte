@@ -1,6 +1,7 @@
 <script lang="ts">
   // Host settings an Owner sets: SMTP, for invites, address confirmations
-  // and password resets by email.
+  // and password resets by email; and yt-dlp's updates.
+  import YtDlpSettings from "$lib/components/ytdlp-settings.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
@@ -166,4 +167,6 @@
       {/if}
     </Card.Content>
   </Card.Root>
+
+  <YtDlpSettings />
 </section>

@@ -191,6 +191,8 @@ type Options struct {
 	// ImportReports is the directory the SinusBot importer saves its
 	// reports in; empty means there are none.
 	ImportReports string
+	// YtDlp keeps yt-dlp current; Owners see and set it.
+	YtDlp YtDlp
 }
 
 // New returns the root handler.
@@ -294,6 +296,8 @@ func (a *api) routes() []route {
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},
 		{"DELETE /api/v1/settings/smtp", ownerOnly, a.deleteSMTP},
 		{"POST /api/v1/settings/smtp/test", ownerOnly, a.testSMTP},
+		{"GET /api/v1/settings/ytdlp", ownerOnly, a.getYtDlp},
+		{"PUT /api/v1/settings/ytdlp", ownerOnly, a.putYtDlp},
 
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},
