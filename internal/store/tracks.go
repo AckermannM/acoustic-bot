@@ -123,6 +123,18 @@ func (s *Store) Track(ctx context.Context, id int64) (Track, error) {
 	return t, err
 }
 
+// TrackOnBlobIn returns the oldest Track on the blob with that hash in
+// folder, or at the top of the Library for 0; ErrNotFound if there is
+// none.
+func (s *Store) TrackOnBlobIn(ctx context.Context, blob string, folder int64) (Track, error) {
+	t, err := scanTrack(s.db.QueryRowContext(ctx, selectTracks+` WHERE t.blob = ? AND t.folder_id IS ? ORDER BY t.id LIMIT 1`,
+		blob, nullID(folder)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Track{}, ErrNotFound
+	}
+	return t, err
+}
+
 // CountPlay counts one more play of the Track.
 func (s *Store) CountPlay(ctx context.Context, id int64) error {
 	if err := one(s.db.ExecContext(ctx, `UPDATE tracks SET play_count = play_count + 1 WHERE id = ?`, id)); err != nil {

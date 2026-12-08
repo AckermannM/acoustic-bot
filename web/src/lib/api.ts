@@ -331,11 +331,45 @@ export type Track = {
 /** Every Track. */
 export const listTracks = () => call<Track[]>("GET", "/tracks");
 
-/** Uploads audio files to the Library, one Track each, into a folder or at the top. */
-export function uploadTracks(files: Iterable<File>, folderId: number | null = null) {
-  const form = new FormData();
-  for (const f of files) form.append("file", f);
-  return call<Track[]>("POST", folderId === null ? "/tracks" : `/tracks?folder=${folderId}`, form);
+/**
+ * What uploading one file did: the Track it added, or with duplicate the
+ * Track already on the same audio in that folder, which it didn't add again.
+ */
+export type Uploaded = Track & { duplicate: boolean };
+
+/**
+ * Uploads one audio file into a folder, or at the top of the Library for
+ * null, telling onProgress the fraction sent so far. It fails with an
+ * ApiError, status 415 for a file that isn't audio.
+ */
+export function uploadTrack(
+  file: File,
+  folderId: number | null,
+  onProgress: (sent: number) => void,
+): Promise<Uploaded> {
+  // fetch can't report upload progress; XMLHttpRequest can.
+  const path = folderId === null ? "/tracks" : `/tracks?folder=${folderId}`;
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/v1${path}`);
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      const body = xhr.response as Uploaded[] | { error?: string } | null;
+      if (xhr.status >= 200 && xhr.status < 300 && Array.isArray(body) && body.length === 1) {
+        resolve(body[0]);
+        return;
+      }
+      if (xhr.status === 403) forbiddenListeners.forEach((f) => f());
+      const message = body && !Array.isArray(body) && body.error;
+      reject(new ApiError(xhr.status, message || `POST /api/v1${path}: ${xhr.status} ${xhr.statusText}`));
+    };
+    xhr.onerror = () => reject(new Error("The upload broke off."));
+    const form = new FormData();
+    form.append("file", file);
+    xhr.send(form);
+  });
 }
 
 /** Changes a Track's metadata or moves it to a folder (null: the top). Its audio stays as uploaded. */
@@ -396,8 +430,12 @@ export type SearchResult = {
 export const searchLibrary = (query: string) =>
   call<SearchResult>("GET", `/search?q=${encodeURIComponent(query)}`);
 
-export const createFolder = (name: string, parentId: number | null) =>
-  call<Folder>("POST", "/folders", { name, parentId });
+/**
+ * Creates a folder in parentId (null: the top). With reuse, a folder of that
+ * name already there, ignoring case, is returned instead of refused.
+ */
+export const createFolder = (name: string, parentId: number | null, reuse = false) =>
+  call<Folder>("POST", "/folders", { name, parentId, reuse });
 
 /** Renames a folder or moves it into another (null: the top). */
 export const editFolder = (id: number, edit: Partial<{ name: string; parentId: number | null }>) =>

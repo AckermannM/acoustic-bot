@@ -39,6 +39,7 @@
     trackMenu,
     folderMenu,
     onCopyTitle,
+    dropFolder = null,
   }: {
     folders: Subfolder[];
     tracks: Track[];
@@ -60,6 +61,8 @@
     /** A folder's menu items, or null when there are none. */
     folderMenu: Menu<Subfolder> | null;
     onCopyTitle: (t: Track) => void;
+    /** The folder row that files dragged from the desktop would drop into. */
+    dropFolder?: number | null;
   } = $props();
 
   const rows = $derived(sortRows(folders, tracks, sort, searching));
@@ -343,8 +346,9 @@
         {@const i = first + n}
         <ContextMenu.Root>
           <ContextMenu.Trigger
-            class={rowClass}
+            class={[rowClass, row.kind === "folder" && row.folder.id === dropFolder && "bg-primary/10 ring-2 ring-primary ring-inset"]}
             data-index={i}
+            data-folder-id={row.kind === "folder" ? row.folder.id : undefined}
             tabindex={i === tabbable ? 0 : -1}
             onfocus={() => (active = i)}
             ondblclick={(e: MouseEvent) => onRowDoubleClick(e, row)}

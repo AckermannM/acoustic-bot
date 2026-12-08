@@ -1,65 +1,42 @@
 <script lang="ts">
-  // Adding audio files to the open folder.
-  import { toast } from "svelte-sonner";
-  import { uploadTracks } from "$lib/api";
+  // Where audio files go into the open folder: dropped anywhere on the
+  // Library page (see drop-overlay.svelte), or chosen with Browse.
+  import UploadIcon from "@lucide/svelte/icons/upload";
   import { Button } from "$lib/components/ui/button/index.js";
-  import * as Card from "$lib/components/ui/card/index.js";
 
   let {
-    folderId,
     folderName,
-    pathName,
-    onUploaded,
+    onFiles,
   }: {
-    /** The folder files go into, null for the top of the Library. */
-    folderId: number | null;
+    /** The open folder's name, "the Library" at the top. */
     folderName: string;
-    /** The folder's path, for the toast. */
-    pathName: string;
-    onUploaded: () => void;
+    onFiles: (files: File[]) => void;
   } = $props();
 
-  let uploading = $state(false);
   let input = $state<HTMLInputElement | null>(null);
-  let chosen = $state<FileList | null>(null);
 
-  async function upload(e: SubmitEvent) {
-    e.preventDefault();
-    if (!chosen?.length) return;
-    uploading = true;
-    try {
-      const added = await uploadTracks(chosen, folderId);
-      if (input) input.value = "";
-      chosen = null;
-      toast.success(added.length === 1 ? "1 Track added" : `${added.length} Tracks added`, {
-        description: pathName,
-      });
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      uploading = false;
-    }
-    onUploaded();
+  function chosen() {
+    if (!input?.files?.length) return;
+    onFiles([...input.files]);
+    input.value = "";
   }
 </script>
 
-<Card.Root>
-  <Card.Content>
-    <form class="flex flex-wrap items-end gap-2" onsubmit={upload}>
-      <label class="grid gap-1 text-sm">
-        Audio files to add to {folderName}
-        <input
-          bind:this={input}
-          bind:files={chosen}
-          class="text-sm file:mr-2 file:rounded-md file:border file:bg-background file:px-2 file:py-1"
-          type="file"
-          accept="audio/*"
-          multiple
-        />
-      </label>
-      <Button type="submit" size="sm" disabled={uploading || !chosen?.length}>
-        {uploading ? "Uploading…" : "Upload"}
-      </Button>
-    </form>
-  </Card.Content>
-</Card.Root>
+<div
+  class="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-6 text-center text-sm text-muted-foreground"
+>
+  <UploadIcon class="size-6" aria-hidden="true" />
+  <p class="font-medium text-foreground">Drop audio files here</p>
+  <p>They go into {folderName}. Directories become folders.</p>
+  <Button size="sm" variant="outline" onclick={() => input?.click()}>Browse…</Button>
+  <input
+    bind:this={input}
+    class="sr-only"
+    type="file"
+    accept="audio/*"
+    multiple
+    tabindex="-1"
+    aria-label="Audio files to add to {folderName}"
+    onchange={chosen}
+  />
+</div>
