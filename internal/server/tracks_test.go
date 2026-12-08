@@ -29,6 +29,9 @@ type trackBody struct {
 		ID       int64  `json:"id"`
 		Username string `json:"username"`
 	} `json:"addedBy"`
+	// Duplicate marks an upload that was already a Track in its folder:
+	// the Track is the existing one.
+	Duplicate bool `json:"duplicate"`
 }
 
 type upload struct{ name, content string }
@@ -61,7 +64,7 @@ func (c *client) uploadTo(folder int64, files ...upload) (int, []trackBody, stri
 	}
 	res := c.do(http.MethodPost, target, body.String(), "Content-Type", mw.FormDataContentType())
 	var out []trackBody
-	if res.Code == http.StatusCreated {
+	if res.Code == http.StatusCreated || res.Code == http.StatusOK {
 		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 			c.t.Fatal(err)
 		}
@@ -119,8 +122,9 @@ func TestAnUploadIsStoredOpaquelyByItsHash(t *testing.T) {
 		t.Errorf("blob = %q, %v; want the upload unchanged", b, err)
 	}
 
-	// The same audio again is a second Track on the same blob.
-	if code, _, body := h.owner.upload(upload{"copy.mp3", song}); code != http.StatusCreated {
+	// The same audio in another folder is a second Track on the same blob.
+	other := h.owner.folder("Other", 0)
+	if code, _, body := h.owner.uploadTo(other.ID, upload{"copy.mp3", song}); code != http.StatusCreated {
 		t.Fatalf("second upload: status = %d, body %s", code, body)
 	}
 	if names := h.blobNames(); len(names) != 1 {
@@ -160,8 +164,8 @@ func TestSeveralFilesUploadInOneRequestWithTheirTags(t *testing.T) {
 func TestAFileWithoutAudioIsRefusedAndNotKept(t *testing.T) {
 	h := newHost(t)
 	code, _, body := h.owner.upload(upload{"notes.txt", "not audio, just notes"})
-	if code != http.StatusBadRequest {
-		t.Fatalf("upload: status = %d, body %s, want 400", code, body)
+	if code != http.StatusUnsupportedMediaType {
+		t.Fatalf("upload: status = %d, body %s, want 415", code, body)
 	}
 	if names := h.blobNames(); len(names) != 0 {
 		t.Errorf("blob store holds %v, want nothing", names)

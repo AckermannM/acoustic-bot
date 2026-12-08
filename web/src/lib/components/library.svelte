@@ -45,6 +45,9 @@
   import type { FolderItem, TrackItem } from "./library/sort";
   import Table, { type Naming } from "./library/table.svelte";
   import UploadCard from "./library/upload-card.svelte";
+  import DropOverlay from "./library/drop-overlay.svelte";
+  import UploadList from "./library/upload-list.svelte";
+  import { uploads, type UploadTarget } from "$lib/uploads.svelte";
 
   let {
     permissions,
@@ -137,9 +140,6 @@
   /** The open folder as loaded, and whether contents are for it. */
   const current = $derived(contents && (contents.folder?.id ?? null) === folderId ? contents : null);
   const openName = $derived(current?.folder?.name ?? "the Library");
-  const openPath = $derived(
-    current ? ["Library", ...current.ancestors.map((f) => f.name), ...(current.folder ? [current.folder.name] : [])].join(" / ") : "Library",
-  );
 
   // --- Search --------------------------------------------------------
 
@@ -242,6 +242,23 @@
       return false;
     }
   }
+
+  // --- Uploading -----------------------------------------------------
+
+  /** A folder's name for uploads into it, "the Library" for the top. */
+  const folderLabel = (id: number | null) =>
+    id === folderId
+      ? openName
+      : (folderById.get(id ?? 0)?.name ?? current?.folders.find((f) => f.id === id)?.name ?? "the folder");
+
+  const uploadTarget = (id: number | null): UploadTarget => ({
+    folderId: id,
+    folderName: folderLabel(id),
+    mayCreateFolders: organise,
+  });
+
+  /** The folder row files dragged from the desktop would go into. */
+  let dropFolder = $state<number | null>(null);
 
   let editDialog = $state<EditTrackDialog>();
   let moveDialog = $state<MoveDialog>();
@@ -526,8 +543,12 @@
     </div>
 
     {#if can("library.add")}
-      <UploadCard {folderId} folderName={openName} pathName={openPath} onUploaded={refresh} />
+      <UploadCard folderName={openName} onFiles={(files) => uploads.addFiles(files, uploadTarget(folderId))} />
     {/if}
+  {/if}
+
+  {#if uploads.items.length > 0}
+    <UploadList {uploads} />
   {/if}
 
   {#if shownFolders.length === 0 && shownTracks.length === 0 && !naming}
@@ -552,11 +573,24 @@
       trackMenu={trackActionable ? trackItems : null}
       folderMenu={folderActionable ? folderItems : null}
       onCopyTitle={copyTitle}
+      {dropFolder}
       bind:naming
       onName={organise ? name : null}
     />
   {/if}
 </section>
+
+{#if can("library.add")}
+  <DropOverlay
+    {folderId}
+    folderName={folderLabel}
+    bind:rowFolder={dropFolder}
+    onDrop={(entries, files, into) => {
+      if (entries.length) void uploads.addEntries(entries, uploadTarget(into));
+      else uploads.addFiles(files, uploadTarget(into));
+    }}
+  />
+{/if}
 
 <EditTrackDialog bind:this={editDialog} {change} />
 <MoveDialog bind:this={moveDialog} folders={allFolders} {pathName} {change} />

@@ -64,6 +64,9 @@ type Store interface {
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
+	// TrackOnBlobIn returns a Track on that blob in that folder, or
+	// ErrNotFound.
+	TrackOnBlobIn(ctx context.Context, blob string, folder int64) (store.Track, error)
 	// SearchLibrary ranks the Library for query: every matching folder
 	// and the best limit Tracks.
 	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
@@ -75,6 +78,9 @@ type Store interface {
 
 	Folders(ctx context.Context) ([]store.Folder, error)
 	Folder(ctx context.Context, id int64) (store.Folder, error)
+	// FolderNamed returns the folder in parent with that name, ignoring
+	// case, or ErrNotFound.
+	FolderNamed(ctx context.Context, parent int64, name string) (store.Folder, error)
 	CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (store.Folder, error)
 	RenameFolder(ctx context.Context, id int64, name string) error
 	MoveFolder(ctx context.Context, id, parent int64) error

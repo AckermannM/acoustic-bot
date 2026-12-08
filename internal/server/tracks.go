@@ -66,6 +66,13 @@ func newTrackInfo(t store.Track) trackInfo {
 	return info
 }
 
+// uploaded is one uploaded file's outcome: the Track it added or, for a
+// duplicate, the Track already on its blob in that folder.
+type uploaded struct {
+	trackInfo
+	Duplicate bool `json:"duplicate"`
+}
+
 // listTracks returns every Track.
 func (a *api) listTracks(w http.ResponseWriter, r *http.Request, _ *caller) {
 	all, err := a.o.Store.Tracks(r.Context())
@@ -83,8 +90,11 @@ func (a *api) listTracks(w http.ResponseWriter, r *http.Request, _ *caller) {
 // uploadTracks adds a Track for each file in a multipart request (form
 // field "file"), into the folder ?folder= names or at the top of the
 // Library. Each file is stored as a blob named by its hash; its tags, or
-// else its file name, become the Track's metadata. A file without audio is
-// refused, along with the files after it.
+// else its file name, become the Track's metadata. A file whose blob
+// already has a Track in that folder adds nothing and is answered as a
+// duplicate naming that Track. A file without audio is refused with 415,
+// along with the files after it. The answer is 201 if any Track was added,
+// else 200.
 func (a *api) uploadTracks(w http.ResponseWriter, r *http.Request, c *caller) {
 	var folder int64
 	if q := r.URL.Query().Get("folder"); q != "" {
@@ -105,7 +115,8 @@ func (a *api) uploadTracks(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, "Send the files as multipart/form-data in the field \"file\".")
 		return
 	}
-	created := []trackInfo{}
+	out := []uploaded{}
+	status := http.StatusOK
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -119,39 +130,43 @@ func (a *api) uploadTracks(w http.ResponseWriter, r *http.Request, c *caller) {
 			part.Close()
 			continue
 		}
-		t, ok := a.addTrack(w, r, c, folder, part)
+		t, duplicate, ok := a.addTrack(w, r, c, folder, part)
 		part.Close()
 		if !ok {
 			return
 		}
-		created = append(created, newTrackInfo(t))
+		if !duplicate {
+			status = http.StatusCreated
+		}
+		out = append(out, uploaded{trackInfo: newTrackInfo(t), Duplicate: duplicate})
 	}
-	if len(created) == 0 {
+	if len(out) == 0 {
 		writeError(w, http.StatusBadRequest, "Send at least one file in the field \"file\".")
 		return
 	}
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, status, out)
 }
 
-// addTrack stores one uploaded file and adds its Track, or answers with
-// what went wrong.
-func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, folder int64, part *multipart.Part) (store.Track, bool) {
+// addTrack stores one uploaded file and adds its Track, or returns the
+// Track already on its blob in folder as a duplicate, or answers with what
+// went wrong.
+func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, folder int64, part *multipart.Part) (t store.Track, duplicate, ok bool) {
 	name := baseName(part.FileName())
 	staged, err := a.o.Blobs.Stage(part)
 	if err != nil {
 		uploadError(w, r, err)
-		return store.Track{}, false
+		return store.Track{}, false, false
 	}
 	info, err := a.o.Probe(r.Context(), staged.Path)
 	if errors.Is(err, audio.ErrNotAudio) {
 		staged.Discard()
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("%q isn't an audio file.", name))
-		return store.Track{}, false
+		writeError(w, http.StatusUnsupportedMediaType, fmt.Sprintf("%q isn't an audio file.", name))
+		return store.Track{}, false, false
 	}
 	if err != nil {
 		staged.Discard()
 		internalError(w, r, "probe upload", err)
-		return store.Track{}, false
+		return store.Track{}, false, false
 	}
 	meta := store.TrackMeta{
 		Title:    tag(info.Title),
@@ -167,25 +182,36 @@ func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, folder
 		meta.Title = "Untitled"
 	}
 	// A delete mustn't remove the blob between its commit and the
-	// Track that uses it.
+	// Track that uses it, and two uploads of one file into one folder
+	// mustn't both find no duplicate.
 	a.blobMu.Lock()
 	defer a.blobMu.Unlock()
+	t, err = a.o.Store.TrackOnBlobIn(r.Context(), staged.Hash, folder)
+	if err == nil {
+		staged.Discard()
+		return t, true, true
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		staged.Discard()
+		internalError(w, r, "look up duplicate", err)
+		return store.Track{}, false, false
+	}
 	if err := staged.Commit(); err != nil {
 		staged.Discard()
 		internalError(w, r, "store upload", err)
-		return store.Track{}, false
+		return store.Track{}, false, false
 	}
-	t, err := a.o.Store.CreateTrack(r.Context(), staged.Hash, folder, meta, c.user.ID, time.Now())
+	t, err = a.o.Store.CreateTrack(r.Context(), staged.Hash, folder, meta, c.user.ID, time.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		// The folder was deleted since the upload began.
 		writeError(w, http.StatusNotFound, "No such folder.")
-		return store.Track{}, false
+		return store.Track{}, false, false
 	}
 	if err != nil {
 		internalError(w, r, "create Track", err)
-		return store.Track{}, false
+		return store.Track{}, false, false
 	}
-	return t, true
+	return t, false, true
 }
 
 // baseName returns an uploaded file's name without any directory.
