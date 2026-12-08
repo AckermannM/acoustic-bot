@@ -137,11 +137,26 @@ func (p Program) Download(ctx context.Context, link, proxy, dst string) error {
 
 // Pipe streams link's audio, as it is offered, through proxy, until the
 // stream ends or the returned reader is closed. It is for live audio,
-// which is never kept.
+// which is never kept. yt-dlp hands live HLS to FFmpeg, which can't use a
+// SOCKS proxy, so a SOCKS proxy is given to the run as an HTTP one on
+// loopback that leads into it.
 func (p Program) Pipe(ctx context.Context, link, proxy string) (io.ReadCloser, error) {
-	args, done, err := p.common(proxy)
+	stop := func() {}
+	if isSOCKS(proxy) {
+		b, err := startBridge(ctx, proxy)
+		if err != nil {
+			return nil, err
+		}
+		proxy, stop = b.URL(), b.Close
+	}
+	args, cleanup, err := p.common(proxy)
 	if err != nil {
+		stop()
 		return nil, err
+	}
+	done := func() {
+		cleanup()
+		stop()
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	args = append(args, "--no-playlist", "--no-part", "-f", "bestaudio/best", "-o", "-", "--", link)
