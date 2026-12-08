@@ -126,15 +126,13 @@
 
   // --- Sorting -------------------------------------------------------
 
-  // width fixes a column's width while long lists render only some rows,
-  // so the columns don't shift as other rows render.
-  const columns: { column: SortColumn; label: string; right?: boolean; width?: string }[] = [
+  const columns: { column: SortColumn; label: string; right?: boolean }[] = [
     { column: "name", label: "Name" },
     { column: "artist", label: "Artist" },
     { column: "album", label: "Album" },
-    { column: "added", label: "Added by", width: "w-28" },
-    { column: "length", label: "Length", right: true, width: "w-20" },
-    { column: "plays", label: "Plays", right: true, width: "w-16" },
+    { column: "added", label: "Added by" },
+    { column: "length", label: "Length", right: true },
+    { column: "plays", label: "Plays", right: true },
   ];
 
   // A second click on the sorted column reverses it. A search best first
@@ -184,6 +182,33 @@
     return () => {
       removeEventListener("scroll", measure, opts);
       removeEventListener("resize", measure, opts);
+    };
+  });
+
+  // A long list keeps the column widths its first rendered rows get, so
+  // the columns don't shift as other rows render; they are taken afresh
+  // when the rows, the columns or the window's width change.
+  let head = $state<HTMLTableRowElement | null>(null);
+  let widths = $state<number[] | null>(null);
+
+  $effect(() => {
+    void [rows, searching, selection !== null, primary !== null, hasMenu];
+    widths = null;
+    if (!virtual) return;
+    let stale = false;
+    const take = () =>
+      tick().then(() => {
+        if (!stale && head) widths = [...head.cells].map((c) => c.getBoundingClientRect().width);
+      });
+    take();
+    const retake = () => {
+      widths = null;
+      take();
+    };
+    addEventListener("resize", retake);
+    return () => {
+      stale = true;
+      removeEventListener("resize", retake);
     };
   });
 
@@ -590,9 +615,16 @@
 {/snippet}
 
 <div class="overflow-x-auto" data-library-table>
-  <table class={["w-full text-sm", virtual && "table-fixed"]}>
+  <table class={["w-full text-sm", widths && "table-fixed"]}>
+    {#if widths}
+      <colgroup>
+        {#each widths as w, k (k)}
+          <col style:width="{w}px" />
+        {/each}
+      </colgroup>
+    {/if}
     <thead class="text-left text-muted-foreground">
-      <tr>
+      <tr bind:this={head}>
         {#if selection}
           <th class="w-8 py-1">
             {@render check(allSelected || (someSelected && "mixed"), "Select everything shown", () => selectAll(!allSelected))}
@@ -605,7 +637,7 @@
           {#if c.column === "added" && searching}
             <th class="py-1 pr-4 font-normal">Folder</th>
           {/if}
-          <th class={["py-1 font-normal", c.column !== "plays" && "pr-4", c.right && "text-right", virtual && c.width]} aria-sort={ariaSort(c.column)}>
+          <th class={["py-1 font-normal", c.column !== "plays" && "pr-4", c.right && "text-right"]} aria-sort={ariaSort(c.column)}>
             <button
               type="button"
               class={["inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none", sortedBy === c.column && "text-foreground"]}
