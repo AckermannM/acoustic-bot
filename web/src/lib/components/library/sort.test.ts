@@ -1,7 +1,7 @@
 // The Library table's row order (sort.ts).
 import { describe, expect, it } from "vitest";
 import type { Folder, Track } from "$lib/api";
-import { sortRows, type Row } from "./sort";
+import { bestFirst, sortRows, type Row } from "./sort";
 
 const folder = (id: number, name: string): Folder => ({ id, name, parentId: null, createdBy: null });
 const track = (id: number, title: string): Track =>
@@ -23,5 +23,14 @@ describe("sortRows", () => {
   it("sorts a search's results by any other column, folders still on top", () => {
     const rows = sortRows([folder(1, "Zeppelin"), folder(2, "Abba")], [track(1, "Zebra"), track(2, "Apple")], { column: "name", desc: true }, true);
     expect(names(rows)).toStrictEqual(["folder Zeppelin", "folder Abba", "Zebra", "Apple"]);
+  });
+});
+
+describe("bestFirst", () => {
+  it("holds only for a search under the sort without one, A–Z by name", () => {
+    expect(bestFirst({ column: "name", desc: false }, true)).toBe(true);
+    expect(bestFirst({ column: "name", desc: false }, false)).toBe(false);
+    expect(bestFirst({ column: "name", desc: true }, true)).toBe(false);
+    expect(bestFirst({ column: "length", desc: false }, true)).toBe(false);
   });
 });

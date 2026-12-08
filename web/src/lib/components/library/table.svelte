@@ -37,7 +37,7 @@
   import FolderNameInput from "./folder-name-input.svelte";
   import Highlighted from "./highlighted.svelte";
   import { rowItem, type Item } from "./selection";
-  import { sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
+  import { bestFirst, sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
 
   type Menu<T> = Snippet<[T, typeof DropdownMenu.Item, typeof DropdownMenu.Separator]>;
 
@@ -50,6 +50,8 @@
     folderName,
     folderHref,
     onOpenFolder,
+    focus = null,
+    onFocused,
     primary,
     connected,
     onPlay,
@@ -76,6 +78,12 @@
     folderName: (id: number | null) => string;
     folderHref: (id: number | null) => string;
     onOpenFolder: (id: number | null) => void;
+    /**
+     * Asks for the keyboard to go onto the row of folder from, or the first
+     * row without one; onFocused is called once it has.
+     */
+    focus?: { from: number | null } | null;
+    onFocused?: () => void;
     /** What Enter, double-click and ▶ do to a Track, if anything. */
     primary: { label: string } | null;
     /** Whether the primary action can run now. */
@@ -112,21 +120,27 @@
 
   // --- Sorting -------------------------------------------------------
 
-  const columns: { column: SortColumn; label: string; right?: boolean }[] = [
+  // width fixes a column's width while long lists render only some rows,
+  // so the columns don't shift as other rows render.
+  const columns: { column: SortColumn; label: string; right?: boolean; width?: string }[] = [
     { column: "name", label: "Name" },
     { column: "artist", label: "Artist" },
     { column: "album", label: "Album" },
-    { column: "added", label: "Added by" },
-    { column: "length", label: "Length", right: true },
-    { column: "plays", label: "Plays", right: true },
+    { column: "added", label: "Added by", width: "w-28" },
+    { column: "length", label: "Length", right: true, width: "w-20" },
+    { column: "plays", label: "Plays", right: true, width: "w-16" },
   ];
 
-  // A second click on the sorted column reverses it.
+  // A second click on the sorted column reverses it. A search best first
+  // shows no column as sorted; Name then sorts it Z–A, and again best first.
   const sortBy = (column: SortColumn) =>
     onSort({ column, desc: sort.column === column ? !sort.desc : false });
 
+  /** The column the rows are sorted by, if any. */
+  const sortedBy = $derived(bestFirst(sort, searching) ? null : sort.column);
+
   const ariaSort = (column: SortColumn) =>
-    sort.column !== column ? "none" : sort.desc ? "descending" : "ascending";
+    sortedBy !== column ? "none" : sort.desc ? "descending" : "ascending";
 
   // --- Rendering only what is near the screen ------------------------
 
@@ -216,6 +230,17 @@
     else if (row.kind === "folder") onOpenFolder(row.folder.id);
     else if (row.kind === "track" && primary) onPlay(row.track);
   }
+
+  // The keyboard comes back onto a row once a folder opens.
+  $effect(() => {
+    const f = focus;
+    if (!f || rows.length === 0) return;
+    untrack(() => {
+      const i = f.from === null ? -1 : folderIndex(f.from);
+      focusRow(i >= 0 ? i : 0);
+      onFocused?.();
+    });
+  });
 
   // --- Selecting -----------------------------------------------------
 
@@ -473,7 +498,7 @@
     {@render folderLink(f.parentId)}
   {/if}
   <td class="py-1 pr-4 text-muted-foreground">{f.createdBy?.username ?? ""}</td>
-  <td class="py-1 pr-4 text-right tabular-nums">{f.durationMs ? formatTime(f.durationMs) : ""}</td>
+  <td class="py-1 pr-4 text-right tabular-nums">{f.durationMs === undefined ? "" : formatTime(f.durationMs)}</td>
   <td class="py-1"></td>
   {#if hasMenu}
     <td class="py-1 pl-2">
@@ -544,8 +569,8 @@
   {/if}
 {/snippet}
 
-<div class="overflow-x-auto">
-  <table class="w-full text-sm">
+<div class="overflow-x-auto" data-library-table>
+  <table class={["w-full text-sm", virtual && "table-fixed"]}>
     <thead class="text-left text-muted-foreground">
       <tr>
         {#if selection}
@@ -560,14 +585,14 @@
           {#if c.column === "added" && searching}
             <th class="py-1 pr-4 font-normal">Folder</th>
           {/if}
-          <th class={["py-1 font-normal", c.column !== "plays" && "pr-4", c.right && "text-right"]} aria-sort={ariaSort(c.column)}>
+          <th class={["py-1 font-normal", c.column !== "plays" && "pr-4", c.right && "text-right", virtual && c.width]} aria-sort={ariaSort(c.column)}>
             <button
               type="button"
-              class={["inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none", sort.column === c.column && "text-foreground"]}
+              class={["inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none", sortedBy === c.column && "text-foreground"]}
               onclick={() => sortBy(c.column)}
             >
               {c.label}
-              {#if sort.column === c.column}
+              {#if sortedBy === c.column}
                 {#if sort.desc}
                   <ArrowDownIcon class="size-3" aria-hidden="true" />
                 {:else}

@@ -2,7 +2,7 @@
 // History API: router.ts decides what a URL means and whether a change adds
 // a history entry; this follows that and restores the route on Back and
 // Forward.
-import { defaultSort, format, historyMode, parse, type Change, type Route, type View } from "$lib/router";
+import { defaultSort, format, parse, step, type Change, type Route, type View } from "$lib/router";
 import type { Page } from "$lib/pages";
 
 const here = () => location.pathname + location.search;
@@ -27,41 +27,29 @@ export function follow(e: MouseEvent, go: () => void) {
 export class Navigation {
   /** What the web UI shows. */
   route = $state<Route>(parse(here()));
-  /**
-   * The route of the current history entry as it was visited: keystrokes
-   * of a search change the URL but not the place the entry stands for.
-   */
-  #entry: Route = parse(here());
+  /** Whether a search is being typed in the current history entry. */
+  #typing = false;
 
   /** Follows Back and Forward; returns a function that stops. */
   listen() {
     const restore = () => {
       this.route = parse(here());
-      this.#entry = this.route;
+      this.#typing = false;
     };
     addEventListener("popstate", restore);
     return () => removeEventListener("popstate", restore);
   }
 
-  /** Moves to next, for the reason change. */
+  /**
+   * Moves to next, for the reason change. The route is left as it is when
+   * next is already shown, so nothing that follows it runs again.
+   */
   go(next: Route, change: Change) {
-    const url = format(next);
-    if (historyMode(this.#entry, next, change) === "push") {
-      // The entry being left goes back to its own URL, without the search
-      // typed since, so Back returns to the place it stands for.
-      const own = format(this.#entry);
-      if (own !== here()) history.replaceState(null, "", own);
-      history.pushState(null, "", url);
-    } else if (url !== here()) {
-      history.replaceState(null, "", url);
-    }
-    const entry = this.#entry;
-    if (change === "pick") this.#entry = { ...entry, instance: next.instance };
-    else if (change === "sort") {
-      // The entry keeps its own search but takes the new sort.
-      if (entry.view.page === "library" && next.view.page === "library")
-        this.#entry = { ...entry, view: { ...entry.view, sort: next.view.sort } };
-    } else if (change !== "type") this.#entry = next;
+    const { history: mode, entry } = step({ route: this.route, typing: this.#typing }, next, change);
+    this.#typing = entry.typing;
+    if (mode === "none") return;
+    if (mode === "push") history.pushState(null, "", format(next));
+    else history.replaceState(null, "", format(next));
     this.route = next;
   }
 

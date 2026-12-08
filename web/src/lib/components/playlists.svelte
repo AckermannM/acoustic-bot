@@ -45,8 +45,11 @@
     onOpen: (id: number) => void;
     /** The URL of a Playlist, for its link. */
     playlistHref: (id: number) => string;
-    /** Called when the Playlist in the URL doesn't exist. */
-    onGone: () => void;
+    /**
+     * Called when the Playlist in the URL doesn't exist; shown says whether
+     * it was open here before it went.
+     */
+    onGone: (shown: boolean) => void;
   } = $props();
   const can = (p: string) => permissions.includes(p);
 
@@ -62,9 +65,10 @@
       const all = await listPlaylists();
       const detail = id === null || !all.some((p) => p.id === id) ? null : await getPlaylist(id);
       if (id !== openId) return; // another Playlist was opened meanwhile
+      const shown = id !== null && open?.id === id;
       playlists = all;
       open = detail;
-      if (id !== null && !detail) onGone();
+      if (id !== null && !detail) onGone(shown);
     } catch (e) {
       error = message(e);
     }

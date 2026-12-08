@@ -120,11 +120,25 @@ export function format(r: Route): string {
 }
 
 /**
- * Whether moving from the route of the current history entry to next adds
- * an entry ("push") or replaces the current one's URL ("replace"). Only a
- * visit somewhere else adds one, so Back means the previous place.
+ * The current history entry: the route its URL shows, and whether a search
+ * is being typed in it (begun, not yet committed).
  */
-export function historyMode(current: Route, next: Route, change: Change): "push" | "replace" {
-  if (change !== "visit") return "replace";
-  return format(current) === format(next) ? "replace" : "push";
+export type Entry = { route: Route; typing: boolean };
+
+/**
+ * What moving from the current entry to next does to history: "push" adds
+ * an entry, "replace" changes the current one's URL, and "none" leaves it
+ * be, as next is already shown. Visiting somewhere else adds an entry, so
+ * Back means the previous place. A search gets an entry of its own on its
+ * first keystroke, which later keystrokes replace, so Back before the
+ * search is committed still returns to the place searched from; committing
+ * it ends the typing, and the next keystroke starts another entry.
+ */
+export function step(at: Entry, next: Route, change: Change): { history: "push" | "replace" | "none"; entry: Entry } {
+  if (format(at.route) === format(next)) {
+    return { history: "none", entry: change === "visit" ? { route: at.route, typing: false } : at };
+  }
+  const typing = change === "type" ? true : change === "visit" ? false : at.typing;
+  const push = change === "visit" || (change === "type" && !at.typing);
+  return { history: push ? "push" : "replace", entry: { route: next, typing } };
 }
