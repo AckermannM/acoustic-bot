@@ -45,6 +45,8 @@ commands:
   import       import sinusbot --data <copy> --config <config.ini> [--dry-run]:
                import a SinusBot Library from a copy of its data
                (--check instead checks the copy, read-only)
+  export       export --out <folder>: write the Library's audio, a JSON
+               manifest and a database dump without secrets into a folder
   version      print the version
 `
 
@@ -61,6 +63,8 @@ func main() {
 		err = healthcheck()
 	case "import":
 		err = runImport(context.Background(), productionImportEnv, os.Args[2:], os.Stdout)
+	case "export":
+		err = runExport(context.Background(), os.LookupEnv, os.Args[2:], os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -70,7 +74,11 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "acoustic-bot:", err)
 		if errors.As(err, new(usageError)) {
-			fmt.Fprint(os.Stderr, importUsage)
+			if cmd == "export" {
+				fmt.Fprint(os.Stderr, exportUsage)
+			} else {
+				fmt.Fprint(os.Stderr, importUsage)
+			}
 			os.Exit(2)
 		}
 		os.Exit(1)

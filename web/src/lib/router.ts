@@ -8,7 +8,7 @@
 // desc for a sort other than A–Z by name; /playlists and
 // /playlists/{id} for an open Playlist; /queue; /users, /roles, /activity,
 // /settings, /egresses, /import (the last SinusBot import's report),
-// /account and /voice. ?instance= names the picked Instance
+// /account, /voice and /about. ?instance= names the picked Instance
 // anywhere but on the Instance page, whose path names it. Dialogs, the
 // selection and selection mode are never in the URL.
 
@@ -26,7 +26,9 @@ export type View =
   | { page: "library"; folder: number | null; query: string; sort: Sort }
   /** playlist is the open Playlist, if any. */
   | { page: "playlists"; playlist: number | null }
-  | { page: "queue" | "users" | "roles" | "activity" | "settings" | "egresses" | "import" | "account" | "voice" }
+  | {
+      page: "queue" | "users" | "roles" | "activity" | "settings" | "egresses" | "import" | "account" | "voice" | "about";
+    }
   /** A path the web UI doesn't know, kept as it was. */
   | { page: "notFound"; path: string };
 
@@ -44,7 +46,18 @@ export type Route = {
  */
 export type Change = "visit" | "type" | "pick" | "redirect" | "sort";
 
-const simplePages = ["queue", "users", "roles", "activity", "settings", "egresses", "import", "account", "voice"] as const;
+const simplePages = [
+  "queue",
+  "users",
+  "roles",
+  "activity",
+  "settings",
+  "egresses",
+  "import",
+  "account",
+  "voice",
+  "about",
+] as const;
 
 /** A positive decimal ID as written in a URL, without leading zeros; else null. */
 function id(s: string | null): number | null {

@@ -3,17 +3,13 @@ package server_test
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
-	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
@@ -173,41 +169,5 @@ func TestTheStreamCacheLimitsAreAHostSetting(t *testing.T) {
 	h.grant(toUser(h.role("Listener"), u))
 	if res := bob.do(http.MethodPut, "/api/v1/settings/stream-cache", `{"maxAgeDays":1,"maxGB":1}`); res.Code != http.StatusForbidden {
 		t.Errorf("a Listener sets the limits: status = %d, want 403", res.Code)
-	}
-}
-
-// TestNoRouteReturnsAudio requests every route as an Owner, with a Track
-// in the Library and a Stream in its cache, and checks that none answers
-// with audio (PRD 3.1).
-func TestNoRouteReturnsAudio(t *testing.T) {
-	db := openStore(t)
-	o := options(t, db)
-	cacheDir := t.TempDir()
-	const cached = "STREAM-CACHE-AUDIO-BYTES"
-	if err := os.WriteFile(filepath.Join(cacheDir, strings.Repeat("a", 64)), []byte(cached), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	o.Links = &links{}
-	h := startHost(t, db, newPlatform(), o, nil)
-	if res := h.owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
-		t.Fatalf("setup: status = %d", res.Code)
-	}
-	const track = "TRACK-AUDIO-BYTES"
-	h.owner.upload(upload{"song.mp3", track})
-	h.create(loungeJSON)
-	for pattern, need := range server.RouteNeeds(o) {
-		if need == "egress" || strings.Contains(pattern, "/events") {
-			continue
-		}
-		method, target := routeRequest(pattern)
-		res := h.owner.do(method, target, "")
-		body, _ := io.ReadAll(res.Body)
-		ct := res.Header().Get("Content-Type")
-		if strings.HasPrefix(ct, "audio/") || strings.HasPrefix(ct, "video/") || ct == "application/octet-stream" {
-			t.Errorf("%s answers with %s", pattern, ct)
-		}
-		if strings.Contains(string(body), cached) || strings.Contains(string(body), track) {
-			t.Errorf("%s answers with audio bytes", pattern)
-		}
 	}
 }

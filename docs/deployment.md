@@ -56,6 +56,25 @@ Back up the whole volume, either with the container stopped or after `sqlite3 /d
 
 **Encrypt the disk and the backups.** acoustic-bot doesn't encrypt its data at rest ([ADR-0002](adr/0002-third-party-terms-stance.md)), so use disk or volume encryption on the machine that runs acoustic-bot (e.g. LUKS) and an encrypting backup tool (e.g. restic or Borg).
 
+## Exporting everything
+
+To keep a copy you can read without acoustic-bot, or to leave it, an Owner exports the Host from its command line. It is the only way audio leaves acoustic-bot other than into a voice channel: the web UI and the API have no downloads ([ADR-0002](adr/0002-third-party-terms-stance.md)).
+
+```sh
+mkdir -p /srv/acoustic-bot-export && chown 10001:10001 /srv/acoustic-bot-export
+docker compose run --rm -v /srv/acoustic-bot-export:/export acoustic-bot \
+  export --out /export/2026-12-08
+```
+
+The folder named by `--out` must not exist yet or be empty. The export can run while the Host runs. It writes:
+
+- `library/`, every Track as an ordinary audio file named `Artist - Title.ext` (or `Title.ext` without an artist) in the Library's folders. The extension comes from the file's content. Characters that some file systems refuse become `_`, and a name taken twice in a folder gets ` (2)`, ` (3)`...
+- `sounds/`, every Sound, named after it.
+- `manifest.json`, listing the folders, Tracks, Sounds, Stations and Playlists with their metadata, each Track and Sound with its file and SHA-256. Playlists list their Tracks by ID, in order. A Track or Sound whose audio is missing from `blobs/` is listed with `"missing": true` and no file, and the command names it.
+- `acoustic-bot.db`, a copy of the database, which any SQLite tool opens. It holds no secrets: no passwords or password hashes, no sign-in, invite, reset or pairing tokens, no Egress credentials, no SMTP password, and no Voice server or channel passwords or Instance identities. So it is no backup to restore: nobody could sign in to it. To back up the Host, back up the volume (above).
+
+YouTube cookies are never exported. The export holds the Library's audio in the clear: keep it on an encrypted disk too.
+
 ## Moving from SinusBot
 
 acoustic-bot can import a SinusBot Library (folders, Tracks, URL entries, Playlists, SFX Tracks and the external music folder) from a **copy** of SinusBot's data directory. It never writes to that copy, and it reads only SinusBot's SQLite backend.
@@ -133,7 +152,7 @@ Owners set it under *Administration → Host settings → yt-dlp updates*, which
 
 ## YouTube cookies
 
-yt-dlp can send YouTube cookies with every download, which gets past some of YouTube's checks. They are optional and off by default. Owners paste them, in the Netscape `cookies.txt` format, under *Administration → Host settings → YouTube cookies*; once saved they are never shown again, only replaced or removed. **Use a throwaway account only: it can be banned.** acoustic-bot never asks for anyone's own Google login. How to export cookies, and about PO tokens, is in yt-dlp's wiki: [passing cookies](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp), [exporting YouTube cookies](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) and [the PO token guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide).
+yt-dlp can send YouTube cookies with every download, which gets past some of YouTube's checks. They are optional and off by default. Owners paste them, in the Netscape `cookies.txt` format, under *Administration → Host settings → YouTube cookies*; once saved they are never shown again, only replaced or removed. **Use a throwaway account only: it can be banned.** acoustic-bot never asks for anyone's own Google login. How to export cookies, and about PO tokens, is in yt-dlp's wiki: [passing cookies](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp), [exporting YouTube cookies](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) and [the PO token guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide). acoustic-bot ships no cookies or tokens of its own.
 
 ## Third-party terms
 

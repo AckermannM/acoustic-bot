@@ -13,6 +13,7 @@
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
   import Egresses from "$lib/components/egresses.svelte";
   import ImportReport from "$lib/components/import-report.svelte";
+  import AboutPage from "$lib/components/about.svelte";
   import AppSidebar from "$lib/components/app-sidebar.svelte";
   import PlayerBar from "$lib/components/player-bar.svelte";
   import { Toaster } from "$lib/components/ui/sonner/index.js";
@@ -234,6 +235,8 @@
             <Egresses {session} />
           {:else if view.page === "voice"}
             <VoiceIdentities />
+          {:else if view.page === "about"}
+            <AboutPage {about} sourceUrl={upstreamSourceUrl} />
           {:else if view.page === "queue"}
             <Queue {instances} />
           {:else if view.page === "playlists"}

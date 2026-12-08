@@ -3,6 +3,7 @@
 import DiscIcon from "@lucide/svelte/icons/disc-3";
 import FileInputIcon from "@lucide/svelte/icons/file-input";
 import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
+import InfoIcon from "@lucide/svelte/icons/info";
 import HouseWifiIcon from "@lucide/svelte/icons/house-wifi";
 import LibraryIcon from "@lucide/svelte/icons/library";
 import ListOrderedIcon from "@lucide/svelte/icons/list-ordered";
@@ -25,7 +26,8 @@ export type Page =
   | "egresses"
   | "import"
   | "account"
-  | "voice";
+  | "voice"
+  | "about";
 
 export type PageInfo = {
   page: Page;
@@ -52,6 +54,7 @@ export const pages: PageInfo[] = [
   { page: "import", title: "SinusBot import", section: "Administration", icon: FileInputIcon, ownerOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },
   { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },
+  { page: "about", title: "About", section: "Help", icon: InfoIcon },
 ];
 
 /** The pages under the User's own menu. */
