@@ -1,6 +1,7 @@
 // The pages of the web UI, as the sidebar lists them and the breadcrumbs
 // name them.
 import DiscIcon from "@lucide/svelte/icons/disc-3";
+import FileInputIcon from "@lucide/svelte/icons/file-input";
 import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
 import HouseWifiIcon from "@lucide/svelte/icons/house-wifi";
 import LibraryIcon from "@lucide/svelte/icons/library";
@@ -22,6 +23,7 @@ export type Page =
   | "activity"
   | "settings"
   | "egresses"
+  | "import"
   | "account"
   | "voice";
 
@@ -47,6 +49,7 @@ export const pages: PageInfo[] = [
   { page: "activity", title: "Activity log", section: "Administration", icon: ScrollTextIcon, needs: "users.manage" },
   { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, ownerOnly: true },
   { page: "egresses", title: "Egresses", section: "Administration", icon: HouseWifiIcon, needs: "egress.pair" },
+  { page: "import", title: "SinusBot import", section: "Administration", icon: FileInputIcon, ownerOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },
   { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },
 ];
@@ -59,3 +62,4 @@ export const mayOpen = (p: PageInfo, s: { user: { owner: boolean }; permissions:
   (!p.ownerOnly || s.user.owner) && (!p.needs || s.permissions.includes(p.needs));
 
 export const pageInfo = (p: Page) => pages.find((x) => x.page === p) ?? pages[0];
+

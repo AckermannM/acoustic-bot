@@ -36,6 +36,14 @@ const (
 	ItemsMoved   Action = "library.moved"
 	ItemsDeleted Action = "library.deleted"
 
+	// TrackImported and FolderImported are imported from SinusBot for
+	// the first time; TrackReimported and FolderReimported are updated by
+	// a later import.
+	TrackImported    Action = "track.imported"
+	TrackReimported  Action = "track.reimported"
+	FolderImported   Action = "folder.imported"
+	FolderReimported Action = "folder.reimported"
+
 	PlaylistCreated Action = "playlist.created"
 	PlaylistEdited  Action = "playlist.edited"
 	PlaylistDeleted Action = "playlist.deleted"
