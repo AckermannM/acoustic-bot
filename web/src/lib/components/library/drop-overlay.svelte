@@ -5,6 +5,7 @@
   // overlay names the folder they'll go into. Drags of anything but files,
   // such as rows within the page, are left alone.
   import UploadIcon from "@lucide/svelte/icons/upload";
+  import { rowDragType } from "./row-drag.svelte";
 
   let {
     folderId,
@@ -28,7 +29,10 @@
   // between the page's own elements, so it can't tell).
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const carriesFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
+  const carriesFiles = (e: DragEvent) => {
+    const types = e.dataTransfer?.types ?? [];
+    return types.includes("Files") && !types.includes(rowDragType);
+  };
 
   function rowUnder(e: DragEvent): number | null {
     const row = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-folder-id]") : null;
