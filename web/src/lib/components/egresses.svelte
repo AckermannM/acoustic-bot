@@ -146,7 +146,7 @@
     <Card.Header>
       <Card.Title>Egresses</Card.Title>
       <Card.Description>
-        An Egress runs on a home network and carries the bot's yt-dlp downloads out through that
+        An Egress runs on a home network and carries the Host's yt-dlp downloads out through that
         connection, so YouTube sees a home address instead of the Host's. It only dials out: no port
         forwarding at home.
       </Card.Description>

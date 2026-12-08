@@ -81,7 +81,7 @@ func (r *Router) playback() []Command {
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.shuffle},
 		{Name: "search", Args: "<words>", Summary: "find Tracks in the Library by title, artist or album",
 			Needs: []access.Permission{access.LibraryView, access.PlaybackControl}, Run: r.search},
-		{Name: "join", Summary: "move the bot to your channel",
+		{Name: "join", Summary: "move this Instance to your channel",
 			Needs: []access.Permission{access.InstanceConnect}, Run: r.join},
 	}
 }
@@ -95,9 +95,9 @@ func (r *Router) join(c Call) string {
 	case errors.Is(err, instance.ErrNotConnected):
 		return notConnectedReply
 	case errors.Is(err, instance.ErrNoSuchClient):
-		return "The Voice server doesn't show you right now, so the bot can't find you. Try again in a moment."
+		return "The Voice server doesn't show you right now, so this Instance can't find you. Try again in a moment."
 	}
-	return fmt.Sprintf("The bot couldn't join your channel: %v", err)
+	return fmt.Sprintf("This Instance couldn't join your channel: %v", err)
 }
 
 const (

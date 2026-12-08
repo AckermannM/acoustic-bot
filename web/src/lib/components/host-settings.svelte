@@ -111,7 +111,7 @@
     <Card.Content class="grid gap-6">
       <form class="grid gap-4 sm:grid-cols-2" onsubmit={save}>
         <div class="grid gap-2">
-          <Label for="smtp-host">Server</Label>
+          <Label for="smtp-host">SMTP host</Label>
           <Input id="smtp-host" placeholder="smtp.example.org" autocomplete="off" required bind:value={host} />
         </div>
         <div class="grid gap-2">

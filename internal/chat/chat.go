@@ -165,7 +165,7 @@ func (r *Router) record(c Call, action activity.Action, subject string) {
 }
 
 // internalErrorReply is the answer when something went wrong on the Host.
-const internalErrorReply = "Something went wrong on the bot's side. Try again later."
+const internalErrorReply = "Something went wrong on the Host's side. Try again later."
 
 // Handle answers a chat message sent to the Instance with that ID, or
 // returns "" when there is nothing to say: the message isn't a command, or
@@ -298,7 +298,7 @@ func (r *Router) link(c Call) string {
 		return internalErrorReply
 	}
 	r.log.Info("Voice identity linked", "user_id", u.ID, "uid", c.Message.From.UID)
-	return fmt.Sprintf("Linked: the bot now knows you as %s.", u.Username)
+	return fmt.Sprintf("Linked: this Voice identity is now %s's.", u.Username)
 }
 
 // resetLinkLifetime is how long a reset link sent in chat works.
