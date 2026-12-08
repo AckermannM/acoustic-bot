@@ -1,6 +1,8 @@
 package chat_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -27,6 +29,17 @@ type player struct {
 	previousBy instance.Adder
 	paused     bool
 	position   time.Duration
+	// joined is the client !join moved the Instance to; joinErr fails it.
+	joined  string
+	joinErr error
+}
+
+func (p *player) Join(_ context.Context, _ int64, clientID string) error {
+	if p.joinErr != nil {
+		return p.joinErr
+	}
+	p.joined = clientID
+	return nil
 }
 
 func (p *player) Previous(_ int64, by instance.Adder) error {
@@ -694,6 +707,33 @@ func TestClearqAndCqClearTheQueueAndSayHowMuch(t *testing.T) {
 	}
 	if help := b.say(stranger, "!help"); !strings.Contains(help, "!clearq – clear the Queue; what plays now plays on (also !cq)") {
 		t.Errorf("help = %q, want !clearq with its alias", help)
+	}
+}
+
+func TestJoinMovesTheInstanceToTheCallersChannel(t *testing.T) {
+	b, p := newDJ(t, access.InstanceConnect)
+
+	if got := b.say(stranger, "!join"); got != "Coming." || p.joined != stranger.ID {
+		t.Errorf("!join = %q, joined %q; want the Instance moved to the caller", got, p.joined)
+	}
+	p.joinErr = instance.ErrNoSuchClient
+	if got := b.say(stranger, "!join"); !strings.Contains(got, "can't find you") {
+		t.Errorf("!join for someone the server doesn't show = %q", got)
+	}
+	p.joinErr = instance.ErrNotConnected
+	if got := b.say(stranger, "!join"); got != "This Instance isn't connected." {
+		t.Errorf("!join while disconnected = %q", got)
+	}
+	p.joinErr = errors.New("wrong channel password")
+	if got := b.say(stranger, "!join"); !strings.Contains(got, "couldn't join your channel") {
+		t.Errorf("!join refused by the server = %q", got)
+	}
+}
+
+func TestJoinNeedsConnect(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	if got := b.say(stranger, "!join"); !strings.Contains(got, "may not") || p.joined != "" {
+		t.Errorf("!join without connect = %q, joined %q; want a refusal", got, p.joined)
 	}
 }
 

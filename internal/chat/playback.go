@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -30,6 +31,7 @@ type Player interface {
 	SetShuffle(id int64, on bool)
 	SeekTo(id int64, pos time.Duration) error
 	SeekBy(id int64, d time.Duration) error
+	Join(ctx context.Context, id int64, clientID string) error
 }
 
 // queueListMax is how many Queue items !queue lists.
@@ -76,7 +78,23 @@ func (r *Router) playback() []Command {
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.shuffle},
 		{Name: "search", Args: "<words>", Summary: "find Tracks in the Library by title, artist or album",
 			Needs: []access.Permission{access.LibraryView, access.PlaybackControl}, Run: r.search},
+		{Name: "join", Summary: "move the bot to your channel",
+			Needs: []access.Permission{access.InstanceConnect}, Run: r.join},
 	}
+}
+
+// join moves the Instance to the caller's channel.
+func (r *Router) join(c Call) string {
+	err := r.o.Player.Join(c.Ctx, c.Instance.ID, c.Message.From.ID)
+	switch {
+	case err == nil:
+		return "Coming."
+	case errors.Is(err, instance.ErrNotConnected):
+		return notConnectedReply
+	case errors.Is(err, instance.ErrNoSuchClient):
+		return "The Voice server doesn't show you right now, so the bot can't find you. Try again in a moment."
+	}
+	return fmt.Sprintf("The bot couldn't join your channel: %v", err)
 }
 
 const (

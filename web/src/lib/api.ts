@@ -120,6 +120,18 @@ export type Instance = {
   idleSource: Source | null;
   /** What plays when it connects; null for nothing (then the idle source plays). */
   startupSource: Source | null;
+  /** The volume music plays at while others talk in its channel, in percent of its volume. */
+  talkDuckVolume: number;
+  /** The volume music plays at while a Sound plays, in percent of its volume. */
+  soundDuckVolume: number;
+  /** What it does while alone in its channel. */
+  aloneMode: AloneMode;
+  /** The TeamSpeak UID of the client whose channel it follows; "" for nobody. */
+  followUid: string;
+  /** Whether a channel it is moved to becomes its channel. */
+  rememberChannel: boolean;
+  /** Whether it reconnects after a server kick. */
+  returnAfterKick: boolean;
   status: {
     state: InstanceState;
     channel: Channel | null;
@@ -190,7 +202,16 @@ export type InstanceSettings = Partial<{
   nowPlayingInDescription: boolean;
   idleSource: Source | null;
   startupSource: Source | null;
+  talkDuckVolume: number;
+  soundDuckVolume: number;
+  aloneMode: AloneMode;
+  followUid: string;
+  rememberChannel: boolean;
+  returnAfterKick: boolean;
 }>;
+
+/** What an Instance does while alone in its channel: nothing, play on silently, or hold the Track until someone joins. */
+export type AloneMode = "off" | "mute" | "stop";
 
 export const listInstances = () => call<Instance[]>("GET", "/instances");
 
