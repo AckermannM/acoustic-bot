@@ -116,23 +116,35 @@ func NewPlayer(o PlayerOptions) *Player {
 // whatever plays now. tag is what Playing reports until src ends. The
 // Player closes src.
 func (p *Player) Play(src io.ReadCloser, tag any) {
-	p.replace(src, tag, false)
+	p.mu.Lock()
+	old := p.swapLocked(src, tag)
+	p.mu.Unlock()
+	p.swapped(old)
 }
 
 // Seek is Play, but a paused source's place is taken by src paused: it
 // starts once Resume comes. Play otherwise.
 func (p *Player) Seek(src io.ReadCloser, tag any) {
-	p.replace(src, tag, true)
+	p.mu.Lock()
+	paused := p.src != nil && p.paused
+	old := p.swapLocked(src, tag)
+	p.paused = paused
+	p.mu.Unlock()
+	p.swapped(old)
 }
 
-// replace plays src in place of what plays now, paused if keepPause and
-// a source is paused now.
-func (p *Player) replace(src io.ReadCloser, tag any, keepPause bool) {
-	p.mu.Lock()
-	old := p.src
-	paused := keepPause && old != nil && p.paused
-	p.src, p.tag, p.tail, p.srcFrames, p.paused = src, tag, 0, 0, paused
-	p.mu.Unlock()
+// swapLocked makes src, tagged tag, the source that plays, from its
+// start, and returns the source it took the place of, if any. p.mu is
+// held.
+func (p *Player) swapLocked(src io.ReadCloser, tag any) (old io.ReadCloser) {
+	old = p.src
+	p.src, p.tag, p.tail, p.srcFrames, p.paused = src, tag, 0, 0, false
+	return old
+}
+
+// swapped closes old, the source swapLocked replaced, if any, and wakes
+// the mixer for the new one.
+func (p *Player) swapped(old io.ReadCloser) {
 	if old != nil {
 		old.Close()
 	}

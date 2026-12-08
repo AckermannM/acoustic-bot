@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/audio"
@@ -75,7 +76,7 @@ type Track struct {
 	// Duration is how long the Library says the Track is; 0 if unknown.
 	Duration time.Duration `json:"-"`
 	// Live is set for audio that plays without end, such as a Station's;
-	// it can't be seeked.
+	// seeking in it is refused.
 	Live bool `json:"-"`
 }
 
@@ -99,6 +100,11 @@ type QueueItem struct {
 	// ID names the item for as long as it is queued.
 	ID    int64 `json:"id"`
 	Track Track `json:"track"`
+	Adder
+}
+
+// Adder is who added a Queue item.
+type Adder struct {
 	// AddedBy is the User who added it, or 0 for someone who isn't one.
 	AddedBy int64 `json:"addedBy"`
 	// By names who added it, for people to read.
@@ -230,7 +236,7 @@ var (
 	ErrNotPaused = errors.New("nothing is paused")
 	// ErrNotSeekable is returned for a seek in live audio, such as a
 	// Station's.
-	ErrNotSeekable = errors.New("live audio can't be seeked")
+	ErrNotSeekable = errors.New("can't seek in live audio")
 )
 
 // NewManager returns a Manager with no Instance running.
@@ -403,10 +409,14 @@ const historyMax = 20
 // Previous goes back on the Instance. Within the first 3 s of a Track, or
 // while nothing plays, it plays the latest Track of the play history and
 // puts the current Track back at Queue position 1: as the Queue item it
-// was, or else as one added by the User addedBy (0 for none), named by.
+// was, or else as one added by, who pressed previous.
 // Later in a Track, or with no history, it starts the current Track again.
 // With neither a Track nor history it returns ErrNothingBefore.
-func (m *Manager) Previous(id, addedBy int64, by string) error {
+//
+// After stop, nothing plays, so the latest Track of the history is the
+// one stop ended, or the last to end on its own: Previous plays that one
+// again, from its start, rather than the one before it, on purpose.
+func (m *Manager) Previous(id int64, by Adder) error {
 	r := m.running(id)
 	if r == nil {
 		return ErrNotConnected
@@ -432,19 +442,24 @@ func (m *Manager) Previous(id, addedBy int64, by string) error {
 		// The current Track is the latest in the history.
 		hist = hist[:len(hist)-1]
 	}
+	// With nothing playing (after stop, or once the Queue ran out), the
+	// latest Track of the history is the one that played last: it plays
+	// again below, and nothing returns to the Queue.
 	if cur != nil && (len(hist) == 0 || cur.from+r.player.Position() > previousRestart) {
 		return r.playLocked(*cur, true)
 	}
 	if len(hist) == 0 {
 		return ErrNothingBefore
 	}
+	// The Track it goes back to keeps the Queue item it came with, so
+	// that it returns to the Queue as that item if it is left in turn.
 	back := hist[len(hist)-1]
-	if err := r.playLocked(playing{Track: back}, true); err != nil {
+	if err := r.playLocked(back, true); err != nil {
 		return err
 	}
 	r.history = hist[:len(hist)-1]
 	if cur != nil {
-		it := QueueItem{ID: itemID, Track: cur.Track, AddedBy: addedBy, By: by}
+		it := QueueItem{ID: itemID, Track: cur.Track, Adder: by}
 		if cur.item != nil {
 			it = *cur.item
 		}
@@ -545,9 +560,16 @@ func (m *Manager) seek(id int64, target func(now time.Duration) time.Duration) e
 		return nil
 	}
 	defer r.mu.Unlock()
-	if err := r.decodeLocked(p, pos, true); err != nil {
+	src, p, err := r.decodeLocked(p, pos)
+	if err != nil {
 		return err
 	}
+	// Past the end of a Track whose length is unknown, the audio ends
+	// before any of it is heard: ended then moves on like next.
+	h := heard{ReadCloser: src, heard: new(atomic.Bool)}
+	p.heard = h.heard
+	// A seek keeps a pause: the audio then waits, paused, for Resume.
+	r.player.Seek(h, p)
 	m.Changed(id)
 	return nil
 }
@@ -892,9 +914,10 @@ type run struct {
 	// playlist is the Playlist that plays whenever the Queue is empty, if
 	// any.
 	playlist *activePlaylist
-	// history holds the Tracks that started, the latest last, but for
-	// those started by Previous and loops. It lasts while the run does.
-	history []Track
+	// history is the play history: the Tracks that started, the latest
+	// last, each with the Queue item it came from, if any, but for those
+	// started by Previous and loops. It lasts while the run does.
+	history []playing
 	// started is set once the run has connected and played its startup
 	// source.
 	started bool
@@ -932,11 +955,36 @@ type playing struct {
 	recorded bool
 	// from is where in the Track its decoder started.
 	from time.Duration
+	// heard is set, for audio a seek started, once some of it was read;
+	// it is nil for audio that didn't start with a seek.
+	heard *atomic.Bool
+}
+
+// seekWentPastTheEnd reports whether p started with a seek and ended
+// without any audio: the seek went past the end of a Track whose length
+// is unknown.
+func (p playing) seekWentPastTheEnd() bool {
+	return p.heard != nil && !p.heard.Load()
+}
+
+// heard is a source that marks heard once some of it is read.
+type heard struct {
+	io.ReadCloser
+	heard *atomic.Bool
+}
+
+func (h heard) Read(b []byte) (int, error) {
+	n, err := h.ReadCloser.Read(b)
+	if n > 0 {
+		h.heard.Store(true)
+	}
+	return n, err
 }
 
 // ended plays what comes next after the Track tagged tag ended on its own,
 // unless something else started or someone stopped it since: the same
-// Track again with repeat one, else the next one.
+// Track again with repeat one, else the next one. An end that a seek past
+// the end caused isn't one on its own: like next, it plays the next one.
 func (r *run) ended(tag any) {
 	r.mu.Lock()
 	p, ok := tag.(playing)
@@ -944,7 +992,7 @@ func (r *run) ended(tag any) {
 		r.mu.Unlock()
 		return
 	}
-	if r.m.repeat(r.id) == store.RepeatOne {
+	if r.m.repeat(r.id) == store.RepeatOne && !p.seekWentPastTheEnd() {
 		err := r.loopLocked(p)
 		if err == nil {
 			r.mu.Unlock()
@@ -1058,14 +1106,16 @@ func (r *run) startItemLocked(it QueueItem) error {
 	return r.recordLocked(playing{Track: it.Track, item: &it})
 }
 
-// recordLocked plays p and adds it to the play history, which keeps the
-// latest historyMax Tracks. r.mu is held.
+// recordLocked plays p and adds it, with the Queue item it came from, to
+// the play history, which keeps the latest historyMax Tracks. r.mu is
+// held.
 func (r *run) recordLocked(p playing) error {
-	p.recorded = true
-	if err := r.playLocked(p, true); err != nil {
+	rec := p
+	rec.recorded = true
+	if err := r.playLocked(rec, true); err != nil {
 		return err
 	}
-	r.history = append(r.history, p.Track)
+	r.history = append(r.history, p)
 	if n := len(r.history) - historyMax; n > 0 {
 		r.history = slices.Delete(r.history, 0, n)
 	}
@@ -1081,9 +1131,11 @@ func (r *run) loopLocked(p playing) error {
 // playLocked starts the audio pipeline if need be and plays p on it,
 // announcing it if announce. r.mu is held.
 func (r *run) playLocked(p playing, announce bool) error {
-	if err := r.decodeLocked(p, 0, false); err != nil {
+	src, p, err := r.decodeLocked(p, 0)
+	if err != nil {
 		return err
 	}
+	r.player.Play(src, p)
 	if !announce {
 		r.countLocked(p.Track)
 		return nil
@@ -1092,14 +1144,14 @@ func (r *run) playLocked(p playing, announce bool) error {
 	return nil
 }
 
-// decodeLocked starts the audio pipeline if need be and plays p on it from
-// the position from on, in place of what plays. A seek keeps a pause: p
-// then waits, paused, for Resume. r.mu is held.
-func (r *run) decodeLocked(p playing, from time.Duration, seek bool) error {
+// decodeLocked starts the audio pipeline if need be and starts decoding p
+// from the position from on. It returns the audio, and p as a new start
+// to tag it with on the Player. r.mu is held.
+func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playing, error) {
 	if r.player == nil {
 		enc, err := r.m.o.NewEncoder()
 		if err != nil {
-			return fmt.Errorf("start the audio encoder: %w", err)
+			return nil, p, fmt.Errorf("start the audio encoder: %w", err)
 		}
 		r.player = audio.NewPlayer(audio.PlayerOptions{
 			Encoder: enc,
@@ -1113,16 +1165,11 @@ func (r *run) decodeLocked(p playing, from time.Duration, seek bool) error {
 	}
 	src, err := r.m.o.Decode(p.Path, from)
 	if err != nil {
-		return fmt.Errorf("decode the Track: %w", err)
+		return nil, p, fmt.Errorf("decode the Track: %w", err)
 	}
 	r.plays++
-	p.play, p.from = r.plays, from
-	if seek {
-		r.player.Seek(src, p)
-	} else {
-		r.player.Play(src, p)
-	}
-	return nil
+	p.play, p.from, p.heard = r.plays, from, nil
+	return src, p, nil
 }
 
 // nowPlayingTimeout bounds counting a play and announcing it.

@@ -24,7 +24,7 @@ func TestPreviousEarlyInATrackPlaysTheOneBeforeAndQueuesTheCurrentAtOne(t *testi
 		}
 		time.Sleep(2 * time.Second)
 
-		if err := m.Previous(7, 99, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -54,7 +54,7 @@ func TestPreviousLaterInATrackStartsItAgain(t *testing.T) {
 		time.Sleep(4 * time.Second)
 		first := s.get("/blobs/b")
 
-		if err := m.Previous(7, 99, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -70,7 +70,7 @@ func TestPreviousLaterInATrackStartsItAgain(t *testing.T) {
 
 		// Early in it again, previous goes back past it to the first.
 		time.Sleep(time.Second)
-		if err := m.Previous(7, 99, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -96,7 +96,7 @@ func TestPreviousAfterSeekingPastTheFirst3sStartsTheTrackAgain(t *testing.T) {
 		}
 		synctest.Wait()
 
-		if err := m.Previous(7, 99, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -114,14 +114,14 @@ func TestPreviousWithNoHistoryStartsTheTrackAgainOrHasNothingToGoBackTo(t *testi
 		m, _, s := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
 		m.Connect(7, cfg)
 		synctest.Wait()
-		if err := m.Previous(7, 99, "dj"); !errors.Is(err, instance.ErrNothingBefore) {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); !errors.Is(err, instance.ErrNothingBefore) {
 			t.Errorf("previous on an idle Instance = %v, want ErrNothingBefore", err)
 		}
 
 		mustEnqueue(t, m, 7, item(tr(1, "a"), 0), false)
 		time.Sleep(time.Second)
 		first := s.get("/blobs/a")
-		if err := m.Previous(7, 99, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -155,7 +155,7 @@ func TestPreviousReachesThe20LatestTracksFromAnySource(t *testing.T) {
 
 		var back []int64
 		for {
-			err := m.Previous(7, 99, "dj")
+			err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -189,7 +189,7 @@ func TestPreviousReachesAPlaylistTrack(t *testing.T) {
 		if err := m.Next(7); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Previous(7, 99, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		if got, q := playing(m, 7), queued(m, 7); got != 1 || !equal(q, []int64{2}) {
@@ -212,7 +212,7 @@ func TestATrackStartedByPreviousIsCountedAndAnnounced(t *testing.T) {
 			synctest.Wait()
 		}
 
-		if err := m.Previous(l.in.ID, 0, "Stranger"); err != nil {
+		if err := m.Previous(l.in.ID, instance.Adder{By: "Stranger"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -238,7 +238,7 @@ func TestThePlayHistoryLastsThroughReconnectsButNotADisconnect(t *testing.T) {
 		p.Live()[0].Drop(errors.New("connection timed out"))
 		time.Sleep(3 * time.Second) // back after 2 s, the position held meanwhile
 		synctest.Wait()
-		if err := m.Previous(7, 0, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		if got := playing(m, 7); got != 1 {
@@ -251,7 +251,7 @@ func TestThePlayHistoryLastsThroughReconnectsButNotADisconnect(t *testing.T) {
 		m.Connect(7, cfg)
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if err := m.Previous(7, 0, "dj"); !errors.Is(err, instance.ErrNothingBefore) {
+		if err := m.Previous(7, instance.Adder{By: "dj"}); !errors.Is(err, instance.ErrNothingBefore) {
 			t.Errorf("previous after a disconnect = %v, want ErrNothingBefore", err)
 		}
 	})
@@ -284,7 +284,7 @@ func TestPreviousEndsAPauseWhenItStartsTheTrackAgainAndWhenItGoesBack(t *testing
 			t.Fatal(err)
 		}
 		time.Sleep(time.Second)
-		if err := m.Previous(7, 99, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -300,7 +300,7 @@ func TestPreviousEndsAPauseWhenItStartsTheTrackAgainAndWhenItGoesBack(t *testing
 			t.Fatal(err)
 		}
 		time.Sleep(time.Second)
-		if err := m.Previous(7, 99, "dj"); err != nil {
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -332,7 +332,7 @@ func TestTheDescriptionShowsTheTrackPlayingAfterPreviousEndsAPause(t *testing.T)
 		if d := s.Description(); d != "⏸ New Order – Blue Monday" {
 			t.Fatalf("description while paused = %q, want the Track marked paused", d)
 		}
-		if err := m.Previous(l.in.ID, 0, "dj"); err != nil {
+		if err := m.Previous(l.in.ID, instance.Adder{By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -351,12 +351,74 @@ func TestTheDescriptionShowsTheTrackPlayingAfterPreviousEndsAPause(t *testing.T)
 		if d := s.Description(); d != "⏸ Untitled" {
 			t.Fatalf("description while paused = %q, want the Track marked paused", d)
 		}
-		if err := m.Previous(l.in.ID, 0, "dj"); err != nil {
+		if err := m.Previous(l.in.ID, instance.Adder{By: "dj"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
 		if d := s.Description(); d != "♪ New Order – Blue Monday" {
 			t.Errorf("description after previous went back from the paused Track = %q, want the Track before playing", d)
+		}
+	})
+}
+
+func TestATrackPreviousReplaysKeepsItsOriginalAdderWhenItReturnsToTheQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "a"), 10), false)
+		mustEnqueue(t, m, 7, item(tr(2, "b"), 20), false)
+		mustEnqueue(t, m, 7, item(tr(3, "c"), 30), false)
+		for range 2 {
+			if err := m.Next(7); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Back to 2, then back past it to 1: 2, which previous replayed,
+		// returns to the Queue still added by 20.
+		for range 2 {
+			if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		q := m.Status(7).Queue
+		if got := playing(m, 7); got != 1 || !equal(queued(m, 7), []int64{2, 3}) {
+			t.Fatalf("playing %d, queue %v; want 1, [2 3]", got, queued(m, 7))
+		}
+		if q[0].AddedBy != 20 || q[1].AddedBy != 30 {
+			t.Errorf("queue = %+v, want 2 added by 20 and 3 by 30", q)
+		}
+	})
+}
+
+func TestPreviousAfterStopPlaysTheLatestTrackOfThePlayHistory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "a"), 10), false)
+		mustEnqueue(t, m, 7, item(tr(2, "b"), 20), false)
+		if err := m.Next(7); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Stop(7); err != nil {
+			t.Fatal(err)
+		}
+
+		// Nothing plays, so the latest Track of the history is the one
+		// stop ended, and nothing returns to the Queue.
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, q := playing(m, 7), queued(m, 7); got != 2 || len(q) != 0 {
+			t.Errorf("previous after stop: playing %d, queue %v; want 2, the Track stop ended, and the Queue empty", got, q)
+		}
+		if err := m.Previous(7, instance.Adder{AddedBy: 99, By: "dj"}); err != nil {
+			t.Fatal(err)
+		}
+		if q := m.Status(7).Queue; playing(m, 7) != 1 || !equal(queued(m, 7), []int64{2}) || q[0].AddedBy != 20 {
+			t.Errorf("then previous: playing %d, queue %+v; want 1, and 2 queued, still added by 20", playing(m, 7), q)
 		}
 	})
 }

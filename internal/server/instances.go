@@ -232,8 +232,11 @@ func noSuchInstance(w http.ResponseWriter) {
 	writeError(w, http.StatusNotFound, "No such Instance.")
 }
 
+// notConnectedMsg is what a 409 for an Instance that isn't connected says.
+const notConnectedMsg = "The Instance isn't connected."
+
 func notConnected(w http.ResponseWriter) {
-	writeError(w, http.StatusConflict, "The Instance isn't connected.")
+	writeError(w, http.StatusConflict, notConnectedMsg)
 }
 
 // readJSON decodes a small JSON request body into v, or answers 400 with

@@ -11,6 +11,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -168,6 +169,49 @@ func TestSeekingBelowZeroStartsOverAndPastTheEndPlaysTheNextQueueItem(t *testing
 		synctest.Wait()
 		if st := m.Status(7); st.Playing != nil {
 			t.Errorf("after seeking to the end of the last Track: playing %+v, want nothing", st.Playing)
+		}
+	})
+}
+
+func TestSeekingPastTheEndOfATrackOfUnknownLengthActsLikeNextEvenWithRepeatOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newSeekingManager(t)
+		m.SetRepeat(7, store.RepeatOne)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		unknown := instance.Track{ID: 42, Title: "Unknown", Path: "/blobs/ab12"}
+		mustEnqueue(t, m, 7, instance.QueueItem{Track: unknown}, false)
+		next := instance.Track{ID: 43, Title: "Next", Path: "/blobs/cd34"}
+		mustEnqueue(t, m, 7, instance.QueueItem{Track: next}, false)
+		time.Sleep(2 * time.Second)
+
+		if err := m.SeekTo(7, 2*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		if st := m.Status(7); st.Playing == nil || st.Playing.ID != 43 || len(st.Queue) != 0 {
+			t.Errorf("after seeking past the end: status = %+v, want the next Queue item, not the Track looping", st)
+		}
+
+		// Seeking within it, it ends on its own a second later and loops.
+		if err := m.SeekTo(7, 59*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if st := m.Status(7); st.Playing == nil || st.Playing.ID != 43 || position(st) > time.Second {
+			t.Errorf("after it ended: status = %+v, want it looping from the start", st)
+		}
+
+		// Past the end of the last Track, nothing plays.
+		if err := m.SeekBy(7, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		if st := m.Status(7); st.Playing != nil {
+			t.Errorf("after seeking past the end of the last Track: playing %+v, want nothing", st.Playing)
 		}
 	})
 }

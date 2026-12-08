@@ -83,19 +83,37 @@ func (a *api) pauseOrResume(w http.ResponseWriter, r *http.Request, c *caller, d
 	if !ok {
 		return
 	}
-	err := do(in.ID)
-	switch {
-	case errors.Is(err, instance.ErrNotConnected):
-		notConnected(w)
-	case errors.Is(err, instance.ErrNothingPlaying):
-		writeError(w, http.StatusConflict, "Nothing is playing.")
-	case errors.Is(err, instance.ErrNotPaused):
-		writeError(w, http.StatusConflict, "Nothing is paused.")
-	case err != nil:
-		internalError(w, r, "pause or resume", err)
-	default:
+	a.answerControl(w, r, c, in, "pause or resume", do(in.ID))
+}
+
+// controlConflicts are the errors with which an Instance refuses a
+// playback control in the state it is in, and what the 409 for each says.
+var controlConflicts = []struct {
+	err error
+	msg string
+}{
+	{instance.ErrNotConnected, notConnectedMsg},
+	{instance.ErrNothingPlaying, "Nothing is playing."},
+	{instance.ErrNotPaused, "Nothing is paused."},
+	{instance.ErrNotSeekable, "Can't seek in live audio."},
+	{instance.ErrNothingBefore, "There is nothing to go back to."},
+}
+
+// answerControl answers a playback control on the Instance in that
+// returned err: with the Instance as GET shows it, a 409 when the
+// Instance's state refused it, or a 500, logged as failing to do what.
+func (a *api) answerControl(w http.ResponseWriter, r *http.Request, c *caller, in store.Instance, what string, err error) {
+	if err == nil {
 		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+		return
 	}
+	for _, x := range controlConflicts {
+		if errors.Is(err, x.err) {
+			writeError(w, http.StatusConflict, x.msg)
+			return
+		}
+	}
+	internalError(w, r, what, err)
 }
 
 // repeatRequest is the repeat mode to set.
@@ -184,16 +202,5 @@ func (a *api) seek(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, hint)
 		return
 	}
-	switch {
-	case errors.Is(err, instance.ErrNotConnected):
-		notConnected(w)
-	case errors.Is(err, instance.ErrNothingPlaying):
-		writeError(w, http.StatusConflict, "Nothing is playing.")
-	case errors.Is(err, instance.ErrNotSeekable):
-		writeError(w, http.StatusConflict, "Live audio can't be seeked.")
-	case err != nil:
-		internalError(w, r, "seek", err)
-	default:
-		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
-	}
+	a.answerControl(w, r, c, in, "seek", err)
 }
