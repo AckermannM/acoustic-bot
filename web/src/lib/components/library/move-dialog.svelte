@@ -1,64 +1,62 @@
 <script lang="ts">
-  // Moving a Track or a folder to another folder, picked from every folder
-  // in the Library.
-  import { editFolder, editTrack, type Folder, type Track } from "$lib/api";
+  // Moving Tracks and folders, one or a selection, to another folder,
+  // picked from every folder in the Library.
+  import type { Folder } from "$lib/api";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import type { Move } from "./selection";
 
   let {
     folders,
     pathName,
-    change,
+    move,
   }: {
     /** Every folder in the Library. */
     folders: Folder[];
     /** A folder's path from the top, "Library" for null. */
     pathName: (id: number | null) => string;
-    /** Runs a change to the Library and reports whether it worked. */
-    change: (f: () => Promise<unknown>) => Promise<boolean>;
+    /** Makes the move and reports whether it worked. */
+    move: (m: Move) => Promise<boolean>;
   } = $props();
 
-  // A Track or folder being moved, and the folder it goes to ("" for the
-  // top).
-  let moving = $state<{ track?: Track; folder?: Folder; to: string } | null>(null);
+  // What is being moved, how the dialog names it, and the folder it goes
+  // to ("" for the top).
+  let moving = $state<{ folderIds: number[]; trackIds: number[]; title: string; to: string } | null>(null);
 
-  /** Opens the dialog to move a Track or a folder. */
-  export function start(item: { track?: Track; folder?: Folder }) {
-    const from = item.track?.folderId ?? item.folder?.parentId ?? null;
-    moving = { ...item, to: from === null ? "" : String(from) };
+  /**
+   * Opens the dialog to move folders and Tracks, called title; from is the
+   * folder they are in, offered first.
+   */
+  export function start(items: { folderIds: number[]; trackIds: number[] }, title: string, from: number | null = null) {
+    moving = { ...items, title, to: from === null ? "" : String(from) };
   }
 
   const folderById = $derived(new Map(folders.map((f) => [f.id, f])));
 
-  /** Whether folder id is f or inside it. */
-  function within(id: number, f: Folder) {
+  /** Whether folder id is one of moved or inside one. */
+  function within(id: number, moved: Set<number>) {
     for (let p = folderById.get(id), n = 0; p && n <= folders.length; p = p.parentId === null ? undefined : folderById.get(p.parentId), n++) {
-      if (p.id === f.id) return true;
+      if (moved.has(p.id)) return true;
     }
     return false;
   }
 
-  // Where the item being moved can go, as paths: a folder never into
-  // itself or its own subfolders.
-  const targets = $derived(
-    [
+  // Where the items can go, as paths: a folder never into itself or its
+  // own subfolders.
+  const targets = $derived.by(() => {
+    const moved = new Set(moving?.folderIds ?? []);
+    return [
       { value: "", label: "Library" },
-      ...folders
-        .filter((f) => !moving?.folder || !within(f.id, moving.folder))
-        .map((f) => ({ value: String(f.id), label: pathName(f.id) })),
-    ].sort((a, b) => a.label.localeCompare(b.label)),
-  );
+      ...folders.filter((f) => !within(f.id, moved)).map((f) => ({ value: String(f.id), label: pathName(f.id) })),
+    ].sort((a, b) => a.label.localeCompare(b.label));
+  });
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
     const m = moving;
     if (!m) return;
-    const to = m.to === "" ? null : Number(m.to);
-    const ok = await change(() =>
-      m.track ? editTrack(m.track.id, { folderId: to }) : editFolder(m.folder!.id, { parentId: to }),
-    );
-    if (ok) moving = null;
+    if (await move({ folderIds: m.folderIds, trackIds: m.trackIds, target: m.to === "" ? null : Number(m.to) })) moving = null;
   }
 </script>
 
@@ -67,7 +65,7 @@
     {#if moving}
       <form class="grid gap-4" onsubmit={save}>
         <Dialog.Header>
-          <Dialog.Title>Move {moving.track ? `"${moving.track.title}"` : `the folder "${moving.folder?.name}"`}</Dialog.Title>
+          <Dialog.Title>Move {moving.title}</Dialog.Title>
         </Dialog.Header>
         <div class="grid gap-2">
           <Label for="move-to">To</Label>

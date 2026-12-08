@@ -5,8 +5,10 @@
   // plays or downloads in the browser: it leaves the Host only into voice
   // channels. The pieces live in ./library/.
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
+  import ListChecksIcon from "@lucide/svelte/icons/list-checks";
   import SearchIcon from "@lucide/svelte/icons/search";
   import { untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { toast } from "svelte-sonner";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
@@ -15,33 +17,33 @@
     ApiError,
     connectInstance,
     createFolder,
-    deleteFolder,
-    deleteTrack,
     editFolder,
     enqueue,
     enqueueFolder,
     enqueueFront,
     folderContents,
     listFolders,
-    listPlaylists,
+    moveItems,
     playFolderOnInstance,
     playOnInstance,
     searchLibrary,
     type Folder,
     type FolderContents,
     type Instance,
-    type Playlist,
+    type MovedItems,
     type SearchResult,
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
   import type { Sort } from "$lib/router";
   import AddToPlaylistDialog from "./library/add-to-playlist-dialog.svelte";
+  import DeleteDialog from "./library/delete-dialog.svelte";
   import EditTrackDialog from "./library/edit-track-dialog.svelte";
   import FolderPath from "./library/folder-path.svelte";
   import MoveDialog from "./library/move-dialog.svelte";
   import { freeName } from "./library/naming";
-  import type { FolderItem, TrackItem } from "./library/sort";
+  import { itemKey, prune, split, undoMoves, type Item, type Move } from "./library/selection";
+  import type { FolderItem, Row, TrackItem } from "./library/sort";
   import Table, { type Naming } from "./library/table.svelte";
   import UploadCard from "./library/upload-card.svelte";
 
@@ -214,24 +216,101 @@
 
   let editDialog = $state<EditTrackDialog>();
   let moveDialog = $state<MoveDialog>();
+  let deleteDialog = $state<DeleteDialog>();
   let playlistDialog = $state<AddToPlaylistDialog>();
 
-  async function removeTrack(t: Track) {
-    // Warn about every Playlist the Track leaves.
-    let usedIn: Playlist[];
+  // --- Selecting -----------------------------------------------------
+
+  // Selecting is for moving and deleting several folders and Tracks.
+  const mayDeleteSome = $derived(can("library.delete.own") || can("library.delete.any"));
+  const selectable = $derived(organise || mayDeleteSome);
+  let selecting = $state(false);
+  /**
+   * The selected folders and Tracks by key. It outlives opening folders
+   * and searching, and goes with the Library page or with selecting.
+   */
+  const picked = new SvelteMap<string, Item>();
+  const selection = $derived(selecting ? picked : null);
+
+  function stopSelecting() {
+    picked.clear();
+    selecting = false;
+  }
+
+  // The selection keeps only what still exists, as the Library loads
+  // afresh after any change, here or elsewhere.
+  $effect(() => {
+    const known = {
+      folders: allFolders,
+      listed: current ? { folder: current.folder?.id ?? null, tracks: current.tracks } : undefined,
+      seen: results?.tracks ?? [],
+    };
+    untrack(() => {
+      if (picked.size === 0) return;
+      const kept = prune([...picked.values()], known);
+      const keys = new Set(kept.map(itemKey));
+      for (const key of picked.keys()) if (!keys.has(key)) picked.delete(key);
+      for (const it of kept) picked.set(itemKey(it), it);
+    });
+  });
+
+  const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+  // --- Moving and deleting -------------------------------------------
+
+  /** Moves folders and Tracks, offering Undo, which puts each back where it was. */
+  async function move(m: Move) {
+    let moved: MovedItems;
     try {
-      usedIn = await listPlaylists(t.id);
+      moved = await moveItems(m.folderIds, m.trackIds, m.target);
     } catch (e) {
       toast.error(message(e));
-      return;
+      return false;
     }
-    let question = `Delete "${trackName(t)}" from the Library? This can't be undone.`;
-    if (usedIn.length > 0) {
-      const names = usedIn.map((p) => `• ${p.name}`).join("\n");
-      question += `\n\nIt will also be taken out of ${usedIn.length === 1 ? "this Playlist" : `these ${usedIn.length} Playlists`}:\n${names}`;
+    const n = moved.folders.length + moved.tracks.length;
+    toast.success(n === 1 ? "Moved" : `${n} items moved`, {
+      description: `To ${pathName(m.target)}`,
+      action: { label: "Undo", onClick: () => undoMove(moved) },
+    });
+    await refresh();
+    return true;
+  }
+
+  async function undoMove(moved: MovedItems) {
+    try {
+      for (const back of undoMoves(moved)) await moveItems(back.folderIds, back.trackIds, back.target);
+      toast.success("Move undone");
+    } catch (e) {
+      toast.error(message(e));
     }
-    if (!window.confirm(question)) return;
-    await change(() => deleteTrack(t.id), "Track deleted");
+    await refresh();
+  }
+
+  function moveSelection() {
+    const items = split(picked.values());
+    moveDialog?.start(items, count(picked.size, "selected item", "selected items"));
+  }
+
+  /** Asks to delete folders and Tracks, in the dialog every delete goes through. */
+  const askDelete = (items: { folderIds: number[]; trackIds: number[] }) =>
+    deleteDialog?.start(items.folderIds, items.trackIds);
+
+  const removeTrack = (t: Track) => askDelete({ folderIds: [], trackIds: [t.id] });
+  const removeFolder = (f: Folder) => askDelete({ folderIds: [f.id], trackIds: [] });
+
+  /** The Delete key: the selection while selecting, or else the row, if the User may. */
+  function deleteKey(row: Row) {
+    if (selecting) {
+      if (picked.size > 0) askDelete(split(picked.values()));
+    } else if (row.kind === "track" && mayDelete(row.track)) removeTrack(row.track);
+    else if (row.kind === "folder" && organise) removeFolder(row.folder);
+  }
+
+  async function deleted(items: { folderIds: number[]; trackIds: number[] }) {
+    for (const id of items.folderIds) picked.delete(`f${id}`);
+    for (const id of items.trackIds) picked.delete(`t${id}`);
+    toast.success("Deleted");
+    await refresh();
   }
 
   // --- Naming folders in place --------------------------------------
@@ -260,11 +339,6 @@
     } catch (e) {
       return { error: message(e) };
     }
-  }
-
-  async function removeFolder(f: Folder) {
-    if (!window.confirm(`Delete the empty folder "${f.name}"?`)) return;
-    await change(() => deleteFolder(f.id), "Folder deleted");
   }
 
   // --- Playlists -----------------------------------------------------
@@ -412,7 +486,7 @@
     <Item onSelect={() => editDialog?.start(t)}>Edit details…</Item>
   {/if}
   {#if organise}
-    <Item onSelect={() => moveDialog?.start({ track: t })}>Move to…</Item>
+    <Item onSelect={() => moveDialog?.start({ folderIds: [], trackIds: [t.id] }, `"${t.title}"`, t.folderId)}>Move to…</Item>
   {/if}
   {#if mayDelete(t)}
     <Item variant="destructive" onSelect={() => removeTrack(t)}>Delete</Item>
@@ -431,7 +505,7 @@
       <Separator />
     {/if}
     <Item onSelect={() => (naming = { folder: f, initial: f.name })}>Rename…</Item>
-    <Item onSelect={() => moveDialog?.start({ folder: f })}>Move to…</Item>
+    <Item onSelect={() => moveDialog?.start({ folderIds: [f.id], trackIds: [] }, `the folder "${f.name}"`, f.parentId)}>Move to…</Item>
     <Item variant="destructive" onSelect={() => removeFolder(f)}>Delete</Item>
   {/if}
 {/snippet}
@@ -439,17 +513,43 @@
 <section class="grid gap-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <h1 class="text-xl font-semibold">Library</h1>
-    <label class="relative w-full sm:w-72">
-      <span class="sr-only">Search the Library</span>
-      <SearchIcon class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input class="pl-8" type="search" placeholder="Search title, artist, album"
-        value={query}
-        oninput={(e) => onSearch(e.currentTarget.value, false)}
-        onkeydown={(e) => e.key === "Enter" && commitSearch()}
-        onblur={commitSearch}
-      />
-    </label>
+    <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      {#if selectable}
+        <Button
+          size="sm"
+          variant={selecting ? "secondary" : "outline"}
+          aria-pressed={selecting}
+          onclick={() => (selecting ? stopSelecting() : (selecting = true))}
+        >
+          <ListChecksIcon />
+          Select
+        </Button>
+      {/if}
+      <label class="relative w-full sm:w-72">
+        <span class="sr-only">Search the Library</span>
+        <SearchIcon class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input class="pl-8" type="search" placeholder="Search title, artist, album"
+          value={query}
+          oninput={(e) => onSearch(e.currentTarget.value, false)}
+          onkeydown={(e) => e.key === "Enter" && commitSearch()}
+          onblur={commitSearch}
+        />
+      </label>
+    </div>
   </div>
+
+  {#if selecting}
+    <div class="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm" role="toolbar" aria-label="Selection">
+      <span class="mr-auto" role="status">{picked.size} selected</span>
+      {#if organise}
+        <Button size="sm" variant="outline" disabled={picked.size === 0} onclick={moveSelection}>Move to…</Button>
+      {/if}
+      <Button size="sm" variant="destructive" disabled={picked.size === 0} onclick={() => askDelete(split(picked.values()))}>
+        Delete
+      </Button>
+      <Button size="sm" variant="ghost" disabled={picked.size === 0} onclick={() => picked.clear()}>Clear</Button>
+    </div>
+  {/if}
 
   {#if offered.length > 0 && instances.list && !connected}
     <div class="flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm" role="status">
@@ -523,10 +623,14 @@
       onCopyTitle={copyTitle}
       bind:naming
       onName={organise ? name : null}
+      {selection}
+      onDelete={deleteKey}
+      onLeaveSelection={stopSelecting}
     />
   {/if}
 </section>
 
 <EditTrackDialog bind:this={editDialog} {change} />
-<MoveDialog bind:this={moveDialog} folders={allFolders} {pathName} {change} />
+<MoveDialog bind:this={moveDialog} folders={allFolders} {pathName} {move} />
+<DeleteDialog bind:this={deleteDialog} onDeleted={deleted} />
 <AddToPlaylistDialog bind:this={playlistDialog} {permissions} {userId} />

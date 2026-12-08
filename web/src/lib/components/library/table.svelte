@@ -10,16 +10,22 @@
   // its Tracks (or a search's folders and Tracks), sortable by column with folders
   // always on top. ↑/↓, Home/End move between rows; Enter and double-click
   // open a folder or do a Track's primary action. F2 renames a folder in
-  // place, and a new folder is named on its own row at the top. Long lists
-  // render only the rows near the screen.
+  // place, and a new folder is named on its own row at the top. Delete
+  // asks to delete the focused row. While selecting, checkboxes replace ▶:
+  // Shift+click selects a range, Ctrl/⌘+click toggles a row, Ctrl/⌘+A
+  // selects every row, Space, Enter and double-click toggle the focused
+  // row, Shift+↑/↓ extend the selection, and Esc clears it, then leaves
+  // selecting. Long lists render only the rows near the screen.
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import CheckIcon from "@lucide/svelte/icons/check";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import FolderIcon from "@lucide/svelte/icons/folder";
+  import MinusIcon from "@lucide/svelte/icons/minus";
   import MusicIcon from "@lucide/svelte/icons/music";
   import PlayIcon from "@lucide/svelte/icons/play";
   import { tick, untrack, type Snippet } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteSet, type SvelteMap } from "svelte/reactivity";
   import { trackCoverUrl, type Track } from "$lib/api";
   import type { Sort, SortColumn } from "$lib/router";
   import { formatTime } from "$lib/utils";
@@ -30,6 +36,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import FolderNameInput from "./folder-name-input.svelte";
   import Highlighted from "./highlighted.svelte";
+  import { rowItem, type Item } from "./selection";
   import { sortRows, type FolderItem, type Row, type TrackItem } from "./sort";
 
   type Menu<T> = Snippet<[T, typeof DropdownMenu.Item, typeof DropdownMenu.Separator]>;
@@ -51,6 +58,9 @@
     onCopyTitle,
     naming = $bindable(),
     onName,
+    selection,
+    onDelete,
+    onLeaveSelection,
   }: {
     folders: FolderItem[];
     tracks: TrackItem[];
@@ -82,6 +92,12 @@
      * ID once done, or to what went wrong.
      */
     onName: ((folder: Folder | null, name: string) => Promise<{ id: number } | { error: string }>) | null;
+    /** The selected items by key while selecting, which the table changes; null otherwise. */
+    selection: SvelteMap<string, Item> | null;
+    /** Asks to delete the selection while selecting, or else the row. */
+    onDelete: (row: Row) => void;
+    /** Leaves selecting, on Esc with nothing selected. */
+    onLeaveSelection: () => void;
   } = $props();
 
   type Shown = Row | { kind: "new" };
@@ -191,9 +207,64 @@
     (await showRow(active))?.focus();
   }
 
-  function openRow(row: Shown) {
-    if (row.kind === "folder") onOpenFolder(row.folder.id);
+  /** Opens row i's folder or plays its Track; while selecting, toggles it. */
+  function openRow(i: number, row: Shown) {
+    if (selection) toggle(i);
+    else if (row.kind === "folder") onOpenFolder(row.folder.id);
     else if (row.kind === "track" && primary) onPlay(row.track);
+  }
+
+  // --- Selecting -----------------------------------------------------
+
+  /** The first column holds checkboxes while selecting, else ▶. */
+  const lead = $derived(selection !== null || primary !== null);
+  /** Where a Shift range starts: the row last toggled. */
+  let anchor = $state(0);
+  const items = $derived(rows.filter((r): r is Row => r.kind !== "new"));
+  const isSelected = (row: Shown) => selection?.has(rowKey(row)) ?? false;
+  const allSelected = $derived(items.length > 0 && items.every(isSelected));
+  const someSelected = $derived(items.some(isSelected));
+
+  function toggle(i: number) {
+    const row = rows[i];
+    if (!selection || !row || row.kind === "new") return;
+    const key = rowKey(row);
+    if (selection.has(key)) selection.delete(key);
+    else selection.set(key, rowItem(row));
+    anchor = i;
+  }
+
+  /** Selects every row from the anchor to i. */
+  function selectTo(i: number) {
+    if (!selection) return;
+    const [from, to] = anchor <= i ? [anchor, i] : [i, anchor];
+    for (const row of rows.slice(from, to + 1)) {
+      if (row.kind !== "new") selection.set(rowKey(row), rowItem(row));
+    }
+  }
+
+  /** Selects every row shown, or none of them. */
+  function selectAll(on: boolean) {
+    for (const row of items) {
+      if (on) selection?.set(rowKey(row), rowItem(row));
+      else selection?.delete(rowKey(row));
+    }
+  }
+
+  function onRowClick(e: MouseEvent, i: number) {
+    if (!selection || (e.target as Element).closest("button, a, input")) return;
+    if (e.shiftKey) selectTo(i);
+    else if (e.ctrlKey || e.metaKey) toggle(i);
+  }
+
+  // Shift+click selects rows, not their text.
+  function onRowMouseDown(e: MouseEvent) {
+    if (selection && e.shiftKey) e.preventDefault();
+  }
+
+  function onCheck(e: MouseEvent, i: number) {
+    if (e.shiftKey) selectTo(i);
+    else toggle(i);
   }
 
   // --- Naming folders in place ---------------------------------------
@@ -239,25 +310,54 @@
     return null;
   }
 
-  // The row's own keys, not those of its ▶ and ⋯, nor a held Enter's repeats.
+  // Keys for the whole selection or for deleting work anywhere in a row
+  // but the name being typed; the rest are the row's own, not those of its
+  // checkbox, ▶ and ⋯, nor a held Enter's repeats.
   function onRowKey(e: KeyboardEvent, i: number, row: Shown) {
-    if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
+    if ((e.target as Element).closest("input")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (selection && mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      selectAll(true);
+      return;
+    }
+    if (selection && e.key === "Escape" && !mod && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      if (selection.size > 0) selection.clear();
+      else onLeaveSelection();
+      return;
+    }
+    if (e.key === "Delete" && row.kind !== "new" && !mod && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      onDelete(row);
+      return;
+    }
+    if (e.target !== e.currentTarget || e.altKey || mod) return;
     const moves: Record<string, number> = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 };
     if (e.key in moves) {
       e.preventDefault();
-      focusRow(moves[e.key]);
+      const to = Math.max(0, Math.min(rows.length - 1, moves[e.key]));
+      if (selection && e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        // A range starts at the row the keyboard leaves, unless one is under way.
+        if (!isSelected(row)) anchor = i;
+        selectTo(to);
+      }
+      focusRow(to);
+    } else if (e.key === " " && selection && !e.shiftKey) {
+      e.preventDefault();
+      toggle(i);
     } else if (e.key === "Enter" && !e.repeat) {
       e.preventDefault();
-      openRow(row);
+      openRow(i, row);
     } else if (e.key === "F2" && row.kind === "folder" && onName && !e.shiftKey) {
       e.preventDefault();
       naming = { folder: row.folder, initial: row.folder.name };
     }
   }
 
-  function onRowDoubleClick(e: MouseEvent, row: Shown) {
+  function onRowDoubleClick(e: MouseEvent, i: number, row: Shown) {
     if ((e.target as Element).closest("button, a, input")) return;
-    openRow(row);
+    openRow(i, row);
   }
 
   // Cover art that failed to load shows the placeholder instead.
@@ -286,6 +386,23 @@
   </DropdownMenu.Root>
 {/snippet}
 
+{#snippet check(checked: boolean | "mixed", label: string, onclick: (e: MouseEvent) => void)}
+  <button
+    type="button"
+    role="checkbox"
+    aria-checked={checked}
+    aria-label={label}
+    class="grid size-4 place-items-center rounded-[4px] border border-input outline-none focus-visible:ring-2 focus-visible:ring-ring aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground aria-[checked=mixed]:border-primary aria-[checked=mixed]:bg-primary aria-[checked=mixed]:text-primary-foreground"
+    {onclick}
+  >
+    {#if checked === "mixed"}
+      <MinusIcon class="size-3" />
+    {:else if checked}
+      <CheckIcon class="size-3" />
+    {/if}
+  </button>
+{/snippet}
+
 {#snippet folderLink(id: number | null)}
   <td class="py-1 pr-4">
     <a
@@ -308,7 +425,7 @@
 {/snippet}
 
 {#snippet newFolderCells(n: Naming)}
-  {#if primary}
+  {#if lead}
     <td class="py-1"></td>
   {/if}
   <td class="py-1 pr-2">
@@ -320,8 +437,10 @@
   <td colspan={(searching ? 6 : 5) + (hasMenu ? 1 : 0)}></td>
 {/snippet}
 
-{#snippet folderCells(f: FolderItem)}
-  {#if primary}
+{#snippet folderCells(f: FolderItem, i: number, selected: boolean)}
+  {#if selection}
+    <td class="py-1">{@render check(selected, `Select folder ${f.name}`, (e) => onCheck(e, i))}</td>
+  {:else if lead}
     <td class="py-1"></td>
   {/if}
   <td class="py-1 pr-2">
@@ -332,6 +451,15 @@
   <td class="py-1 pr-4 font-medium">
     {#if naming?.folder?.id === f.id}
       {@render nameInput(naming)}
+    {:else if selection}
+      <!-- While selecting, double-click toggles: the name opens the folder. -->
+      <a
+        href={folderHref(f.id)}
+        class="underline-offset-4 hover:underline"
+        onclick={(e) => follow(e, () => onOpenFolder(f.id))}
+      >
+        <Highlighted text={f.name} matches={f.matches?.name} />
+      </a>
     {:else}
       <Highlighted text={f.name} matches={f.matches?.name} />
     {/if}
@@ -354,8 +482,10 @@
   {/if}
 {/snippet}
 
-{#snippet trackCells(t: TrackItem)}
-  {#if primary}
+{#snippet trackCells(t: TrackItem, i: number, selected: boolean)}
+  {#if selection}
+    <td class="py-1">{@render check(selected, `Select ${t.title}`, (e) => onCheck(e, i))}</td>
+  {:else if primary}
     <td class="py-1">
       <Tooltip.Root>
         <Tooltip.Trigger>
@@ -415,7 +545,11 @@
   <table class="w-full text-sm">
     <thead class="text-left text-muted-foreground">
       <tr>
-        {#if primary}
+        {#if selection}
+          <th class="w-8 py-1">
+            {@render check(allSelected || (someSelected && "mixed"), "Select everything shown", () => selectAll(!allSelected))}
+          </th>
+        {:else if primary}
           <th class="w-8 py-1"><span class="sr-only">{primary.label}</span></th>
         {/if}
         <th class="w-10 py-1"><span class="sr-only">Cover</span></th>
@@ -456,21 +590,24 @@
             {#if naming}{@render newFolderCells(naming)}{/if}
           </tr>
         {:else}
+          {@const selected = isSelected(row)}
           <ContextMenu.Root>
             <ContextMenu.Trigger
-              class={rowClass}
+              class={selected ? `${rowClass} bg-muted/70` : rowClass}
               data-index={i}
               tabindex={i === tabbable ? 0 : -1}
               onfocus={() => (active = i)}
-              ondblclick={(e: MouseEvent) => onRowDoubleClick(e, row)}
+              onclick={(e: MouseEvent) => onRowClick(e, i)}
+              onmousedown={onRowMouseDown}
+              ondblclick={(e: MouseEvent) => onRowDoubleClick(e, i, row)}
               onkeydown={(e: KeyboardEvent) => onRowKey(e, i, row)}
             >
               {#snippet child({ props })}
                 <tr {...props}>
                   {#if row.kind === "folder"}
-                    {@render folderCells(row.folder)}
+                    {@render folderCells(row.folder, i, selected)}
                   {:else}
-                    {@render trackCells(row.track)}
+                    {@render trackCells(row.track, i, selected)}
                   {/if}
                 </tr>
               {/snippet}
