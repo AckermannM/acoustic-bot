@@ -10,6 +10,7 @@ describe("whatHappened", () => {
     expect(whatHappened(entry("library.deleted", "Old, c (1 folder, 1 Track)"))).toBe(
       "deleted Old, c (1 folder, 1 Track)",
     );
+    expect(whatHappened(entry("station.added", "Jazz FM"))).toBe("added the Station Jazz FM");
     expect(whatHappened(entry("grant.created", "Curator to bob"))).toBe("granted Curator to bob");
     expect(whatHappened(entry("user.made_owner", "bob"))).toBe("made bob an Owner");
   });
@@ -20,6 +21,6 @@ describe("whatHappened", () => {
   });
 
   it("shows an action it doesn't know as it is", () => {
-    expect(whatHappened(entry("station.added", "Radio 1"))).toBe("station.added Radio 1");
+    expect(whatHappened(entry("podcast.added", "Radio 1"))).toBe("podcast.added Radio 1");
   });
 });

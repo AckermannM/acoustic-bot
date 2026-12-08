@@ -60,7 +60,7 @@
       {#if st.playing}
         <p class="truncate font-medium">{st.playing.title}</p>
         <p class="truncate text-muted-foreground">
-          {st.playing.artist}{st.paused
+          {st.playing.station ? "Station · live" : st.playing.artist}{st.paused
             ? " · paused"
             : st.state === "reconnecting"
               ? " · paused while reconnecting"

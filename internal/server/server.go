@@ -82,6 +82,10 @@ type Store interface {
 	CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (store.Folder, error)
 	RenameFolder(ctx context.Context, id int64, name string) error
 	MoveFolder(ctx context.Context, id, parent int64) error
+	CreateStation(ctx context.Context, name, url string, folder, addedBy int64, now time.Time) (store.Station, error)
+	Station(ctx context.Context, id int64) (store.Station, error)
+	SetStation(ctx context.Context, id int64, name, url string) error
+
 	// FolderContents returns a folder, the folders it is in and what it
 	// holds, or the top of the Library's for 0.
 	FolderContents(ctx context.Context, id int64) (store.FolderContents, error)
@@ -209,6 +213,9 @@ func (a *api) routes() []route {
 		{"PATCH /api/v1/tracks/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editTrack},
 		{"DELETE /api/v1/tracks/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteTrack},
 		{"GET /api/v1/tracks/{id}/cover", requires(access.LibraryView), a.trackCover},
+		{"POST /api/v1/stations", requires(access.LibraryAdd), a.createStation},
+		{"PATCH /api/v1/stations/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editStation},
+		{"DELETE /api/v1/stations/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteStation},
 		{"GET /api/v1/library", requires(access.LibraryView), a.folderContents},
 		{"GET /api/v1/folders", requires(access.LibraryView), a.listFolders},
 		{"POST /api/v1/folders", requires(access.LibraryFolders), a.createFolder},

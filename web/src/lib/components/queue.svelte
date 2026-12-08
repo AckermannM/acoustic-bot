@@ -32,7 +32,8 @@
     }
   }
 
-  const trackName = (t: PlayingTrack) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
+  const trackName = (t: PlayingTrack) =>
+    t.station ? `${t.title} (Station)` : t.artist ? `${t.artist} – ${t.title}` : t.title;
   const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
   async function clearAll(i: Instance) {

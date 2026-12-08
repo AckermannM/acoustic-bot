@@ -126,6 +126,24 @@ func TestLibraryChangesAreLogged(t *testing.T) {
 	)
 }
 
+func TestStationChangesAreLogged(t *testing.T) {
+	h := newHost(t)
+	res := h.owner.do(http.MethodPost, "/api/v1/stations", `{"name":"Radio","url":"https://radio.example/stream"}`)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("add a Station: status = %d, body %s", res.Code, res.Body)
+	}
+	id := decodeAs[struct{ ID int64 }](t, res).ID
+	h.mustDo(http.MethodPatch, fmt.Sprintf("/api/v1/stations/%d", id), `{"name":"Jazz FM"}`)
+	h.mustDo(http.MethodPost, "/api/v1/library/delete", fmt.Sprintf(`{"stationIds":[%d],"dryRun":true}`, id))
+	h.mustDo(http.MethodDelete, fmt.Sprintf("/api/v1/stations/%d", id), "")
+
+	h.wantActivity(
+		"alice station.added Radio",
+		"alice station.edited Jazz FM",
+		"alice station.deleted Jazz FM",
+	)
+}
+
 func TestQueueSkipsAndRemovalsAreLogged(t *testing.T) {
 	h := newHost(t)
 	id, base, tr := h.connectedWithTracks("A", "B", "C", "D")

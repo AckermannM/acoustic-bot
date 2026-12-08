@@ -36,8 +36,9 @@ type instanceBody struct {
 		Channel *voice.Channel `json:"channel"`
 		Error   string         `json:"error"`
 		Playing *struct {
-			ID    int64  `json:"id"`
-			Title string `json:"title"`
+			ID      int64  `json:"id"`
+			Title   string `json:"title"`
+			Station bool   `json:"station"`
 		} `json:"playing"`
 	} `json:"status"`
 	Volume        int    `json:"volume"`
@@ -97,6 +98,7 @@ func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Op
 		Store:      db,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     dec,
+		Stream:     func(string) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil },
 		Fallback:   instance.Library{Store: db, TrackPath: o.Blobs.Path}.Fallback,
 	})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })

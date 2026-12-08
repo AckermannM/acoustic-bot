@@ -23,10 +23,14 @@ const (
 	TrackEdited  Action = "track.edited"
 	TrackDeleted Action = "track.deleted"
 
+	StationAdded   Action = "station.added"
+	StationEdited  Action = "station.edited"
+	StationDeleted Action = "station.deleted"
+
 	FolderCreated Action = "folder.created"
 	FolderEdited  Action = "folder.edited"
 	FolderDeleted Action = "folder.deleted"
-	// ItemsMoved and ItemsDeleted are folders and Tracks moved or deleted
+	// ItemsMoved and ItemsDeleted are folders, Tracks and Stations moved or deleted
 	// in one go.
 	ItemsMoved   Action = "library.moved"
 	ItemsDeleted Action = "library.deleted"
