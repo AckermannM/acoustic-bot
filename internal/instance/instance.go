@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/audio"
@@ -935,11 +936,36 @@ type playing struct {
 	recorded bool
 	// from is where in the Track its decoder started.
 	from time.Duration
+	// heard is set, for audio a seek started, once some of it was read;
+	// it is nil for audio that didn't start with a seek.
+	heard *atomic.Bool
+}
+
+// seekedPastTheEnd reports whether p started with a seek and ended
+// without any audio: the seek went past the end of a Track whose length
+// is unknown.
+func (p playing) seekedPastTheEnd() bool {
+	return p.heard != nil && !p.heard.Load()
+}
+
+// heard is a source that marks heard once some of it is read.
+type heard struct {
+	io.ReadCloser
+	heard *atomic.Bool
+}
+
+func (h heard) Read(b []byte) (int, error) {
+	n, err := h.ReadCloser.Read(b)
+	if n > 0 {
+		h.heard.Store(true)
+	}
+	return n, err
 }
 
 // ended plays what comes next after the Track tagged tag ended on its own,
 // unless something else started or someone stopped it since: the same
-// Track again with repeat one, else the next one.
+// Track again with repeat one, else the next one. An end that a seek past
+// the end caused isn't one on its own: like next, it plays the next one.
 func (r *run) ended(tag any) {
 	r.mu.Lock()
 	p, ok := tag.(playing)
@@ -947,7 +973,7 @@ func (r *run) ended(tag any) {
 		r.mu.Unlock()
 		return
 	}
-	if r.m.repeat(r.id) == store.RepeatOne {
+	if r.m.repeat(r.id) == store.RepeatOne && !p.seekedPastTheEnd() {
 		err := r.loopLocked(p)
 		if err == nil {
 			r.mu.Unlock()
@@ -1121,9 +1147,11 @@ func (r *run) decodeLocked(p playing, from time.Duration, seek bool) error {
 		return fmt.Errorf("decode the Track: %w", err)
 	}
 	r.plays++
-	p.play, p.from = r.plays, from
+	p.play, p.from, p.heard = r.plays, from, nil
 	if seek {
-		r.player.Seek(src, p)
+		h := heard{ReadCloser: src, heard: new(atomic.Bool)}
+		p.heard = h.heard
+		r.player.Seek(h, p)
 	} else {
 		r.player.Play(src, p)
 	}
