@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -43,43 +44,54 @@ func TestEachPlayOfATrackIsCounted(t *testing.T) {
 	}
 }
 
-func TestTracksAreFoundByTitleOrArtist(t *testing.T) {
+func searchTitles(t *testing.T, s *store.Store, q string) []string {
+	t.Helper()
+	hits, err := s.SearchLibrary(t.Context(), q, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, h := range hits.Tracks {
+		out = append(out, h.Title)
+	}
+	for _, f := range hits.Folders {
+		out = append(out, "folder "+f.Name)
+	}
+	return out
+}
+
+func TestTheSearchIndexIsBuiltWhenTheStoreOpens(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addTrack(t, s, "Black Dog", "Led Zeppelin")
+	if _, err := s.CreateFolder(ctx, "Blues", 0, now); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s = openStoreIn(t, dir)
+	if got := searchTitles(t, s, "bl"); !slices.Equal(got, []string{"Black Dog", "folder Blues"}) {
+		t.Errorf("after reopening: %v, want the Track and the folder", got)
+	}
+}
+
+func TestTracksThatMatchAlikeGoToTheMorePlayed(t *testing.T) {
 	ctx := t.Context()
 	s := openStore(t)
-	addTrack(t, s, "Blue Monday", "New Order")
-	addTrack(t, s, "Ceremony", "New Order")
-	addTrack(t, s, "100% Pure", "Someone_Else")
-
-	titles := func(q string) []string {
-		t.Helper()
-		found, err := s.SearchTracks(ctx, q, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, tr := range found {
-			out = append(out, tr.Title)
-		}
-		return out
+	addTrack(t, s, "Song A", "")
+	played := addTrack(t, s, "Song B", "")
+	addTrack(t, s, "Song", "")
+	if got := searchTitles(t, s, "song"); !slices.Equal(got, []string{"Song", "Song A", "Song B"}) {
+		t.Errorf("unplayed: %v, want the shortest title first, then the oldest", got)
 	}
-	if got := titles("new order"); len(got) != 2 || got[0] != "Blue Monday" {
-		t.Errorf("by artist = %v, want both New Order Tracks, oldest first", got)
+	if err := s.CountPlay(ctx, played.ID); err != nil {
+		t.Fatal(err)
 	}
-	if got := titles("MONDAY"); len(got) != 1 {
-		t.Errorf("by title = %v, want Blue Monday", got)
-	}
-	// LIKE wildcards in the query are literal.
-	if got := titles("%"); len(got) != 1 || got[0] != "100% Pure" {
-		t.Errorf("%% = %v, want only the title with a percent sign", got)
-	}
-	if got := titles("_"); len(got) != 1 {
-		t.Errorf("_ = %v, want only the artist with an underscore", got)
-	}
-	// Every word must match, in any field and any order.
-	if got := titles("order  monday"); len(got) != 1 || got[0] != "Blue Monday" {
-		t.Errorf("two words = %v, want only Blue Monday", got)
-	}
-	if got := titles("  "); len(got) != 0 {
-		t.Errorf("blank query = %v, want nothing", got)
+	if got := searchTitles(t, s, "song"); !slices.Equal(got, []string{"Song B", "Song", "Song A"}) {
+		t.Errorf("after a play: %v, want the played Track first", got)
 	}
 }

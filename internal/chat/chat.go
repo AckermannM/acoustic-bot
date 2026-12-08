@@ -27,7 +27,7 @@ type Store interface {
 	UserByVoiceIdentity(ctx context.Context, uid string) (store.User, error)
 	RedeemLinkCode(ctx context.Context, code, uid string, now time.Time) (store.User, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
-	SearchTracks(ctx context.Context, query string, limit int) ([]store.Track, error)
+	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
 	SetInstanceRepeat(ctx context.Context, id int64, mode store.RepeatMode) error
 	SetInstanceShuffle(ctx context.Context, id int64, on bool) error

@@ -29,8 +29,13 @@ type Folder struct {
 
 // Folders returns every folder, by name.
 func (s *Store) Folders(ctx context.Context) ([]Folder, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, ifnull(parent_id, 0), created_at
-		FROM folders ORDER BY name COLLATE NOCASE, id`)
+	return s.queryFolders(ctx, ` ORDER BY name COLLATE NOCASE, id`)
+}
+
+// queryFolders returns the folders that rest, appended to a SELECT from
+// folders, selects.
+func (s *Store) queryFolders(ctx context.Context, rest string, args ...any) ([]Folder, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, ifnull(parent_id, 0), created_at FROM folders`+rest, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,12 +78,18 @@ func (s *Store) CreateFolder(ctx context.Context, name string, parent int64, now
 	if err != nil {
 		return Folder{}, err
 	}
+	if err := s.reindexFolder(ctx, id); err != nil {
+		return Folder{}, err
+	}
 	return Folder{ID: id, Name: name, Parent: parent, CreatedAt: time.Unix(now.Unix(), 0)}, nil
 }
 
 // RenameFolder renames a folder.
 func (s *Store) RenameFolder(ctx context.Context, id int64, name string) error {
-	return folderErr(one(s.db.ExecContext(ctx, `UPDATE folders SET name = ? WHERE id = ?`, name, id)))
+	if err := folderErr(one(s.db.ExecContext(ctx, `UPDATE folders SET name = ? WHERE id = ?`, name, id))); err != nil {
+		return err
+	}
+	return s.reindexFolder(ctx, id)
 }
 
 // MoveFolder moves a folder into parent, or to the top for 0. Moving it
@@ -109,7 +120,10 @@ func (s *Store) DeleteFolder(ctx context.Context, id int64) error {
 	if isForeignKey(err) {
 		return ErrFolderNotEmpty
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return s.reindexFolder(ctx, id)
 }
 
 // folderErr turns constraint violations into the store's errors: a name

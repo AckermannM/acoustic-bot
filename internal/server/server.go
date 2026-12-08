@@ -64,7 +64,9 @@ type Store interface {
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
-	SearchTracks(ctx context.Context, query string, limit int) ([]store.Track, error)
+	// SearchLibrary ranks the Library for query: every matching folder
+	// and the best limit Tracks.
+	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
 	SetTrackTags(ctx context.Context, id int64, tags store.TrackTags) error
 	MoveTrack(ctx context.Context, id, folder int64) error
 	// DeleteTrack removes a Track and returns its blob, and whether
@@ -179,6 +181,7 @@ func (a *api) routes() []route {
 		{"GET /api/v1/events", signedIn, a.events},
 
 		{"GET /api/v1/tracks", requires(access.LibraryView), a.listTracks},
+		{"GET /api/v1/search", requires(access.LibraryView), a.search},
 		{"POST /api/v1/tracks", requires(access.LibraryAdd), a.uploadTracks},
 		{"PATCH /api/v1/tracks/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editTrack},
 		{"DELETE /api/v1/tracks/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteTrack},
