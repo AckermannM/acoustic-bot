@@ -43,6 +43,10 @@ A named, ordered list of **Tracks** kept in the **Library** that any **Instance*
 The ordered list of upcoming **Tracks**, **Stations** and **Streams** one **Instance** will play next, ahead of any **Playlist** it is playing.
 _Avoid_: Playlist (a Playlist is stored; a Queue belongs to an Instance's current playback)
 
+**Play history**:
+The last 20 **Tracks** that started on one **Instance**, from the **Queue**, a **Playlist** or played directly, which *previous* goes back through; it lasts through reconnects and is cleared when the **Instance** disconnects.
+_Avoid_: Recently played, history (alone), Queue (the Queue is what plays next)
+
 **Stream**:
 Audio from a link that an **Instance** plays without adding it to the **Library**; it can be saved as a **Track** afterwards.
 _Avoid_: Track (a Track is stored), URL entry, radio (a saved radio link is a Station)
