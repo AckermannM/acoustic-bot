@@ -7,11 +7,12 @@ import (
 	"slices"
 )
 
-// Items names folders and Tracks by ID, for an operation on several at
-// once.
+// Items names folders, Tracks and Stations by ID, for an operation on
+// several at once.
 type Items struct {
-	Folders []int64
-	Tracks  []int64
+	Folders  []int64
+	Tracks   []int64
+	Stations []int64
 }
 
 // Moved is an item a bulk move moved, with the folder it was in, 0 at the
@@ -21,20 +22,22 @@ type Moved struct {
 	From int64
 }
 
-// MovedItems are the folders and Tracks a bulk move moved, as listed.
+// MovedItems are the folders, Tracks and Stations a bulk move moved, as
+// listed.
 type MovedItems struct {
-	Folders []Moved
-	Tracks  []Moved
+	Folders  []Moved
+	Tracks   []Moved
+	Stations []Moved
 }
 
-// MoveItems moves folders and Tracks into target, or to the top of the
+// MoveItems moves folders, Tracks and Stations into target, or to the top of the
 // Library for 0, all or nothing. An item inside a listed folder stays
 // where it is, inside it. Moving a folder into itself or one of its
 // subfolders is ErrFolderCycle, a name taken in target
-// ErrFolderNameTaken, and a folder, Track or target that doesn't exist
-// ErrNotFound.
+// ErrFolderNameTaken, and a folder, Track, Station or target that doesn't
+// exist ErrNotFound.
 func (s *Store) MoveItems(ctx context.Context, items Items, target int64) (MovedItems, error) {
-	out := MovedItems{Folders: []Moved{}, Tracks: []Moved{}}
+	out := MovedItems{Folders: []Moved{}, Tracks: []Moved{}, Stations: []Moved{}}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		parents, listed, err := listedFolders(ctx, tx, items.Folders)
 		if err != nil {
@@ -58,22 +61,31 @@ func (s *Store) MoveItems(ctx context.Context, items Items, target int64) (Moved
 			}
 			out.Folders = append(out.Folders, Moved{id, from})
 		}
-		for _, id := range items.Tracks {
-			var from int64
-			err := tx.QueryRowContext(ctx, `SELECT ifnull(folder_id, 0) FROM tracks WHERE id = ?`, id).Scan(&from)
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
+		for _, kind := range []struct {
+			table string
+			ids   []int64
+			moved *[]Moved
+		}{
+			{"tracks", items.Tracks, &out.Tracks},
+			{"stations", items.Stations, &out.Stations},
+		} {
+			for _, id := range kind.ids {
+				var from int64
+				err := tx.QueryRowContext(ctx, `SELECT ifnull(folder_id, 0) FROM `+kind.table+` WHERE id = ?`, id).Scan(&from)
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrNotFound
+				}
+				if err != nil {
+					return err
+				}
+				if within(parents, listed, from) || movedHas(*kind.moved, id) {
+					continue
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE `+kind.table+` SET folder_id = ? WHERE id = ?`, nullID(target), id); err != nil {
+					return err
+				}
+				*kind.moved = append(*kind.moved, Moved{id, from})
 			}
-			if err != nil {
-				return err
-			}
-			if within(parents, listed, from) || movedHas(out.Tracks, id) {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE tracks SET folder_id = ? WHERE id = ?`, nullID(target), id); err != nil {
-				return err
-			}
-			out.Tracks = append(out.Tracks, Moved{id, from})
 		}
 		return nil
 	})
@@ -85,7 +97,7 @@ func (s *Store) MoveItems(ctx context.Context, items Items, target int64) (Moved
 	for _, m := range out.Folders {
 		changed = append(changed, m.From, m.ID)
 	}
-	for _, m := range out.Tracks {
+	for _, m := range slices.Concat(out.Tracks, out.Stations) {
 		changed = append(changed, m.From)
 	}
 	s.libraryChanged(changed...)
@@ -101,8 +113,8 @@ func movedHas(ms []Moved, id int64) bool {
 // Deletion is what a bulk delete takes away.
 type Deletion struct {
 	// Names are the names of the folders, then the titles of the Tracks,
-	// that were listed, in the order listed, without those inside a
-	// listed folder.
+	// then the names of the Stations, that were listed, in the order
+	// listed, without those inside a listed folder.
 	Names []string
 	// Folders are the IDs of every folder deleted: the listed ones and
 	// every folder inside them.
@@ -110,21 +122,25 @@ type Deletion struct {
 	// Tracks are every Track deleted: the listed ones and every Track in
 	// a deleted folder.
 	Tracks []Track
+	// Stations are every Station deleted: the listed ones and every
+	// Station in a deleted folder.
+	Stations []Station
 	// UnusedBlobs are the blobs of deleted Tracks that no Track uses any
 	// more, known only once the delete is done.
 	UnusedBlobs []string
 
 	// changed are the folders whose contents the delete changes: each
-	// deleted folder, the one it was in, and each deleted Track's.
+	// deleted folder, the one it was in, and each deleted Track's and
+	// Station's.
 	changed []int64
 }
 
-// DeleteItems deletes folders, with everything inside them, and Tracks,
-// all or nothing. A Track or Playlist entry goes with its Track. Before
+// DeleteItems deletes folders, with everything inside them, Tracks and
+// Stations, all or nothing. A Track's Playlist entries go with it. Before
 // anything changes, allow sees what would go: when it returns an error,
 // nothing changes and DeleteItems returns that error along with what
-// allow saw, so a dry run is an allow that always refuses. A folder or
-// Track that doesn't exist is ErrNotFound.
+// allow saw, so a dry run is an allow that always refuses. A folder, Track
+// or Station that doesn't exist is ErrNotFound.
 func (s *Store) DeleteItems(ctx context.Context, items Items, allow func(Deletion) error) (Deletion, error) {
 	var d Deletion
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -144,6 +160,11 @@ func (s *Store) DeleteItems(ctx context.Context, items Items, allow func(Deletio
 		}
 		if len(ids) > 0 {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id IN (`+placeholders(len(ids))+`)`, anys(ids)...); err != nil {
+				return err
+			}
+		}
+		for _, st := range d.Stations {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM stations WHERE id = ?`, st.ID); err != nil {
 				return err
 			}
 		}
@@ -181,10 +202,10 @@ func (s *Store) DeleteItems(ctx context.Context, items Items, allow func(Deletio
 	return d, nil
 }
 
-// deletionIn works out, in tx, what deleting the folders and Tracks takes
-// away; its folders come deepest first.
+// deletionIn works out, in tx, what deleting the folders, Tracks and
+// Stations takes away; its folders come deepest first.
 func deletionIn(ctx context.Context, tx *sql.Tx, items Items) (Deletion, error) {
-	d := Deletion{Names: []string{}, Folders: []int64{}, Tracks: []Track{}}
+	d := Deletion{Names: []string{}, Folders: []int64{}, Tracks: []Track{}, Stations: []Station{}}
 	parents, listed, err := listedFolders(ctx, tx, items.Folders)
 	if err != nil {
 		return d, err
@@ -241,10 +262,48 @@ func deletionIn(ctx context.Context, tx *sql.Tx, items Items) (Deletion, error) 
 		d.Names = append(d.Names, t.Title)
 		d.Tracks = append(d.Tracks, t)
 	}
+	if err := stationDeletionIn(ctx, tx, items.Stations, &d); err != nil {
+		return d, err
+	}
 	for _, t := range d.Tracks {
 		d.changed = append(d.changed, t.Folder)
 	}
+	for _, st := range d.Stations {
+		d.changed = append(d.changed, st.Folder)
+	}
 	return d, nil
+}
+
+// stationDeletionIn adds to d, in tx, the Stations in its folders and
+// those listed.
+func stationDeletionIn(ctx context.Context, tx *sql.Tx, listed []int64, d *Deletion) error {
+	seen := map[int64]bool{}
+	if len(d.Folders) > 0 {
+		inside, err := queryStations(ctx, tx, ` WHERE s.folder_id IN (`+placeholders(len(d.Folders))+`) ORDER BY s.id`, anys(d.Folders)...)
+		if err != nil {
+			return err
+		}
+		for _, st := range inside {
+			seen[st.ID] = true
+			d.Stations = append(d.Stations, st)
+		}
+	}
+	for _, id := range listed {
+		st, err := scanStation(tx.QueryRowContext(ctx, selectStations+` WHERE s.id = ?`, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		d.Names = append(d.Names, st.Name)
+		d.Stations = append(d.Stations, st)
+	}
+	return nil
 }
 
 // folderParents maps every folder to its parent, 0 at the top.

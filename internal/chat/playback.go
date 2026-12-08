@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/fuzzy"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -30,6 +32,7 @@ type Player interface {
 	SetShuffle(id int64, on bool)
 	SeekTo(id int64, pos time.Duration) error
 	SeekBy(id int64, d time.Duration) error
+	Join(ctx context.Context, id int64, clientID string) error
 }
 
 // queueListMax is how many Queue items !queue lists.
@@ -70,13 +73,31 @@ func (r *Router) playback() []Command {
 		{Name: "playing", Summary: "show what is playing", Run: r.playing},
 		{Name: "playlist", Args: "[<playlist>]", Summary: "play a Playlist, by name or #ID, or list the Playlists",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.playlist},
+		{Name: "stream", Args: "[<station>]", Summary: "play a Station, by name or #ID, or list the Stations",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.stream},
 		{Name: "repeat", Args: "[one|playlist|off]", Summary: "set or cycle what repeats: the Track, the Playlist or nothing",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.repeat},
 		{Name: "shuffle", Args: "[on|off]", Summary: "shuffle the Playlist or play it in order; the Queue is never shuffled",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.shuffle},
 		{Name: "search", Args: "<words>", Summary: "find Tracks in the Library by title, artist or album",
 			Needs: []access.Permission{access.LibraryView, access.PlaybackControl}, Run: r.search},
+		{Name: "join", Summary: "move the bot to your channel",
+			Needs: []access.Permission{access.InstanceConnect}, Run: r.join},
 	}
+}
+
+// join moves the Instance to the caller's channel.
+func (r *Router) join(c Call) string {
+	err := r.o.Player.Join(c.Ctx, c.Instance.ID, c.Message.From.ID)
+	switch {
+	case err == nil:
+		return "Coming."
+	case errors.Is(err, instance.ErrNotConnected):
+		return notConnectedReply
+	case errors.Is(err, instance.ErrNoSuchClient):
+		return "The Voice server doesn't show you right now, so the bot can't find you. Try again in a moment."
+	}
+	return fmt.Sprintf("The bot couldn't join your channel: %v", err)
 }
 
 const (
@@ -214,16 +235,23 @@ func (r *Router) clearQueue(c Call) string {
 	if err != nil {
 		return r.playerError("clear the Queue", err)
 	}
+	items := fmt.Sprintf("%d items", n)
 	if n == 1 {
-		return "Cleared 1 item from the Queue."
+		items = "1 item"
 	}
-	return fmt.Sprintf("Cleared %d items from the Queue.", n)
+	r.record(c, activity.QueueCleared, items)
+	return "Cleared " + items + " from the Queue."
 }
 
 func (r *Router) next(c Call) string {
+	var skipped string
+	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
+		skipped = p.Name()
+	}
 	if err := r.o.Player.Next(c.Instance.ID); err != nil {
 		return r.playerError("skip", err)
 	}
+	r.record(c, activity.QueueSkipped, skipped)
 	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
 		return "Skipped. Now playing " + p.Name() + "."
 	}

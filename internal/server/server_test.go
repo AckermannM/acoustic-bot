@@ -61,6 +61,8 @@ func options(t *testing.T, db server.Store) server.Options {
 		UI:        ui,
 		Version:   "1.2.3",
 		SourceURL: "https://git.example.org/fork",
+		PublicURL: "https://music.example.org",
+		Mail:      &mailbox{},
 	}
 }
 

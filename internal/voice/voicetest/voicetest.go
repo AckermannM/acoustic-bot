@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,11 +26,60 @@ type Platform struct {
 	// Unreachable makes Connect wait until its context ends, as for a
 	// server that never answers.
 	Unreachable atomic.Bool
+	// LockedChannels are the passwords of the channels that have one, by
+	// channel ID. Set it before the first Connect.
+	LockedChannels map[string]string
 
 	mu       sync.Mutex
 	ids      int
 	attempts []Attempt
 	sessions []*Session
+	// clients are the other clients on the server, by ID.
+	clients []voice.Client
+}
+
+// Join puts c on the server, in its channel, as someone connecting.
+func (p *Platform) Join(c voice.Client) {
+	p.mu.Lock()
+	p.clients = append(p.clients, c)
+	p.mu.Unlock()
+	p.changed()
+}
+
+// Leave takes the client with that ID off the server.
+func (p *Platform) Leave(id string) {
+	p.mu.Lock()
+	p.clients = slices.DeleteFunc(p.clients, func(c voice.Client) bool { return c.ID == id })
+	p.mu.Unlock()
+	p.changed()
+}
+
+// MoveClient moves the client with that ID to the channel with channelID.
+func (p *Platform) MoveClient(id, channelID string) {
+	p.editClient(id, func(c *voice.Client) { c.ChannelID = channelID })
+}
+
+// Talk makes the client with that ID start or stop talking.
+func (p *Platform) Talk(id string, talking bool) {
+	p.editClient(id, func(c *voice.Client) { c.Talking = talking })
+}
+
+func (p *Platform) editClient(id string, edit func(*voice.Client)) {
+	p.mu.Lock()
+	for i := range p.clients {
+		if p.clients[i].ID == id {
+			edit(&p.clients[i])
+		}
+	}
+	p.mu.Unlock()
+	p.changed()
+}
+
+// changed tells every live Session that something changed.
+func (p *Platform) changed() {
+	for _, s := range p.Live() {
+		s.changed()
+	}
 }
 
 // Attempt is one call of Connect.
@@ -62,7 +112,7 @@ func (p *Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{p: p, cfg: cfg, done: make(chan struct{}), messages: make(chan voice.Message, 16)}
+	s := &Session{p: p, cfg: cfg, done: make(chan struct{}), messages: make(chan voice.Message, 16), changes: make(chan struct{}, 1)}
 	if len(p.Channels) > 0 {
 		s.channel = p.Channels[0]
 	}
@@ -114,6 +164,8 @@ type Session struct {
 
 	audio       audiotest.Sink
 	messages    chan voice.Message
+	changes     chan struct{}
+	moves       []string
 	replies     []Reply
 	said        []string
 	description string
@@ -201,11 +253,35 @@ func (s *Session) Channels() []voice.Channel {
 	return append([]voice.Channel(nil), s.p.Channels...)
 }
 
-func (s *Session) Move(_ context.Context, channelID, _ string) error {
+// Move moves the Session, unless the channel's password is in
+// LockedChannels and password isn't it.
+func (s *Session) Move(_ context.Context, channelID, password string) error {
+	if err := s.moveTo(channelID, password, true); err != nil {
+		return err
+	}
+	s.changed()
+	return nil
+}
+
+// Drag moves the Session to the channel with that ID as someone else on
+// the server would.
+func (s *Session) Drag(channelID string) {
+	if err := s.moveTo(channelID, "", false); err == nil {
+		s.changed()
+	}
+}
+
+func (s *Session) moveTo(channelID, password string, own bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended {
 		return errors.New("voicetest: not connected")
+	}
+	if own {
+		s.moves = append(s.moves, channelID)
+	}
+	if want, locked := s.p.LockedChannels[channelID]; own && locked && want != password {
+		return fmt.Errorf("%w: wrong channel password", voice.ErrRefused)
 	}
 	for _, ch := range s.p.Channels {
 		if ch.ID == channelID {
@@ -214,6 +290,35 @@ func (s *Session) Move(_ context.Context, channelID, _ string) error {
 		}
 	}
 	return fmt.Errorf("voicetest: no channel %q", channelID)
+}
+
+// Moves returns the IDs of the channels the Session tried to move itself
+// to, whether it got in or not.
+func (s *Session) Moves() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.moves...)
+}
+
+// Clients returns the other clients on the server.
+func (s *Session) Clients() []voice.Client {
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	return append([]voice.Client(nil), s.p.clients...)
+}
+
+func (s *Session) Changes() <-chan struct{} { return s.changes }
+
+func (s *Session) changed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return
+	}
+	select {
+	case s.changes <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Session) Done() <-chan struct{} { return s.done }
@@ -252,6 +357,7 @@ func (s *Session) end(err error, clean bool) {
 	s.ended, s.err, s.disconnected = true, err, clean
 	close(s.done)
 	close(s.messages)
+	close(s.changes)
 }
 
 // Ended reports whether the Session has ended.

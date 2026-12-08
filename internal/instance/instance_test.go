@@ -162,7 +162,7 @@ func TestPermanentFailuresAreNeverRetried(t *testing.T) {
 		{"banned when connecting", fmt.Errorf("connection failed (3329): %w", voice.ErrBanned), false},
 		{"wrong server password", fmt.Errorf("invalid server password (1028): %w", voice.ErrRefused), false},
 		{"banned while connected", fmt.Errorf("removed: %w", voice.ErrBanned), true},
-		{"kicked from the server", fmt.Errorf("removed: %w", voice.ErrKicked), true},
+		{"kicked from the server, not to return", fmt.Errorf("removed: %w", voice.ErrKicked), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

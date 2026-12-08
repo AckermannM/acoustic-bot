@@ -107,7 +107,6 @@ func (e *ffmpegEncoder) Close() error {
 // from the position from on (FFmpeg's input seeking). The decoder runs
 // until its output is read to the end or it is closed.
 func Decode(path string, from time.Duration) (io.ReadCloser, error) {
-	ctx, cancel := context.WithCancel(context.Background())
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	if from > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(from.Seconds(), 'f', 3, 64))
@@ -115,6 +114,13 @@ func Decode(path string, from time.Duration) (io.ReadCloser, error) {
 	args = append(args, "-i", "file:"+path, "-vn")
 	args = append(args, pcmArgs...)
 	args = append(args, "pipe:1")
+	return startDecoder(args)
+}
+
+// startDecoder runs FFmpeg with args, which write PCM to its standard
+// output.
+func startDecoder(args []string) (io.ReadCloser, error) {
+	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stderr := &tailBuffer{}
 	cmd.Stderr = stderr
@@ -128,6 +134,21 @@ func Decode(path string, from time.Duration) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("start FFmpeg: %w", err)
 	}
 	return &decoder{cmd: cmd, cancel: cancel, out: out, stderr: stderr}, nil
+}
+
+// Stream starts decoding the live audio at the http or https link url to
+// the pipeline's PCM, reconnecting when the connection drops. FFmpeg may
+// open only network protocols, so a playlist the link serves can't point
+// it at a local file. Nothing is written to disk. The decoder runs until
+// the stream ends or it is closed.
+func Stream(url string) (io.ReadCloser, error) {
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin",
+		"-protocol_whitelist", "http,https,tcp,tls,crypto",
+		"-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10",
+		"-i", url, "-vn"}
+	args = append(args, pcmArgs...)
+	args = append(args, "pipe:1")
+	return startDecoder(args)
 }
 
 type decoder struct {

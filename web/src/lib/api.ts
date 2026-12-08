@@ -5,11 +5,17 @@ export type About = {
   version: string;
   licence: string;
   sourceUrl: string;
+  /** Whether the Host can send email; its email features are hidden otherwise. */
+  emailEnabled: boolean;
 };
 
 export type Session = {
   user: { id: number; username: string; owner: boolean };
   permissions: string[];
+  /** The confirmed email address, used for password resets and invites. */
+  email: string | null;
+  /** An address waiting for its confirmation link to be opened. */
+  pendingEmail: string | null;
 };
 
 /** An error answer from the API, with its HTTP status. */
@@ -120,6 +126,18 @@ export type Instance = {
   idleSource: Source | null;
   /** What plays when it connects; null for nothing (then the idle source plays). */
   startupSource: Source | null;
+  /** The volume music plays at while others talk in its channel, in percent of its volume. */
+  talkDuckVolume: number;
+  /** The volume music plays at while a Sound plays, in percent of its volume. */
+  soundDuckVolume: number;
+  /** What it does while alone in its channel. */
+  aloneMode: AloneMode;
+  /** The TeamSpeak UID of the client whose channel it follows; "" for nobody. */
+  followUid: string;
+  /** Whether a channel it is moved to becomes its channel. */
+  rememberChannel: boolean;
+  /** Whether it reconnects after a server kick. */
+  returnAfterKick: boolean;
   status: {
     state: InstanceState;
     channel: Channel | null;
@@ -162,8 +180,8 @@ export type PlaylistStatus = {
   length: number;
 };
 
-/** A Track as an Instance plays it. */
-export type PlayingTrack = { id: number; title: string; artist: string };
+/** A Track, or a Station (live, by its Station ID), as an Instance plays it. */
+export type PlayingTrack = { id: number; title: string; artist: string; station: boolean };
 
 /** One item in an Instance's Queue. */
 export type QueueItem = {
@@ -190,7 +208,16 @@ export type InstanceSettings = Partial<{
   nowPlayingInDescription: boolean;
   idleSource: Source | null;
   startupSource: Source | null;
+  talkDuckVolume: number;
+  soundDuckVolume: number;
+  aloneMode: AloneMode;
+  followUid: string;
+  rememberChannel: boolean;
+  returnAfterKick: boolean;
 }>;
+
+/** What an Instance does while alone in its channel: nothing, play on silently, or hold the Track until someone joins. */
+export type AloneMode = "off" | "mute" | "stop";
 
 export const listInstances = () => call<Instance[]>("GET", "/instances");
 
@@ -245,6 +272,14 @@ export const enqueue = (id: number, trackId: number) =>
 /** Adds a Track at position 1 of the Queue. */
 export const enqueueFront = (id: number, trackId: number) =>
   call<Instance>("POST", `/instances/${id}/queue/front`, { trackId });
+
+/** Plays a Station on the Instance now, in place of what plays. */
+export const playStationOnInstance = (id: number, stationId: number) =>
+  call<Instance>("POST", `/instances/${id}/play`, { stationId });
+
+/** Adds a Station to the Instance's Queue, at its end or at its front. */
+export const enqueueStation = (id: number, stationId: number, front = false) =>
+  call<Instance>("POST", `/instances/${id}/queue${front ? "/front" : ""}`, { stationId });
 
 export const removeFromQueue = (id: number, item: number) =>
   call<Instance>("DELETE", `/instances/${id}/queue/${item}`);
@@ -412,10 +447,30 @@ export type FolderContents = {
   folder: Folder | null;
   /** The folders it is in, from the top down, for the breadcrumb. */
   ancestors: Folder[];
-  /** Its subfolders and its Tracks, each A–Z in natural order. */
+  /** Its subfolders, its Tracks and its Stations, each A–Z in natural order. */
   folders: Subfolder[];
   tracks: Track[];
+  stations: Station[];
 };
+
+/** A saved link to a live audio stream, such as internet radio. It is never downloaded. */
+export type Station = {
+  id: number;
+  name: string;
+  url: string;
+  folderId: number | null;
+  /** Who added it, null once that User is gone. */
+  addedBy: { id: number; username: string } | null;
+  createdAt: string;
+};
+
+/** Adds a Station for the http(s) link url to a folder (null: the top). */
+export const createStation = (name: string, url: string, folderId: number | null) =>
+  call<Station>("POST", "/stations", { name, url, folderId });
+
+/** Renames a Station, changes its link, or moves it to a folder (null: the top). */
+export const editStation = (id: number, edit: Partial<{ name: string; url: string; folderId: number | null }>) =>
+  call<Station>("PATCH", `/stations/${id}`, edit);
 
 /** What a folder holds, or the top of the Library for null; 404 for a missing folder. */
 export const folderContents = (id: number | null) =>
@@ -449,40 +504,42 @@ export const createFolder = (name: string, parentId: number | null, reuse = fals
 export const editFolder = (id: number, edit: Partial<{ name: string; parentId: number | null }>) =>
   call<Folder>("PATCH", `/folders/${id}`, edit);
 
-/** Folders and Tracks, by ID, for an operation on several at once. */
-export type LibraryItems = { folderIds: number[]; trackIds: number[] };
+/** Folders, Tracks and Stations, by ID, for an operation on several at once. */
+export type LibraryItems = { folderIds: number[]; trackIds: number[]; stationIds?: number[] };
 
-/** Folders and Tracks a bulk move moved, each with the folder it was in (null: the top). */
+/** Folders, Tracks and Stations a bulk move moved, each with the folder it was in (null: the top). */
 export type MovedItems = {
   folders: { id: number; from: number | null }[];
   tracks: { id: number; from: number | null }[];
+  stations: { id: number; from: number | null }[];
 };
 
 /**
- * Moves folders and Tracks into target (null: the top), all or nothing.
- * Items inside a listed folder stay inside it.
+ * Moves folders, Tracks and Stations into target (null: the top), all or
+ * nothing. Items inside a listed folder stay inside it.
  */
-export const moveItems = ({ folderIds, trackIds }: LibraryItems, target: number | null) =>
-  call<MovedItems>("POST", "/library/move", { folderIds, trackIds, target });
+export const moveItems = ({ folderIds, trackIds, stationIds = [] }: LibraryItems, target: number | null) =>
+  call<MovedItems>("POST", "/library/move", { folderIds, trackIds, stationIds, target });
 
-/** What a delete would take away, and the Tracks that stop it. */
+/** What a delete would take away, and the Tracks and Stations that stop it. */
 export type DeletionSummary = {
-  /** How many folders and Tracks would go, everything inside the folders included. */
+  /** How many folders, Tracks and Stations would go, everything inside the folders included. */
   folders: number;
   tracks: number;
+  stations: number;
   /** The first 10 names listed, without those inside a listed folder. */
   names: string[];
-  /** Tracks the User may not delete: while there are any, nothing is deleted. */
-  blockers: { id: number; title: string }[];
+  /** Tracks and Stations the User may not delete: while there are any, nothing is deleted. */
+  blockers: { id: number; title: string; station?: boolean }[];
 };
 
-/** What deleting folders, with everything inside them, and Tracks would take away. */
-export const previewDelete = ({ folderIds, trackIds }: LibraryItems) =>
-  call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, dryRun: true });
+/** What deleting folders, with everything inside them, Tracks and Stations would take away. */
+export const previewDelete = ({ folderIds, trackIds, stationIds = [] }: LibraryItems) =>
+  call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, stationIds, dryRun: true });
 
-/** Deletes folders, with everything inside them, and Tracks, all or nothing. */
-export const deleteItems = ({ folderIds, trackIds }: LibraryItems) =>
-  call<void>("POST", "/library/delete", { folderIds, trackIds });
+/** Deletes folders, with everything inside them, Tracks and Stations, all or nothing. */
+export const deleteItems = ({ folderIds, trackIds, stationIds = [] }: LibraryItems) =>
+  call<void>("POST", "/library/delete", { folderIds, trackIds, stationIds });
 
 /** A Playlist in the Library. */
 export type Playlist = {
@@ -572,6 +629,72 @@ export const setOwner = (id: number, owner: boolean) =>
 
 export const deleteUser = (id: number) => call<void>("DELETE", `/users/${id}`);
 
+/** A one-time link's token and when it stops working. */
+export type TokenLink = { token: string; expiresAt: string };
+
+/** Issues a one-time password-reset link for a User, to pass on by hand. */
+export const issuePasswordReset = (userId: number) =>
+  call<TokenLink>("POST", `/users/${userId}/password-reset`);
+
+/** An invite not yet used. token is set only in the answer that creates a link invite. */
+export type Invite = {
+  id: number;
+  token?: string;
+  email: string | null;
+  createdAt: string;
+  expiresAt: string;
+};
+
+export const listInvites = () => call<Invite[]>("GET", "/invites");
+
+/** Invites by link, or by email to email when the Host can send email. */
+export const createInvite = (email?: string) => call<Invite>("POST", "/invites", email ? { email } : {});
+
+export const revokeInvite = (id: number) => call<void>("DELETE", `/invites/${id}`);
+
+/** Creates a User from an invite and signs them in. */
+export const acceptInvite = (token: string, username: string, password: string) =>
+  call<Session>("POST", "/invites/accept", { token, username, password });
+
+/** Sets a new password with a reset link's token and signs in. */
+export const resetPassword = (token: string, password: string) =>
+  call<Session>("POST", "/password-reset", { token, password });
+
+/** Asks for a reset link by email; login is a username or confirmed address. */
+export const emailPasswordReset = (login: string) =>
+  call<void>("POST", "/password-reset/email", { login });
+
+/** Sends a confirmation link to a new address for the signed-in User. */
+export const setEmail = (email: string) => call<void>("PUT", "/session/email", { email });
+
+export const removeEmail = () => call<void>("DELETE", "/session/email");
+
+export const confirmEmail = (token: string) => call<void>("POST", "/email/confirm", { token });
+
+export type SmtpSecurity = "starttls" | "tls";
+
+/** The Host's SMTP settings. The password never leaves the Host. */
+export type Smtp = {
+  host: string;
+  port: number;
+  security: SmtpSecurity;
+  username: string;
+  passwordSet: boolean;
+  from: string;
+  /** Whether an Owner saved them; unset when they come from the environment. */
+  saved: boolean;
+};
+
+export const getSmtp = () => call<Smtp>("GET", "/settings/smtp");
+
+/** Saves the SMTP settings; password undefined keeps the saved one. */
+export const saveSmtp = (s: Omit<Smtp, "passwordSet" | "saved"> & { password?: string }) =>
+  call<Smtp>("PUT", "/settings/smtp", s);
+
+export const removeSmtp = () => call<void>("DELETE", "/settings/smtp");
+
+export const sendTestMail = (to: string) => call<void>("POST", "/settings/smtp/test", { to });
+
 /** A named set of Permissions. Shipped Roles can be edited but not deleted. */
 export type Role = { id: number; name: string; shipped: boolean; permissions: string[] };
 
@@ -600,6 +723,30 @@ export const createGrant = (g: Omit<Grant, "id">) => call<Grant>("POST", "/grant
 
 export const deleteGrant = (id: number) => call<void>("DELETE", `/grants/${id}`);
 
+/** One thing someone did, from the activity log. */
+export type ActivityEntry = {
+  id: number;
+  at: string;
+  /** Null for someone who isn't a User, such as a Guest in chat, or no longer is. */
+  userId: number | null;
+  /** Who did it, as they were called then. */
+  actor: string;
+  action: string;
+  subject: string;
+  /** The Instance it was done on, or "". */
+  instance: string;
+};
+
+/** A page of the activity log, newest first, and how many days entries are kept. */
+export type ActivityPage = { entries: ActivityEntry[]; retentionDays: number };
+
+/** The newest entries, or with before those older than that entry. */
+export const getActivity = (before?: number) =>
+  call<ActivityPage>("GET", before === undefined ? "/activity" : `/activity?before=${before}`);
+
+/** Sets how many days the activity log keeps entries (needs Host settings). */
+export const setActivityRetention = (days: number) =>
+  call<{ days: number }>("PUT", "/activity/retention", { days });
 /** A SinusBot import run, as the importer's JSON report has it. */
 export type ImportReport = {
   source: string;

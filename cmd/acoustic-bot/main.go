@@ -20,6 +20,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/chat"
 	"github.com/AckermannM/acoustic-bot/internal/config"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/sinusbot"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -115,6 +116,7 @@ func serve() error {
 	commands = chat.New(chat.Options{
 		Store:     db,
 		SourceURL: cfg.SourceURL,
+		PublicURL: cfg.PublicURL,
 		Log:       log,
 		Player:    instances,
 		TrackPath: blobs.Path,
@@ -122,6 +124,7 @@ func serve() error {
 	if err := resumeInstances(ctx, db, instances); err != nil {
 		return err
 	}
+	go pruneActivity(ctx, db, log)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
@@ -134,6 +137,9 @@ func serve() error {
 			UI:        web.UI(),
 			Version:   version,
 			SourceURL: cfg.SourceURL,
+			PublicURL: cfg.PublicURL,
+			SMTP:      cfg.SMTP,
+			Mail:      mail.SMTP{},
 			// The SinusBot importer saves its reports there.
 			ImportReports: filepath.Join(cfg.DataDir, sinusbot.ReportsDir),
 		}),
@@ -142,6 +148,9 @@ func serve() error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("acoustic-bot started", "version", version, "listen", cfg.Listen, "data_dir", cfg.DataDir)
+	if cfg.PublicURL == "" {
+		log.Warn("ACOUSTIC_BOT_PUBLIC_URL is not set: email and the reset links sent in chat are off")
+	}
 
 	var serveErr error
 	select {
@@ -177,6 +186,27 @@ func resumeInstances(ctx context.Context, db *store.Store, m *instance.Manager) 
 		}
 	}
 	return nil
+}
+
+// activityPruneEvery is how often entries older than the activity log's
+// retention are deleted.
+const activityPruneEvery = time.Hour
+
+// pruneActivity deletes old activity log entries now and every
+// activityPruneEvery until ctx ends.
+func pruneActivity(ctx context.Context, db *store.Store, log *slog.Logger) {
+	tick := time.NewTicker(activityPruneEvery)
+	defer tick.Stop()
+	for {
+		if err := db.PruneActivity(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			log.Error("prune the activity log", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func healthcheck() error {

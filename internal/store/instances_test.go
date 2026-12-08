@@ -17,6 +17,37 @@ var lounge = store.InstanceSettings{
 	CommandPrefix:           ".",
 	NowPlayingInChat:        true,
 	NowPlayingInDescription: true,
+	TalkDuckVolume:          40,
+	SoundDuckVolume:         20,
+	AloneMode:               store.AloneStop,
+	FollowUID:               "uid-bob",
+	RememberChannel:         true,
+	ReturnAfterKick:         true,
+}
+
+func TestAMovedInstanceRemembersItsChannelByID(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	in, err := s.CreateInstance(ctx, lounge, store.InstanceIdentity{Secret: "x"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.SetInstanceChannel(ctx, in.ID, "42", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Instance(ctx, in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := lounge
+	want.Channel, want.ChannelID, want.ChannelPassword = "", "42", ""
+	if got.Settings != want {
+		t.Errorf("settings = %+v, want %+v", got.Settings, want)
+	}
+	if err := s.SetInstanceChannel(ctx, in.ID+1, "42", ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a missing Instance: err = %v, want ErrNotFound", err)
+	}
 }
 
 func TestAnInstanceKeepsItsSettingsAndIdentity(t *testing.T) {

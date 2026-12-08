@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -149,6 +150,7 @@ func (a *api) createPlaylist(w http.ResponseWriter, r *http.Request, c *caller) 
 		return
 	}
 	slog.InfoContext(r.Context(), "Playlist created", "playlist_id", p.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.PlaylistCreated, p.Name, "")
 	a.writePlaylist(w, r, p, http.StatusCreated)
 }
 
@@ -280,6 +282,7 @@ func (a *api) reloadPlaylist(w http.ResponseWriter, r *http.Request, c *caller, 
 		return
 	}
 	slog.InfoContext(r.Context(), msg, "playlist_id", id, "by", c.user.ID)
+	a.record(r, c.user, activity.PlaylistEdited, p.Name, "")
 	a.writePlaylist(w, r, p, http.StatusOK)
 }
 
@@ -297,6 +300,7 @@ func (a *api) deletePlaylist(w http.ResponseWriter, r *http.Request, c *caller) 
 		return
 	}
 	slog.InfoContext(r.Context(), "Playlist deleted", "playlist_id", p.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.PlaylistDeleted, p.Name, "")
 	w.WriteHeader(http.StatusNoContent)
 }
 

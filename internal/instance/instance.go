@@ -66,13 +66,18 @@ type Status struct {
 	Shuffle bool             `json:"shuffle"`
 }
 
-// Track is a Track as an Instance plays it.
+// Track is a Track, or a Station, as an Instance plays it.
 type Track struct {
 	ID     int64  `json:"id"`
 	Title  string `json:"title"`
 	Artist string `json:"artist"`
+	// Station is set for a Station: its ID is a Station's and its audio
+	// comes live from URL. It is never downloaded.
+	Station bool `json:"station"`
 	// Path is the file the Track's audio is in.
 	Path string `json:"-"`
+	// URL is the link a Station's audio streams from.
+	URL string `json:"-"`
 	// Duration is how long the Library says the Track is; 0 if unknown.
 	Duration time.Duration `json:"-"`
 	// Live is set for audio that plays without end, such as a Station's;
@@ -84,6 +89,12 @@ type Track struct {
 // as an Instance plays it.
 func NewTrack(t store.Track, path string) Track {
 	return Track{ID: t.ID, Title: t.Title, Artist: t.Artist, Path: path, Duration: t.Duration}
+}
+
+// NewStation is the Library's Station s as an Instance plays it: live,
+// from its link.
+func NewStation(s store.Station) Track {
+	return Track{ID: s.ID, Title: s.Name, Station: true, URL: s.URL, Live: true}
 }
 
 // Name is how the Track is named in chat: "Artist – Title", or the title
@@ -127,6 +138,9 @@ type Options struct {
 	// Decode starts decoding an audio file to PCM from the position from
 	// on; nil means FFmpeg.
 	Decode func(path string, from time.Duration) (io.ReadCloser, error)
+	// Stream starts decoding live audio from a Station's link to PCM;
+	// nil means FFmpeg. Nothing of it is kept.
+	Stream func(url string) (io.ReadCloser, error)
 	// Chat, if set, answers the chat messages an Instance receives, one
 	// at a time; the Instance sends back what it returns, unless "".
 	Chat func(ctx context.Context, id int64, m voice.Message) string
@@ -144,6 +158,7 @@ type Options struct {
 type Store interface {
 	Instance(ctx context.Context, id int64) (store.Instance, error)
 	CountPlay(ctx context.Context, trackID int64) error
+	SetInstanceChannel(ctx context.Context, id int64, channelID, password string) error
 }
 
 // Backoff is how long an Instance waits before attempt n+1 after n
@@ -207,6 +222,8 @@ type Manager struct {
 	volumes  map[int64]int
 	repeats  map[int64]store.RepeatMode
 	shuffles map[int64]bool
+	// behaviours are how the Instances behave in their channels.
+	behaviours map[int64]Behaviour
 	// lastItem is the ID of the last Queue item added, on any Instance.
 	lastItem int64
 
@@ -251,10 +268,13 @@ func NewManager(o Options) *Manager {
 	if o.Decode == nil {
 		o.Decode = audio.Decode
 	}
+	if o.Stream == nil {
+		o.Stream = audio.Stream
+	}
 	return &Manager{
 		o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{},
 		nextAttempt: map[string]time.Time{}, volumes: map[int64]int{},
-		repeats: map[int64]store.RepeatMode{}, shuffles: map[int64]bool{},
+		repeats: map[int64]store.RepeatMode{}, shuffles: map[int64]bool{}, behaviours: map[int64]Behaviour{},
 		watchers: map[*Watcher]bool{},
 	}
 }
@@ -335,6 +355,10 @@ func (m *Manager) Move(ctx context.Context, id int64, channelID, password string
 	if s == nil {
 		return ErrNotConnected
 	}
+	// Remember last channel may save the channel before Move returns.
+	r.mu.Lock()
+	r.asked = askedMove{channelID: channelID, password: password}
+	r.mu.Unlock()
 	if err := s.Move(ctx, channelID, password); err != nil {
 		return err
 	}
@@ -486,6 +510,8 @@ func (m *Manager) Pause(id int64) error {
 	if r.player == nil || r.player.Playing() == nil {
 		return ErrNothingPlaying
 	}
+	// A pause by request stays when someone joins.
+	r.aloneHeld = false
 	if r.player.Paused() {
 		return nil
 	}
@@ -627,11 +653,12 @@ func (m *Manager) SetShuffle(id int64, on bool) {
 }
 
 // Restore gives the Instance the playback settings it keeps across
-// restarts: volume, repeat and shuffle.
+// restarts, volume, repeat and shuffle, and its Behaviour.
 func (m *Manager) Restore(in store.Instance) {
 	m.SetVolume(in.ID, in.Volume)
 	m.SetRepeat(in.ID, in.Repeat)
 	m.SetShuffle(in.ID, in.Shuffle)
+	m.SetBehaviour(in.ID, BehaviourOf(in.Settings))
 }
 
 // repeat is what the Instance repeats.
@@ -759,25 +786,36 @@ func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) []Queu
 // its end, since its audio is already open, but nothing starts it again:
 // not previous, not repeat one.
 func (m *Manager) ForgetTrack(trackID int64) {
+	m.forgetAll(func(t Track) bool { return !t.Station && t.ID == trackID })
+}
+
+// ForgetStation removes the Station with that ID, which left the Library,
+// from every Instance's Queue and play history, as ForgetTrack does for a
+// Track. Where it plays, it plays on until it ends.
+func (m *Manager) ForgetStation(stationID int64) {
+	m.forgetAll(func(t Track) bool { return t.Station && t.ID == stationID })
+}
+
+func (m *Manager) forgetAll(gone func(Track) bool) {
 	for _, r := range m.allRuns() {
-		if r.forget(trackID) {
+		if r.forget(gone) {
 			m.Changed(r.id)
 		}
 	}
 }
 
-// forget removes the Track with that ID from the Queue and play history,
-// as ForgetTrack does, and reports whether either changed.
-func (r *run) forget(trackID int64) bool {
+// forget removes what is gone from the Queue and play history, as
+// ForgetTrack does, and reports whether either changed.
+func (r *run) forget(gone func(Track) bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := len(r.queue) + len(r.history)
-	r.queue = slices.DeleteFunc(slices.Clone(r.queue), func(it QueueItem) bool { return it.Track.ID == trackID })
-	r.history = slices.DeleteFunc(slices.Clone(r.history), func(p playing) bool { return p.ID == trackID })
+	r.queue = slices.DeleteFunc(slices.Clone(r.queue), func(it QueueItem) bool { return gone(it.Track) })
+	r.history = slices.DeleteFunc(slices.Clone(r.history), func(p playing) bool { return gone(p.Track) })
 	if r.player != nil {
 		r.player.Retag(func(tag any) any {
 			p, ok := tag.(playing)
-			if !ok || p.ID != trackID {
+			if !ok || !gone(p.Track) {
 				return tag
 			}
 			// It is no longer in the play history.
@@ -793,24 +831,42 @@ func (r *run) forget(trackID int64) bool {
 // its play history, and announces the change. A Playlist that plays keeps
 // its Tracks as they were when it started.
 func (m *Manager) RenameTrack(trackID int64, title, artist string) {
+	m.rename(func(t *Track) bool {
+		if t.Station || t.ID != trackID {
+			return false
+		}
+		t.Title, t.Artist = title, artist
+		return true
+	})
+}
+
+// RenameStation gives the Station s, whose name or link was edited, its
+// new name and link wherever an Instance has it queued or in its play
+// history, and its new name where it plays; that plays on from the link
+// it opened.
+func (m *Manager) RenameStation(s Track) {
+	m.rename(func(t *Track) bool {
+		if !t.Station || t.ID != s.ID {
+			return false
+		}
+		t.Title, t.URL = s.Title, s.URL
+		return true
+	})
+}
+
+func (m *Manager) rename(rename func(*Track) bool) {
 	for _, r := range m.allRuns() {
-		if r.rename(trackID, title, artist) {
+		if r.rename(rename) {
 			m.Changed(r.id)
 		}
 	}
 }
 
-// rename gives the Track with that ID its new title and artist, as
-// RenameTrack does, and reports whether an Instance event must announce
-// it: one where the Track plays is announced by the new description.
-func (r *run) rename(trackID int64, title, artist string) bool {
-	rename := func(t *Track) bool {
-		if t.ID != trackID {
-			return false
-		}
-		t.Title, t.Artist = title, artist
-		return true
-	}
+// rename applies rename to every Track the Instance has queued, playing or
+// in its play history, as RenameTrack does, and reports whether an
+// Instance event must announce it: one where the Track plays is announced
+// by the new description.
+func (r *run) rename(rename func(*Track) bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	changed := false
@@ -864,7 +920,9 @@ func (m *Manager) SetVolume(id int64, percent int) {
 	r := m.runs[id]
 	m.mu.Unlock()
 	if r != nil {
-		r.withPlayer(func(p *audio.Player) { p.SetVolume(gain(percent)) })
+		r.mu.Lock()
+		r.applyGainLocked()
+		r.mu.Unlock()
 	}
 	m.Changed(id)
 }
@@ -1039,6 +1097,19 @@ type run struct {
 	announceMu sync.Mutex
 	// stopped is set once the run ends; nothing plays after it.
 	stopped bool
+	// ducked is set while others talk in the Instance's channel, muted
+	// while Alone mode mutes it, and alone while nobody else is there.
+	ducked, muted, alone bool
+	// aloneHeld is set while Alone mode holds the Track that plays.
+	aloneHeld bool
+	// followTried is the channel Follow me last tried to move to, until
+	// the client it follows is somewhere else.
+	followTried string
+	// here is the channel the Session was last seen in, "" until it is.
+	here string
+	// asked is the last move the Instance was asked for, with the
+	// channel's password.
+	asked askedMove
 }
 
 // play plays t in place of what plays now.
@@ -1278,7 +1349,7 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 		}
 		r.player = audio.NewPlayer(audio.PlayerOptions{
 			Encoder: enc,
-			Volume:  gain(r.m.volume(r.id)),
+			Volume:  r.gainLocked(),
 			Log:     r.m.log.With("instance", r.id),
 			OnEnd:   r.ended,
 		})
@@ -1286,7 +1357,13 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 			r.player.Attach(r.session)
 		}
 	}
-	src, err := r.m.o.Decode(p.Path, from)
+	var src io.ReadCloser
+	var err error
+	if p.Station {
+		src, err = r.m.o.Stream(p.URL)
+	} else {
+		src, err = r.m.o.Decode(p.Path, from)
+	}
 	if err != nil {
 		return nil, p, fmt.Errorf("decode the Track: %w", err)
 	}
@@ -1389,20 +1466,13 @@ func (r *run) countLocked(t Track) {
 }
 
 // countPlay counts a play of t; a Track no longer in the Library isn't
-// counted.
+// counted, and neither is a Station, which has no play count.
 func countPlay(ctx context.Context, st Store, log *slog.Logger, t Track) {
+	if t.Station {
+		return
+	}
 	if err := st.CountPlay(ctx, t.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Error("count a play", "track", t.ID, "err", err)
-	}
-}
-
-// withPlayer calls f with the audio pipeline, if it has started.
-func (r *run) withPlayer(f func(*audio.Player)) {
-	r.mu.Lock()
-	p := r.player
-	r.mu.Unlock()
-	if p != nil {
-		f(p)
 	}
 }
 
@@ -1453,6 +1523,10 @@ func (r *run) getStatus() Status {
 // errAttemptTimedOut is an attempt that took longer than AttemptTimeout.
 var errAttemptTimedOut = errors.New("the Voice server didn't answer in time")
 
+// kickRetries is how many attempts an Instance makes to return after a
+// server kick before it gives up.
+const kickRetries = 10
+
 // errSessionEnded stands in for a Session that ended without a cause.
 var errSessionEnded = errors.New("the connection ended")
 
@@ -1466,6 +1540,9 @@ func (r *run) loop(ctx context.Context) {
 	}()
 	log := r.m.log.With("instance", r.id)
 	failures := 0
+	// returning is set from a server kick the Instance returns after until
+	// it is back, and retries counts its attempts meanwhile.
+	returning, retries := false, 0
 	for {
 		connected, err := r.connectOnce(ctx)
 		if ctx.Err() != nil {
@@ -1473,15 +1550,24 @@ func (r *run) loop(ctx context.Context) {
 		}
 		if connected {
 			// It was connected until now, so this is a fresh failure.
-			failures = 0
+			failures, returning = 0, false
 		}
 		failures++
 		if err == nil {
 			err = errSessionEnded
 		}
-		if voice.Permanent(err) {
+		switch {
+		case connected && errors.Is(err, voice.ErrKicked) && r.m.behaviour(r.id).ReturnAfterKick:
+			returning, retries = true, 0
+		case voice.Permanent(err):
 			r.giveUp(err)
 			return
+		case returning:
+			retries++
+			if retries >= kickRetries {
+				r.giveUp(fmt.Errorf("didn't return after a server kick in %d attempts: %w", kickRetries, err))
+				return
+			}
 		}
 		delay := r.m.o.Backoff.Delay(failures)
 		log.Warn("Instance lost its connection; trying again", "err", err, "attempt", failures, "delay", delay)
@@ -1523,6 +1609,8 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 	if first {
 		r.fallback(true)
 	}
+	// The startup source plays first, so that Alone mode holds it too.
+	go r.watch(ctx, s)
 	select {
 	case <-s.Done():
 		return true, s.Err()
@@ -1569,6 +1657,8 @@ func (r *run) setStatus(s voice.Session, st Status) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.session, r.status = s, st
+	// A new Session finds out afresh where it is and whether it is alone.
+	r.alone, r.here, r.followTried = false, "", ""
 	r.m.Changed(r.id)
 	if r.player == nil {
 		return
