@@ -112,6 +112,7 @@ func serve() error {
 	if err := resumeInstances(ctx, db, instances); err != nil {
 		return err
 	}
+	go pruneActivity(ctx, db, log)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
@@ -165,6 +166,27 @@ func resumeInstances(ctx context.Context, db *store.Store, m *instance.Manager) 
 		}
 	}
 	return nil
+}
+
+// activityPruneEvery is how often entries older than the activity log's
+// retention are deleted.
+const activityPruneEvery = time.Hour
+
+// pruneActivity deletes old activity log entries now and every
+// activityPruneEvery until ctx ends.
+func pruneActivity(ctx context.Context, db *store.Store, log *slog.Logger) {
+	tick := time.NewTicker(activityPruneEvery)
+	defer tick.Stop()
+	for {
+		if err := db.PruneActivity(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			log.Error("prune the activity log", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func healthcheck() error {

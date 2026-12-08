@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
@@ -102,6 +103,14 @@ type Store interface {
 	SetPlaylistTracks(ctx context.Context, id int64, trackIDs []int64) error
 	AppendToPlaylist(ctx context.Context, id int64, trackIDs []int64) error
 	DeletePlaylist(ctx context.Context, id int64) error
+
+	activity.Recorder
+	// Activity returns up to limit entries of the activity log, newest
+	// first, older than the entry with ID before unless that is 0.
+	Activity(ctx context.Context, before int64, limit int) ([]activity.Entry, error)
+	ActivityRetention(ctx context.Context) (days int, err error)
+	SetActivityRetention(ctx context.Context, days int) error
+	PruneActivity(ctx context.Context, now time.Time) error
 }
 
 // Options configures the handler.
@@ -228,6 +237,8 @@ func (a *api) routes() []route {
 		{"GET /api/v1/grants", requires(access.ManageRoles), a.listGrants},
 		{"POST /api/v1/grants", requires(access.ManageRoles), a.createGrant},
 		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
+		{"GET /api/v1/activity", requires(access.ManageUsers), a.listActivity},
+		{"PUT /api/v1/activity/retention", requires(access.EditHostSettings), a.setActivityRetention},
 	}
 }
 

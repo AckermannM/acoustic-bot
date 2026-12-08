@@ -1,11 +1,16 @@
 package server
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -58,6 +63,7 @@ func (a *api) moveItems(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	slog.InfoContext(r.Context(), "folders and Tracks moved",
 		"folders", len(moved.Folders), "tracks", len(moved.Tracks), "target", body.Target.id, "by", c.user.ID)
+	a.record(r, c.user, activity.ItemsMoved, a.describeMove(r.Context(), moved, body.Target.id), "")
 	writeJSON(w, http.StatusOK, struct {
 		Folders []movedInfo `json:"folders"`
 		Tracks  []movedInfo `json:"tracks"`
@@ -166,7 +172,64 @@ func (a *api) deleteLibraryItems(w http.ResponseWriter, r *http.Request, c *call
 	}
 	slog.InfoContext(r.Context(), "folders and Tracks deleted",
 		"folders", len(d.Folders), "tracks", len(d.Tracks), "by", c.user.ID)
+	action, subject := describeDeletion(items, d)
+	a.record(r, c.user, action, subject, "")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// describeMove names what a bulk move moved and where to, for the
+// activity log. What can't be found any more is left out.
+func (a *api) describeMove(ctx context.Context, moved store.MovedItems, target int64) string {
+	names := []string{}
+	for _, m := range moved.Folders {
+		if f, err := a.o.Store.Folder(ctx, m.ID); err == nil {
+			names = append(names, f.Name)
+		}
+	}
+	for _, m := range moved.Tracks {
+		if t, err := a.o.Store.Track(ctx, m.ID); err == nil {
+			names = append(names, trackName(t))
+		}
+	}
+	to := "the top of the Library"
+	if target != 0 {
+		if f, err := a.o.Store.Folder(ctx, target); err == nil {
+			to = f.Name
+		}
+	}
+	return joinNames(names) + " to " + to
+}
+
+// describeDeletion names what a delete of items took away, for the
+// activity log: one Track by its name, else the folders and Tracks listed
+// and how many went in all.
+func describeDeletion(items store.Items, d store.Deletion) (activity.Action, string) {
+	if len(items.Folders) == 0 && len(d.Tracks) == 1 {
+		return activity.TrackDeleted, trackName(d.Tracks[0])
+	}
+	action := activity.ItemsDeleted
+	if len(items.Folders) == 1 && len(items.Tracks) == 0 {
+		action = activity.FolderDeleted
+	}
+	return action, fmt.Sprintf("%s (%s, %s)", joinNames(d.Names),
+		count(len(d.Folders), "folder", "folders"), count(len(d.Tracks), "Track", "Tracks"))
+}
+
+// joinNames lists up to maxNames names, and how many more there are.
+func joinNames(names []string) string {
+	s := strings.Join(names[:min(len(names), maxNames)], ", ")
+	if len(names) > maxNames {
+		s += fmt.Sprintf(" and %d more", len(names)-maxNames)
+	}
+	return s
+}
+
+// count is n with the noun for one or for more.
+func count(n int, one, more string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + more
 }
 
 // newDeletionInfo sums up d for the caller c.

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -104,7 +105,17 @@ func (a *api) addToQueue(w http.ResponseWriter, r *http.Request, c *caller, fron
 
 func (a *api) removeFromQueue(w http.ResponseWriter, r *http.Request, c *caller) {
 	a.editQueue(w, r, c, func(in store.Instance, item int64) error {
-		return a.o.Instances.RemoveFromQueue(in.ID, item)
+		var name string
+		for _, it := range a.o.Instances.Status(in.ID).Queue {
+			if it.ID == item {
+				name = it.Track.Name()
+			}
+		}
+		if err := a.o.Instances.RemoveFromQueue(in.ID, item); err != nil {
+			return err
+		}
+		a.record(r, c.user, activity.QueueRemoved, name, in.Settings.Name)
+		return nil
 	})
 }
 
@@ -149,6 +160,7 @@ func (a *api) clearQueue(w http.ResponseWriter, r *http.Request, c *caller) {
 		internalError(w, r, "clear the Queue", err)
 		return
 	}
+	a.record(r, c.user, activity.QueueCleared, count(n, "item", "items"), in.Settings.Name)
 	writeJSON(w, http.StatusOK, clearedQueue{Removed: n, Instance: a.instanceInfo(in, c)})
 }
 
@@ -182,6 +194,10 @@ func (a *api) next(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
+	var skipped string
+	if p := a.o.Instances.Status(in.ID).Playing; p != nil {
+		skipped = p.Name()
+	}
 	err := a.o.Instances.Next(in.ID)
 	if errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
@@ -191,6 +207,7 @@ func (a *api) next(w http.ResponseWriter, r *http.Request, c *caller) {
 		internalError(w, r, "skip", err)
 		return
 	}
+	a.record(r, c.user, activity.QueueSkipped, skipped, in.Settings.Name)
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
 

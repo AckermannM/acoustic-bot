@@ -97,6 +97,10 @@ _Avoid_: Anonymous, everyone
 An external client (e.g. a Stream Deck plugin) that a **User** authorises to act on their behalf with a scoped subset of that **User**'s permissions.
 _Avoid_: Integration, bot, API client
 
+**Activity log**:
+The record of who changed the **Library**, skipped or removed **Queue** items, changed **Roles**, **Grants** or **Owners**, or signed in on a **Host**, read by **Users** with *manage Users* and kept 30 days unless the Host settings say otherwise.
+_Avoid_: Audit log, history (that is **Play history**)
+
 ### Soundboard
 
 **Sound**:
