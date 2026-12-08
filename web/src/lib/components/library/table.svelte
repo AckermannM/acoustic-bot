@@ -504,7 +504,7 @@
 
 {#snippet newFolderCells(n: Naming)}
   {#if lead}
-    <td class="py-1"></td>
+    <td class="py-1 pr-2"></td>
   {/if}
   <td class="py-1 pr-2">
     <div class="grid size-8 place-items-center rounded bg-muted text-muted-foreground">
@@ -517,9 +517,9 @@
 
 {#snippet folderCells(f: FolderItem, i: number, selected: boolean)}
   {#if selection}
-    <td class="py-1">{@render check(selected, `Select folder ${f.name}`, (e) => onCheck(e, i))}</td>
+    <td class="py-1 pr-2">{@render check(selected, `Select folder ${f.name}`, (e) => onCheck(e, i))}</td>
   {:else if lead}
-    <td class="py-1"></td>
+    <td class="py-1 pr-2"></td>
   {/if}
   <td class="py-1 pr-2">
     <div class="grid size-8 place-items-center rounded bg-muted text-muted-foreground">
@@ -562,9 +562,9 @@
 
 {#snippet trackCells(t: TrackItem, i: number, selected: boolean)}
   {#if selection}
-    <td class="py-1">{@render check(selected, `Select ${t.title}`, (e) => onCheck(e, i))}</td>
+    <td class="py-1 pr-2">{@render check(selected, `Select ${t.title}`, (e) => onCheck(e, i))}</td>
   {:else if primary}
-    <td class="py-1">
+    <td class="py-1 pr-2">
       <Tooltip.Root>
         <Tooltip.Trigger>
           {#snippet child({ props })}
@@ -633,11 +633,12 @@
     <thead class="text-left text-muted-foreground">
       <tr bind:this={head}>
         {#if selection}
-          <th class="w-8 py-1">
+          <!-- The ▶ / checkbox column keeps 8 px clear of the cover art. -->
+          <th class="w-10 py-1 pr-2">
             {@render check(allSelected || (someSelected && "mixed"), "Select everything shown", () => selectAll(!allSelected))}
           </th>
         {:else if primary}
-          <th class="w-8 py-1"><span class="sr-only">{primary.label}</span></th>
+          <th class="w-10 py-1 pr-2"><span class="sr-only">{primary.label}</span></th>
         {/if}
         <th class="w-10 py-1"><span class="sr-only">Cover</span></th>
         {#each columns as c (c.column)}
