@@ -108,21 +108,40 @@ func (s *Store) CreateFolder(ctx context.Context, name string, parent, by int64,
 	if err := s.reindexFolder(ctx, f.ID); err != nil {
 		return Folder{}, err
 	}
+	s.libraryChanged(parent)
 	return f, nil
 }
 
 // RenameFolder renames a folder.
 func (s *Store) RenameFolder(ctx context.Context, id int64, name string) error {
-	if err := folderErr(one(s.db.ExecContext(ctx, `UPDATE folders SET name = ? WHERE id = ?`, name, id))); err != nil {
+	var parent int64
+	err := s.db.QueryRowContext(ctx, `UPDATE folders SET name = ? WHERE id = ? RETURNING ifnull(parent_id, 0)`, name, id).
+		Scan(&parent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return folderErr(err)
+	}
+	if err := s.reindexFolder(ctx, id); err != nil {
 		return err
 	}
-	return s.reindexFolder(ctx, id)
+	s.libraryChanged(parent, id)
+	return nil
 }
 
 // MoveFolder moves a folder into parent, or to the top for 0. Moving it
 // into itself or one of its subfolders is ErrFolderCycle.
 func (s *Store) MoveFolder(ctx context.Context, id, parent int64) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	var from int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT ifnull(parent_id, 0) FROM folders WHERE id = ?`, id).Scan(&from)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
 		// Walk up from the new parent: the folder mustn't be on the way.
 		for p := parent; p != 0; {
 			if p == id {
@@ -138,6 +157,11 @@ func (s *Store) MoveFolder(ctx context.Context, id, parent int64) error {
 		}
 		return folderErr(one(tx.ExecContext(ctx, `UPDATE folders SET parent_id = ? WHERE id = ?`, nullID(parent), id)))
 	})
+	if err != nil {
+		return err
+	}
+	s.libraryChanged(from, parent, id)
+	return nil
 }
 
 // folderErr turns constraint violations into the store's errors: a name

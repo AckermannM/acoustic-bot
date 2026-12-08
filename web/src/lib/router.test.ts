@@ -1,7 +1,6 @@
 // The URL ↔ view-state mapping of the web UI (router.ts).
-import { describe, it } from "node:test";
-import assert from "node:assert/strict";
-import { format, historyMode, parse, type Route, type Sort } from "./router.ts";
+import { describe, expect, it } from "vitest";
+import { format, historyMode, parse, type Route, type Sort } from "./router";
 
 const byName: Sort = { column: "name", desc: false };
 
@@ -17,53 +16,53 @@ const library = (
 
 describe("parse", () => {
   it("reads the Instance page from / and /instances/{id}", () => {
-    assert.deepEqual(parse("/"), { view: { page: "instance" }, instance: null });
-    assert.deepEqual(parse("/instances/7"), { view: { page: "instance" }, instance: 7 });
+    expect(parse("/")).toStrictEqual({ view: { page: "instance" }, instance: null });
+    expect(parse("/instances/7")).toStrictEqual({ view: { page: "instance" }, instance: 7 });
   });
 
   it("reads the Library, its folders and a search", () => {
-    assert.deepEqual(parse("/library"), library());
-    assert.deepEqual(parse("/library/folders/12"), library(12));
-    assert.deepEqual(parse("/library?q=black+dog"), library(null, "black dog"));
-    assert.deepEqual(parse("/library/folders/3?q=led%20zep&instance=2"), library(3, "led zep", 2));
+    expect(parse("/library")).toStrictEqual(library());
+    expect(parse("/library/folders/12")).toStrictEqual(library(12));
+    expect(parse("/library?q=black+dog")).toStrictEqual(library(null, "black dog"));
+    expect(parse("/library/folders/3?q=led%20zep&instance=2")).toStrictEqual(library(3, "led zep", 2));
   });
 
   it("reads the Library's sort, A–Z by name without one", () => {
-    assert.deepEqual(parse("/library?sort=length&desc"), library(null, "", null, { column: "length", desc: true }));
-    assert.deepEqual(parse("/library/folders/3?sort=plays"), library(3, "", null, { column: "plays", desc: false }));
-    assert.deepEqual(parse("/library?sort=name&desc"), library(null, "", null, { column: "name", desc: true }));
-    assert.deepEqual(parse("/library?q=zep&sort=artist"), library(null, "zep", null, { column: "artist", desc: false }));
+    expect(parse("/library?sort=length&desc")).toStrictEqual(library(null, "", null, { column: "length", desc: true }));
+    expect(parse("/library/folders/3?sort=plays")).toStrictEqual(library(3, "", null, { column: "plays", desc: false }));
+    expect(parse("/library?sort=name&desc")).toStrictEqual(library(null, "", null, { column: "name", desc: true }));
+    expect(parse("/library?q=zep&sort=artist")).toStrictEqual(library(null, "zep", null, { column: "artist", desc: false }));
   });
 
   it("drops a sort it doesn't know", () => {
-    assert.deepEqual(parse("/library?sort=colour"), library());
-    assert.deepEqual(parse("/library?sort=colour&desc"), library());
+    expect(parse("/library?sort=colour")).toStrictEqual(library());
+    expect(parse("/library?sort=colour&desc")).toStrictEqual(library());
   });
 
   it("reads the Playlists and an open Playlist", () => {
-    assert.deepEqual(parse("/playlists"), { view: { page: "playlists", playlist: null }, instance: null });
-    assert.deepEqual(parse("/playlists/6?instance=2"), { view: { page: "playlists", playlist: 6 }, instance: 2 });
+    expect(parse("/playlists")).toStrictEqual({ view: { page: "playlists", playlist: null }, instance: null });
+    expect(parse("/playlists/6?instance=2")).toStrictEqual({ view: { page: "playlists", playlist: 6 }, instance: 2 });
   });
 
   it("reads the other pages, with ?instance= anywhere", () => {
     for (const page of ["users", "roles", "account", "voice"] as const) {
-      assert.deepEqual(parse(`/${page}`), { view: { page }, instance: null });
+      expect(parse(`/${page}`)).toStrictEqual({ view: { page }, instance: null });
     }
-    assert.deepEqual(parse("/users?instance=4"), { view: { page: "users" }, instance: 4 });
+    expect(parse("/users?instance=4")).toStrictEqual({ view: { page: "users" }, instance: 4 });
   });
 
   it("tolerates a trailing slash", () => {
-    assert.deepEqual(parse("/library/"), library());
-    assert.deepEqual(parse("/library/folders/5/"), library(5));
+    expect(parse("/library/")).toStrictEqual(library());
+    expect(parse("/library/folders/5/")).toStrictEqual(library(5));
   });
 
   it("ignores ?q= outside the Library", () => {
-    assert.deepEqual(parse("/roles?q=x"), { view: { page: "roles" }, instance: null });
+    expect(parse("/roles?q=x")).toStrictEqual({ view: { page: "roles" }, instance: null });
   });
 
   it("drops a bad ?instance= but keeps the page", () => {
     for (const bad of ["abc", "0", "-1", "1.5", "", "07", "1e3"]) {
-      assert.deepEqual(parse(`/library?instance=${bad}`), library(), bad);
+      expect(parse(`/library?instance=${bad}`), bad).toStrictEqual(library());
     }
   });
 
@@ -82,41 +81,41 @@ describe("parse", () => {
       "/playlists/x",
       "/playlists/1/2",
     ]) {
-      assert.deepEqual(parse(path), { view: { page: "notFound", path }, instance: null }, path);
+      expect(parse(path), path).toStrictEqual({ view: { page: "notFound", path }, instance: null });
     }
   });
 
   it("keeps ?instance= on Not found", () => {
-    assert.deepEqual(parse("/nope?instance=3"), { view: { page: "notFound", path: "/nope" }, instance: 3 });
+    expect(parse("/nope?instance=3")).toStrictEqual({ view: { page: "notFound", path: "/nope" }, instance: 3 });
   });
 });
 
 describe("format", () => {
   it("writes each view as its path", () => {
-    assert.strictEqual(format({ view: { page: "instance" }, instance: null }), "/");
-    assert.strictEqual(format({ view: { page: "instance" }, instance: 7 }), "/instances/7");
-    assert.strictEqual(format(library()), "/library");
-    assert.strictEqual(format(library(12)), "/library/folders/12");
-    assert.strictEqual(format({ view: { page: "voice" }, instance: null }), "/voice");
-    assert.strictEqual(format({ view: { page: "playlists", playlist: null }, instance: null }), "/playlists");
-    assert.strictEqual(format({ view: { page: "playlists", playlist: 6 }, instance: null }), "/playlists/6");
+    expect(format({ view: { page: "instance" }, instance: null })).toBe("/");
+    expect(format({ view: { page: "instance" }, instance: 7 })).toBe("/instances/7");
+    expect(format(library())).toBe("/library");
+    expect(format(library(12))).toBe("/library/folders/12");
+    expect(format({ view: { page: "voice" }, instance: null })).toBe("/voice");
+    expect(format({ view: { page: "playlists", playlist: null }, instance: null })).toBe("/playlists");
+    expect(format({ view: { page: "playlists", playlist: 6 }, instance: null })).toBe("/playlists/6");
   });
 
   it("adds the search and the picked Instance as parameters", () => {
-    assert.strictEqual(format(library(null, "black dog")), "/library?q=black+dog");
-    assert.strictEqual(format(library(3, "zep", 2)), "/library/folders/3?q=zep&instance=2");
-    assert.strictEqual(format({ view: { page: "account" }, instance: 5 }), "/account?instance=5");
+    expect(format(library(null, "black dog"))).toBe("/library?q=black+dog");
+    expect(format(library(3, "zep", 2))).toBe("/library/folders/3?q=zep&instance=2");
+    expect(format({ view: { page: "account" }, instance: 5 })).toBe("/account?instance=5");
   });
 
   it("adds the sort unless it is A–Z by name", () => {
-    assert.strictEqual(format(library(null, "", null, { column: "length", desc: true })), "/library?sort=length&desc");
-    assert.strictEqual(format(library(3, "zep", 2, { column: "album", desc: false })), "/library/folders/3?q=zep&sort=album&instance=2");
-    assert.strictEqual(format(library(null, "", null, { column: "name", desc: true })), "/library?sort=name&desc");
-    assert.strictEqual(format(library(null, "", null, byName)), "/library");
+    expect(format(library(null, "", null, { column: "length", desc: true }))).toBe("/library?sort=length&desc");
+    expect(format(library(3, "zep", 2, { column: "album", desc: false }))).toBe("/library/folders/3?q=zep&sort=album&instance=2");
+    expect(format(library(null, "", null, { column: "name", desc: true }))).toBe("/library?sort=name&desc");
+    expect(format(library(null, "", null, byName))).toBe("/library");
   });
 
   it("keeps the path of a Not found page", () => {
-    assert.strictEqual(format({ view: { page: "notFound", path: "/nope" }, instance: 1 }), "/nope?instance=1");
+    expect(format({ view: { page: "notFound", path: "/nope" }, instance: 1 })).toBe("/nope?instance=1");
   });
 
   it("round-trips every kind of route", () => {
@@ -134,7 +133,7 @@ describe("format", () => {
       { view: { page: "playlists", playlist: 5 }, instance: 1 },
       { view: { page: "notFound", path: "/what/ever" }, instance: null },
     ];
-    for (const r of routes) assert.deepEqual(parse(format(r)), r, format(r));
+    for (const r of routes) expect(parse(format(r)), format(r)).toStrictEqual(r);
   });
 });
 
@@ -142,37 +141,34 @@ describe("historyMode", () => {
   const at = library(3, "", 1);
 
   it("adds a history entry for a new page or folder", () => {
-    assert.strictEqual(historyMode(at, { view: { page: "users" }, instance: 1 }, "visit"), "push");
-    assert.strictEqual(historyMode(at, library(4, "", 1), "visit"), "push");
-    assert.strictEqual(historyMode(at, library(null, "", 1), "visit"), "push");
+    expect(historyMode(at, { view: { page: "users" }, instance: 1 }, "visit")).toBe("push");
+    expect(historyMode(at, library(4, "", 1), "visit")).toBe("push");
+    expect(historyMode(at, library(null, "", 1), "visit")).toBe("push");
   });
 
   it("adds a history entry for a committed search", () => {
-    assert.strictEqual(historyMode(at, library(3, "black dog", 1), "visit"), "push");
+    expect(historyMode(at, library(3, "black dog", 1), "visit")).toBe("push");
   });
 
   it("replaces the URL for each keystroke of a search", () => {
-    assert.strictEqual(historyMode(at, library(3, "b", 1), "type"), "replace");
-    assert.strictEqual(historyMode(library(3, "b", 1), library(3, "bl", 1), "type"), "replace");
+    expect(historyMode(at, library(3, "b", 1), "type")).toBe("replace");
+    expect(historyMode(library(3, "b", 1), library(3, "bl", 1), "type")).toBe("replace");
   });
 
   it("replaces the URL when an Instance is picked", () => {
-    assert.strictEqual(historyMode(at, library(3, "", 2), "pick"), "replace");
-    assert.strictEqual(
-      historyMode({ view: { page: "instance" }, instance: 1 }, { view: { page: "instance" }, instance: 2 }, "pick"),
-      "replace",
-    );
+    expect(historyMode(at, library(3, "", 2), "pick")).toBe("replace");
+    expect(historyMode({ view: { page: "instance" }, instance: 1 }, { view: { page: "instance" }, instance: 2 }, "pick")).toBe("replace");
   });
 
   it("replaces the URL when the Library is sorted", () => {
-    assert.strictEqual(historyMode(at, library(3, "", 1, { column: "length", desc: false }), "sort"), "replace");
+    expect(historyMode(at, library(3, "", 1, { column: "length", desc: false }), "sort")).toBe("replace");
   });
 
   it("replaces the URL when a dead link is redirected", () => {
-    assert.strictEqual(historyMode(library(99, "", 1), library(null, "", 1), "redirect"), "replace");
+    expect(historyMode(library(99, "", 1), library(null, "", 1), "redirect")).toBe("replace");
   });
 
   it("adds no entry for a visit to where the User already is", () => {
-    assert.strictEqual(historyMode(at, library(3, "", 1), "visit"), "replace");
+    expect(historyMode(at, library(3, "", 1), "visit")).toBe("replace");
   });
 });

@@ -87,6 +87,8 @@ type Store interface {
 	// DeleteItems deletes folders, with everything inside them, and
 	// Tracks, all or nothing, once allow agrees to what would go.
 	DeleteItems(ctx context.Context, folders, tracks []int64, allow func(store.Deletion) error) (store.Deletion, error)
+	// WatchLibrary hears which folders' contents change.
+	WatchLibrary() *store.LibraryWatcher
 
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	PlaylistsWithTrack(ctx context.Context, trackID int64) ([]store.Playlist, error)

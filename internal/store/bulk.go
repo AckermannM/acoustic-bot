@@ -80,6 +80,15 @@ func (s *Store) MoveItems(ctx context.Context, folders, tracks []int64, target i
 	if err != nil {
 		return MovedItems{}, err
 	}
+	// A moved folder's own ID names it too: its path shows below it.
+	changed := []int64{target}
+	for _, m := range out.Folders {
+		changed = append(changed, m.From, m.ID)
+	}
+	for _, m := range out.Tracks {
+		changed = append(changed, m.From)
+	}
+	s.libraryChanged(changed...)
 	return out, nil
 }
 
@@ -103,6 +112,10 @@ type Deletion struct {
 	// UnusedBlobs are the blobs of deleted Tracks that no Track uses any
 	// more, known only once the delete is done.
 	UnusedBlobs []string
+
+	// changed are the folders whose contents the delete changes: each
+	// deleted folder, the one it was in, and each deleted Track's.
+	changed []int64
 }
 
 // DeleteItems deletes folders, with everything inside them, and Tracks,
@@ -163,6 +176,7 @@ func (s *Store) DeleteItems(ctx context.Context, folders, tracks []int64, allow 
 			return d, err
 		}
 	}
+	s.libraryChanged(d.changed...)
 	return d, nil
 }
 
@@ -200,6 +214,7 @@ func deletionIn(ctx context.Context, tx *sql.Tx, folders, tracks []int64) (Delet
 			continue
 		}
 		d.Folders = append(d.Folders, id)
+		d.changed = append(d.changed, id, parents[id])
 		for f := id; f != 0; f = parents[f] {
 			depth[id]++
 		}
@@ -231,6 +246,9 @@ func deletionIn(ctx context.Context, tx *sql.Tx, folders, tracks []int64) (Delet
 		seen[id] = true
 		d.Names = append(d.Names, t.Title)
 		d.Tracks = append(d.Tracks, t)
+	}
+	for _, t := range d.Tracks {
+		d.changed = append(d.changed, t.Folder)
 	}
 	return d, nil
 }
