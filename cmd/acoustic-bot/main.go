@@ -35,6 +35,8 @@ const usage = `usage: acoustic-bot [command]
 commands:
   serve        run the Host (default)
   healthcheck  exit 0 if the running Host's /api/v1/health is OK
+  import       import sinusbot --check --data <copy> --config <config.ini>:
+               check a copy of a SinusBot install, read-only
   version      print the version
 `
 
@@ -49,6 +51,8 @@ func main() {
 		err = serve()
 	case "healthcheck":
 		err = healthcheck()
+	case "import":
+		err = runImport(context.Background(), os.Args[2:], os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -57,6 +61,10 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "acoustic-bot:", err)
+		if errors.As(err, new(usageError)) {
+			fmt.Fprint(os.Stderr, importUsage)
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
