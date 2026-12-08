@@ -853,7 +853,10 @@ export type ImportReport = {
   dryRun: boolean;
   /** The Owner who ran it. */
   owner: string;
-  /** Per kind ("folder", "track", "url", "playlist"), per action. */
+  /**
+   * Per kind ("folder", "track", "station", "stream", "sound", "playlist",
+   * "playlist entry", "url"), per action.
+   */
   counts: Record<string, Record<string, number>>;
   items: {
     kind: string;
@@ -864,6 +867,8 @@ export type ImportReport = {
     note?: string;
   }[];
   skipped: { kind: string; sinusbotId: string; name: string; reason: string }[];
+  /** SinusBot's YouTube URL entries, played here as Streams: to save to the Library later. */
+  streams?: { sinusbotId: string; title: string; url: string }[];
   rehashFailures: { blob: string; actual: string }[];
   notes: string[];
 };

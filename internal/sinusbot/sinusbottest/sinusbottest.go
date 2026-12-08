@@ -72,8 +72,13 @@ type Track struct {
 	External   bool
 	// Path is an External Track's path relative to ExternalFileBase.
 	Path string
+	// SFX is the Tag-Editor's SFX flag and Volume its per-Track volume,
+	// stored as trackinfo "sfx" and "volume" and left out when unset (0),
+	// as the sandbox SinusBot stores them.
+	SFX    bool
+	Volume int
 	// Extra fields are merged into the trackinfo JSON, for shapes the
-	// fixture has no field for (such as a per-Track volume or sfx flag).
+	// fixture has no field for.
 	Extra map[string]any
 }
 
@@ -252,7 +257,8 @@ func fillBot(ctx context.Context, tx *sql.Tx, l Layout, f Fixture) error {
 			if fo.UUID == "" {
 				fo.UUID = sha1Hex(fo.Path)
 			}
-			info["v"], info["ext"], info["path"], by = 0, true, fo.Path, ""
+			// The sandbox keeps the folder's path only in its id.
+			info["v"], info["ext"], by = 0, true, ""
 		}
 		if err := insert(fo.UUID, "folder", fo.Title, "", "", 0, info, by); err != nil {
 			return err
@@ -288,6 +294,12 @@ func fillBot(ctx context.Context, tx *sql.Tx, l Layout, f Fixture) error {
 			if err := os.WriteFile(filepath.Join(l.DataDir, "store", f.BotID, name), tr.Audio, 0o600); err != nil {
 				return err
 			}
+		}
+		if tr.SFX {
+			info["sfx"] = true
+		}
+		if tr.Volume != 0 {
+			info["volume"] = tr.Volume
 		}
 		for k, v := range tr.Extra {
 			info[k] = v

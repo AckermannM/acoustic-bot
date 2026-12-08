@@ -56,7 +56,7 @@ Back up the whole volume, either with the container stopped or after `sqlite3 /d
 
 ## Moving from SinusBot
 
-acoustic-bot can import a SinusBot Library (Tracks and folders; URL entries and Playlists follow) from a **copy** of SinusBot's data directory. It never writes to that copy, and it reads only SinusBot's SQLite backend.
+acoustic-bot can import a SinusBot Library (folders, Tracks, URL entries, Playlists, SFX Tracks and the external music folder) from a **copy** of SinusBot's data directory. It never writes to that copy, and it reads only SinusBot's SQLite backend.
 
 ### Make a copy
 
@@ -70,6 +70,8 @@ done
 cp -a /opt/sinusbot/data/store /opt/sinusbot/data/cache /srv/sinusbot-copy/data/
 cp /opt/sinusbot/config.ini /srv/sinusbot-copy/
 ```
+
+If SinusBot has an external music folder (`ExternalFileBase` in `config.ini`), copy it too, e.g. `cp -a /opt/sinusbot/external /srv/sinusbot-copy/`, and pass it with `--external /sinusbot/external` below.
 
 Don't copy the `.sqlite` files with `cp` while SinusBot runs: a database caught mid-write can be inconsistent.
 
@@ -99,13 +101,16 @@ docker compose start acoustic-bot
 
 - `--dry-run` reports everything the import would do and changes nothing.
 - `--owner <username>` names the Owner who imports, if the Host has several.
+- `--external <path>` is the copy of SinusBot's external music folder. Its folders and files are copied in as ordinary folders and Tracks (acoustic-bot has no external folder). Without it they are skipped and reported.
 - It imports the folders and Tracks. Each field of a Track's metadata comes from SinusBot's database when it has a value there, else from the file's own tags (this recovers the tags of Ogg Vorbis and Opus files, which SinusBot never read). Play counts carry over. Two SinusBot Tracks on the same file stay two Tracks sharing one stored file.
 - Every file is re-hashed: a file whose SHA-256 isn't its name in SinusBot's `store/` is reported and its Track skipped.
-- URL entries, Playlists, SFX Tracks and the external music folder aren't imported yet; the report lists them as skipped.
+- URL entries become **Stations**, except YouTube links: acoustic-bot plays those as Streams, so the report lists them for you to save to the Library later.
+- **Playlists** keep their order and repeated Tracks. Playlists here hold only Tracks, so entries that are Stations, YouTube links or SFX Tracks are left out, as are dangling references to entries SinusBot no longer has; the report lists each one.
+- **SFX Tracks** become **Sounds** with their volume. They become playable with the soundboard.
 
 **Re-run it right before you switch over** to catch up with what was added to SinusBot meanwhile. A re-run adds what is new and updates what changed in SinusBot, unless someone edited it in acoustic-bot since the last import. It never deletes anything, and it doesn't bring back what was deleted in acoustic-bot.
 
-Every run, dry runs included, prints a summary and saves a full report as Markdown and JSON in `import-reports/` on the data volume. Owners can see the last one in the web UI under *Administration → SinusBot import*. The activity log lists every folder and Track an import added or updated, as imported from SinusBot by the importing Owner.
+Every run, dry runs included, prints a summary and saves a full report as Markdown and JSON in `import-reports/` on the data volume. Owners can see the last one in the web UI under *Administration → SinusBot import*. The activity log lists every folder, Track, Station, Sound and Playlist an import added or updated, as imported from SinusBot by the importing Owner.
 
 ### The new bot has a new TeamSpeak identity
 

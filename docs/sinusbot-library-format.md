@@ -85,6 +85,8 @@ One row per Library entry: Tracks, URL entries **and folders**.
 | `filesize` | bytes |
 | `codec` | `"-"` everywhere here (not analysed) |
 | `thumbnail` | `cache/` file name, only with cover art |
+| `sfx`, `volume` | the Tag-Editor's SFX flag (bool) and per-Track volume (int, stored as given: `150` and `-5` were accepted). Both are left out when unset; seen on a copy of the sandbox after setting them with `PATCH /bot/files/{id}` (2026-12-08). `sfx` can be set on URL entries too |
+| `ext` | `true` on external-folder entries (see the black-box study, §5) |
 | `SearchRef` | lowercase search string built from the **original** tags at upload; *not* refreshed when the title is edited, so it can disagree with `title` |
 | `Ephemeral`, `DeleteAfter`, `Loop`, `DisableReconnect`, `RewrittenTo`, `Callback`, `Alias` | all false or empty here **(unverified** semantics) |
 
