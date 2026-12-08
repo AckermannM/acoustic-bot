@@ -17,7 +17,7 @@ type Player interface {
 	Play(id int64, t instance.Track) error
 	Stop(id int64) error
 	Next(id int64) error
-	Previous(id, addedBy int64, by string) error
+	Previous(id int64, by instance.Adder) error
 	Pause(id int64) error
 	Resume(id int64) error
 	Enqueue(id int64, it instance.QueueItem, front bool) (int, error)
@@ -156,10 +156,7 @@ func (r *Router) enqueue(c Call, front bool) string {
 	if reply != "" {
 		return reply
 	}
-	it := instance.QueueItem{Track: t, By: c.Message.From.Nickname}
-	if c.User != nil {
-		it.AddedBy, it.By = c.User.ID, c.User.Username
-	}
+	it := instance.QueueItem{Track: t, Adder: adder(c)}
 	pos, err := r.o.Player.Enqueue(c.Instance.ID, it, front)
 	if err != nil {
 		return r.playerError("queue", err)
@@ -168,6 +165,15 @@ func (r *Router) enqueue(c Call, front bool) string {
 		return "Playing " + t.Name() + " now."
 	}
 	return fmt.Sprintf("Queued %s at position %d.", t.Name(), pos)
+}
+
+// adder is the sender as the adder of a Queue item: their User, or else
+// their nickname.
+func adder(c Call) instance.Adder {
+	if c.User != nil {
+		return instance.Adder{AddedBy: c.User.ID, By: c.User.Username}
+	}
+	return instance.Adder{By: c.Message.From.Nickname}
 }
 
 func (r *Router) listQueue(c Call) string {
@@ -199,11 +205,7 @@ func (r *Router) next(c Call) string {
 // previous goes back as the sender: the Track it leaves returns to the
 // Queue as theirs, unless it came from the Queue.
 func (r *Router) previous(c Call) string {
-	addedBy, by := int64(0), c.Message.From.Nickname
-	if c.User != nil {
-		addedBy, by = c.User.ID, c.User.Username
-	}
-	if err := r.o.Player.Previous(c.Instance.ID, addedBy, by); err != nil {
+	if err := r.o.Player.Previous(c.Instance.ID, adder(c)); err != nil {
 		return r.playerError("go back", err)
 	}
 	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {

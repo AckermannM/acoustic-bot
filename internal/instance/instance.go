@@ -100,6 +100,11 @@ type QueueItem struct {
 	// ID names the item for as long as it is queued.
 	ID    int64 `json:"id"`
 	Track Track `json:"track"`
+	Adder
+}
+
+// Adder is who added a Queue item.
+type Adder struct {
 	// AddedBy is the User who added it, or 0 for someone who isn't one.
 	AddedBy int64 `json:"addedBy"`
 	// By names who added it, for people to read.
@@ -404,14 +409,14 @@ const historyMax = 20
 // Previous goes back on the Instance. Within the first 3 s of a Track, or
 // while nothing plays, it plays the latest Track of the play history and
 // puts the current Track back at Queue position 1: as the Queue item it
-// was, or else as one added by the User addedBy (0 for none), named by.
+// was, or else as one added by, who pressed previous.
 // Later in a Track, or with no history, it starts the current Track again.
 // With neither a Track nor history it returns ErrNothingBefore.
 //
 // After stop, nothing plays, so the latest Track of the history is the
 // one stop ended, or the last to end on its own: Previous plays that one
 // again, from its start, rather than the one before it, on purpose.
-func (m *Manager) Previous(id, addedBy int64, by string) error {
+func (m *Manager) Previous(id int64, by Adder) error {
 	r := m.running(id)
 	if r == nil {
 		return ErrNotConnected
@@ -454,7 +459,7 @@ func (m *Manager) Previous(id, addedBy int64, by string) error {
 	}
 	r.history = hist[:len(hist)-1]
 	if cur != nil {
-		it := QueueItem{ID: itemID, Track: cur.Track, AddedBy: addedBy, By: by}
+		it := QueueItem{ID: itemID, Track: cur.Track, Adder: by}
 		if cur.item != nil {
 			it = *cur.item
 		}

@@ -20,23 +20,22 @@ type player struct {
 	playlist *instance.Playlist
 	repeat   store.RepeatMode
 	shuffle  bool
-	// history holds the Tracks next skipped; previousBy and
-	// previousAddedBy who went back last.
-	history         []instance.Track
-	previousBy      string
-	previousAddedBy int64
-	paused          bool
-	position        time.Duration
+	// history holds the Tracks next skipped; previousBy who went back
+	// last.
+	history    []instance.Track
+	previousBy instance.Adder
+	paused     bool
+	position   time.Duration
 }
 
-func (p *player) Previous(_ int64, addedBy int64, by string) error {
+func (p *player) Previous(_ int64, by instance.Adder) error {
 	if p.playing == nil && len(p.history) == 0 {
 		return instance.ErrNothingBefore
 	}
-	p.previousAddedBy, p.previousBy, p.paused = addedBy, by, false
+	p.previousBy, p.paused = by, false
 	if n := len(p.history); n > 0 {
 		if p.playing != nil {
-			p.queue = append([]instance.QueueItem{{Track: *p.playing, AddedBy: addedBy, By: by}}, p.queue...)
+			p.queue = append([]instance.QueueItem{{Track: *p.playing, Adder: by}}, p.queue...)
 		}
 		p.playing, p.history = &p.history[n-1], p.history[:n-1]
 	}
@@ -402,8 +401,8 @@ func TestPrevAndPreviousGoBackAsWhoeverSentThem(t *testing.T) {
 	if got := b.say(stranger, "!prev"); got != "Now playing: New Order – Blue Monday." {
 		t.Errorf("!prev = %q, want what plays now", got)
 	}
-	if p.previousBy != "Stranger" || p.previousAddedBy != 0 {
-		t.Errorf("previous by %q (User %d), want Stranger, no User", p.previousBy, p.previousAddedBy)
+	if want := (instance.Adder{By: "Stranger"}); p.previousBy != want {
+		t.Errorf("previous by %+v, want Stranger, no User", p.previousBy)
 	}
 	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, aliceTS.UID, now); err != nil {
 		t.Fatal(err)
@@ -411,8 +410,8 @@ func TestPrevAndPreviousGoBackAsWhoeverSentThem(t *testing.T) {
 	if got := b.say(aliceTS, "!previous"); got != "Now playing: New Order – Blue Monday." {
 		t.Errorf("!previous = %q, want what plays now", got)
 	}
-	if p.previousBy != "alice" || p.previousAddedBy != b.owner.ID {
-		t.Errorf("previous by %q (User %d), want alice", p.previousBy, p.previousAddedBy)
+	if want := (instance.Adder{AddedBy: b.owner.ID, By: "alice"}); p.previousBy != want {
+		t.Errorf("previous by %+v, want alice", p.previousBy)
 	}
 }
 
@@ -424,7 +423,7 @@ func TestPrevNeedsPlaybackControl(t *testing.T) {
 			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
 		}
 	}
-	if p.previousBy != "" {
+	if p.previousBy != (instance.Adder{}) {
 		t.Error("previous went through")
 	}
 	if help := b.say(stranger, "!help"); strings.Contains(help, "!prev") {
