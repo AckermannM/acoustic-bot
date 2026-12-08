@@ -52,7 +52,7 @@ func (s *Store) SearchLibrary(ctx context.Context, query string, limit int) (Lib
 	folderIDs, folderPos, trackHits, trackIDs, more := s.index.search(fuzzy.NewQuery(query), limit)
 	out := LibraryHits{Folders: []FolderHit{}, Tracks: []TrackHit{}, More: more}
 
-	folders, err := s.queryFolders(ctx, ` WHERE id IN (`+placeholders(len(folderIDs))+`)`, anys(folderIDs)...)
+	folders, err := s.queryFolders(ctx, ` WHERE f.id IN (`+placeholders(len(folderIDs))+`)`, anys(folderIDs)...)
 	if err != nil {
 		return LibraryHits{}, err
 	}
@@ -67,7 +67,7 @@ func (s *Store) SearchLibrary(ctx context.Context, query string, limit int) (Lib
 		}
 	}
 
-	tracks, err := s.queryTracks(ctx, ` WHERE t.id IN (`+placeholders(len(trackIDs))+`)`, anys(trackIDs)...)
+	tracks, err := queryTracks(ctx, s.db, ` WHERE t.id IN (`+placeholders(len(trackIDs))+`)`, anys(trackIDs)...)
 	if err != nil {
 		return LibraryHits{}, err
 	}

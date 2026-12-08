@@ -111,7 +111,7 @@ func (s *Store) DeleteTrack(ctx context.Context, id int64) (blob string, used bo
 
 // Tracks returns every Track, oldest first.
 func (s *Store) Tracks(ctx context.Context) ([]Track, error) {
-	return s.queryTracks(ctx, ` ORDER BY t.id`)
+	return queryTracks(ctx, s.db, ` ORDER BY t.id`)
 }
 
 // Track returns the Track with that ID.
@@ -131,9 +131,14 @@ func (s *Store) CountPlay(ctx context.Context, id int64) error {
 	return s.reindexTrack(ctx, id)
 }
 
+// queryer runs queries: the database or a transaction.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // queryTracks returns the Tracks selectTracks+rest selects.
-func (s *Store) queryTracks(ctx context.Context, rest string, args ...any) ([]Track, error) {
-	rows, err := s.db.QueryContext(ctx, selectTracks+rest, args...)
+func queryTracks(ctx context.Context, q queryer, rest string, args ...any) ([]Track, error) {
+	rows, err := q.QueryContext(ctx, selectTracks+rest, args...)
 	if err != nil {
 		return nil, err
 	}

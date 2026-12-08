@@ -53,7 +53,7 @@ func (s *Store) Playlist(ctx context.Context, id int64) (Playlist, error) {
 // PlaylistTracks returns the Playlist's Tracks in order, the same Track as
 // often as it appears. A Playlist that doesn't exist has none.
 func (s *Store) PlaylistTracks(ctx context.Context, id int64) ([]Track, error) {
-	return s.queryTracks(ctx, ` JOIN playlist_tracks pt ON pt.track_id = t.id
+	return queryTracks(ctx, s.db, ` JOIN playlist_tracks pt ON pt.track_id = t.id
 		WHERE pt.playlist_id = ? ORDER BY pt.position`, id)
 }
 

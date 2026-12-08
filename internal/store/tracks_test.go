@@ -68,7 +68,7 @@ func TestTheSearchIndexIsBuiltWhenTheStoreOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	addTrack(t, s, "Black Dog", "Led Zeppelin")
-	if _, err := s.CreateFolder(ctx, "Blues", 0, now); err != nil {
+	if _, err := s.CreateFolder(ctx, "Blues", 0, 0, now); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

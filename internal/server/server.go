@@ -75,10 +75,13 @@ type Store interface {
 
 	Folders(ctx context.Context) ([]store.Folder, error)
 	Folder(ctx context.Context, id int64) (store.Folder, error)
-	CreateFolder(ctx context.Context, name string, parent int64, now time.Time) (store.Folder, error)
+	CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (store.Folder, error)
 	RenameFolder(ctx context.Context, id int64, name string) error
 	MoveFolder(ctx context.Context, id, parent int64) error
 	DeleteFolder(ctx context.Context, id int64) error
+	// FolderContents returns a folder, the folders it is in and what it
+	// holds, or the top of the Library's for 0.
+	FolderContents(ctx context.Context, id int64) (store.FolderContents, error)
 
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	PlaylistsWithTrack(ctx context.Context, trackID int64) ([]store.Playlist, error)
@@ -186,6 +189,7 @@ func (a *api) routes() []route {
 		{"PATCH /api/v1/tracks/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editTrack},
 		{"DELETE /api/v1/tracks/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteTrack},
 		{"GET /api/v1/tracks/{id}/cover", requires(access.LibraryView), a.trackCover},
+		{"GET /api/v1/library", requires(access.LibraryView), a.folderContents},
 		{"GET /api/v1/folders", requires(access.LibraryView), a.listFolders},
 		{"POST /api/v1/folders", requires(access.LibraryFolders), a.createFolder},
 		{"PATCH /api/v1/folders/{id}", requires(access.LibraryFolders), a.editFolder},
