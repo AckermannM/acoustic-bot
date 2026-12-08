@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,13 +90,18 @@ type emailResetRequest struct {
 // emailPasswordReset sends a reset link to the confirmed address of the
 // User a username or address names. It answers the same whether or not
 // there is such a User, so it can't be used to find out who has an
-// account.
+// account. Each client may ask a few times an hour, and each User gets
+// a few emails an hour, so it can't be used to flood a mailbox.
 func (a *api) emailPasswordReset(w http.ResponseWriter, r *http.Request, _ *caller) {
 	var req emailResetRequest
 	if !readJSON(w, r, &req, "Send a JSON object with login: a username or email address.") {
 		return
 	}
 	if !a.canEmail(w, r) {
+		return
+	}
+	if !a.resetsPerClient.allow(clientIP(r), time.Now()) {
+		writeError(w, http.StatusTooManyRequests, "Too many reset requests from here. Try again in an hour.")
 		return
 	}
 	login := strings.TrimSpace(req.Login)
@@ -112,7 +118,7 @@ func (a *api) emailPasswordReset(w http.ResponseWriter, r *http.Request, _ *call
 		internalError(w, r, "look up User", err)
 		return
 	}
-	if err == nil {
+	if err == nil && a.resetsPerUser.allow(strconv.FormatInt(u.ID, 10), time.Now()) {
 		a.sendResetEmail(r, u)
 	}
 	w.WriteHeader(http.StatusAccepted)

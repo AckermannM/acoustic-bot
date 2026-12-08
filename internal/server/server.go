@@ -213,7 +213,11 @@ func New(o Options) http.Handler {
 }
 
 func newHandler(o Options, extra ...route) http.Handler {
-	a := &api{o: o}
+	a := &api{
+		o:               o,
+		resetsPerClient: newRateLimit(20, time.Hour),
+		resetsPerUser:   newRateLimit(3, time.Hour),
+	}
 	mux := http.NewServeMux()
 	for _, rt := range append(a.routes(), extra...) {
 		mux.Handle(rt.pattern, a.guard(rt))
@@ -228,6 +232,10 @@ func newHandler(o Options, extra ...route) http.Handler {
 // api holds the /api/v1 endpoints.
 type api struct {
 	o Options
+	// resetsPerClient and resetsPerUser limit password reset emails by
+	// the client asking and by the User they go to.
+	resetsPerClient *rateLimit
+	resetsPerUser   *rateLimit
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
