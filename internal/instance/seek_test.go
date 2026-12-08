@@ -1,0 +1,173 @@
+package instance_test
+
+import (
+	"errors"
+	"io"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
+)
+
+// seekable decodes every Track as a minute of ramp, frame i at level i,
+// from wherever it is asked to start, and counts the encoders started.
+type seekable struct {
+	mu       sync.Mutex
+	encoders int
+}
+
+const minute = 3000 // frames
+
+func (s *seekable) decode(_ string, from time.Duration) (io.ReadCloser, error) {
+	return audiotest.RampFrom(int(from/audio.FrameDuration), minute), nil
+}
+
+func (s *seekable) newEncoder() (audio.Encoder, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.encoders++
+	return audiotest.NewEncoder(), nil
+}
+
+func newSeekingManager(t *testing.T) (*instance.Manager, *voicetest.Platform, *seekable) {
+	t.Helper()
+	p := &voicetest.Platform{Channels: channels}
+	s := &seekable{}
+	m := instance.NewManager(instance.Options{
+		Platform:   p,
+		Backoff:    backoff,
+		NewEncoder: s.newEncoder,
+		Decode:     s.decode,
+	})
+	m.SetVolume(7, 100)
+	t.Cleanup(func() { m.Shutdown(t.Context()) })
+	return m, p, s
+}
+
+var aMinute = instance.Track{ID: 42, Title: "A Minute", Path: "/blobs/ab12", Duration: time.Minute}
+
+func TestSeekingRestartsTheDecoderAtTheTargetAndAudioGoesOnFromThere(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p, s := newSeekingManager(t)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		if err := m.Play(7, aMinute); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+
+		if err := m.SeekTo(7, 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		after := m.Status(7)
+		if got := position(after); !near(got, 30*time.Second) {
+			t.Errorf("just after the seek: position %v, want 30s", got)
+		}
+		// The audio from before the seek is still on its way to the
+		// Voice server; extrapolating from the first report allows for
+		// that.
+		time.Sleep(5 * time.Second)
+		if got, want := position(after), position(m.Status(7)); !near(got, want) || want < 34*time.Second {
+			t.Errorf("5 s later: extrapolated %v, measured %v; want them to agree, near 35s", got, want)
+		}
+
+		got := levels(p.Live()[0])
+		jump := 0
+		for jump < len(got) && got[jump] == int16(jump) {
+			jump++
+		}
+		if jump < 100 || jump >= len(got) {
+			t.Fatalf("the audio played %d frames from the start, of %d; want 2 s, then a jump", jump, len(got))
+		}
+		for i, l := range got[jump:] {
+			if l != int16(1500+i) {
+				t.Fatalf("frame %d after the seek has level %d, want %d: the audio goes on from 30 s", i, l, 1500+i)
+			}
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.encoders != 1 {
+			t.Errorf("%d encoders started, want the one that keeps running", s.encoders)
+		}
+	})
+}
+
+func TestSeekingNeedsSomethingSeekablePlaying(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p, _ := newSeekingManager(t)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		if err := m.SeekTo(7, time.Second); !errors.Is(err, instance.ErrNothingPlaying) {
+			t.Errorf("seek with nothing playing = %v, want ErrNothingPlaying", err)
+		}
+
+		live := instance.Track{ID: 44, Title: "Radio", Path: "/blobs/ef56", Live: true}
+		if err := m.Play(7, live); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		if err := m.SeekBy(7, -time.Second); !errors.Is(err, instance.ErrNotSeekable) {
+			t.Errorf("seek in live audio = %v, want ErrNotSeekable", err)
+		}
+		time.Sleep(time.Second)
+		got := levels(p.Live()[0])
+		for i, l := range got {
+			if l != int16(i) {
+				t.Fatalf("frame %d has level %d, want %d: the live audio plays on untouched", i, l, i)
+			}
+		}
+		if st := m.Status(7); st.Playing == nil || !near(position(st), 3*time.Second) {
+			t.Errorf("status = %+v, want the live audio 3 s in", st)
+		}
+	})
+}
+
+func TestSeekingBelowZeroStartsOverAndPastTheEndPlaysTheNextQueueItem(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p, _ := newSeekingManager(t)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, instance.QueueItem{Track: aMinute}, false)
+		next := instance.Track{ID: 43, Title: "Next", Path: "/blobs/cd34", Duration: time.Minute}
+		mustEnqueue(t, m, 7, instance.QueueItem{Track: next}, false)
+		time.Sleep(2 * time.Second)
+
+		if err := m.SeekBy(7, -10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st := m.Status(7); st.Playing.ID != 42 || !near(position(st), 0) {
+			t.Errorf("after seeking 10 s back from 2 s: status = %+v, want the Track from 0", st)
+		}
+		time.Sleep(time.Second)
+		got := levels(p.Live()[0])
+		restart := 1
+		for restart < len(got) && got[restart] == got[restart-1]+1 {
+			restart++
+		}
+		if restart >= len(got) || got[restart] != 0 {
+			t.Errorf("the audio didn't start over at 0: %d frames played, frame %d at level %d", len(got), restart, got[min(restart, len(got)-1)])
+		}
+
+		if err := m.SeekBy(7, 2*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st := m.Status(7); st.Playing == nil || st.Playing.ID != 43 || len(st.Queue) != 0 || !near(position(st), 0) {
+			t.Errorf("after seeking past the end: status = %+v, want the next Queue item from 0", st)
+		}
+		if err := m.SeekTo(7, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st := m.Status(7); st.Playing != nil {
+			t.Errorf("after seeking to the end of the last Track: playing %+v, want nothing", st.Playing)
+		}
+	})
+}

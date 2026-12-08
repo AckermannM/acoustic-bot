@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -152,4 +153,47 @@ func (a *api) setShuffle(w http.ResponseWriter, r *http.Request, c *caller) {
 	in.Shuffle = *req.Shuffle
 	a.o.Instances.SetShuffle(in.ID, in.Shuffle)
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+}
+
+// seekRequest is where to seek: positionMs from the Track's start, or
+// offsetMs from where it plays now; exactly one.
+type seekRequest struct {
+	PositionMs *int64 `json:"positionMs"`
+	OffsetMs   *int64 `json:"offsetMs"`
+}
+
+// seek plays the Track that plays on the Instance from another position.
+// A position below 0 is 0; one at or past the Track's end acts like next.
+func (a *api) seek(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	const hint = "Send a JSON object with positionMs, from the Track's start, or offsetMs, from where it plays now."
+	var req seekRequest
+	if !readJSON(w, r, &req, hint) {
+		return
+	}
+	var err error
+	switch {
+	case req.PositionMs != nil && req.OffsetMs == nil:
+		err = a.o.Instances.SeekTo(in.ID, time.Duration(*req.PositionMs)*time.Millisecond)
+	case req.OffsetMs != nil && req.PositionMs == nil:
+		err = a.o.Instances.SeekBy(in.ID, time.Duration(*req.OffsetMs)*time.Millisecond)
+	default:
+		writeError(w, http.StatusBadRequest, hint)
+		return
+	}
+	switch {
+	case errors.Is(err, instance.ErrNotConnected):
+		notConnected(w)
+	case errors.Is(err, instance.ErrNothingPlaying):
+		writeError(w, http.StatusConflict, "Nothing is playing.")
+	case errors.Is(err, instance.ErrNotSeekable):
+		writeError(w, http.StatusConflict, "Live audio can't be seeked.")
+	case err != nil:
+		internalError(w, r, "seek", err)
+	default:
+		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+	}
 }

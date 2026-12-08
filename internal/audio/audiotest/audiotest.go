@@ -82,7 +82,13 @@ func Tone(frames int, level int16) *Source {
 
 // Ramp returns frames frames of PCM, frame i at level i.
 func Ramp(frames int) *Source {
-	return source(frames, func(i int) int16 { return int16(i) })
+	return RampFrom(0, frames)
+}
+
+// RampFrom is the part of Ramp(frames) from frame first on: frame i of it
+// is at level first+i. Past the end it is empty.
+func RampFrom(first, frames int) *Source {
+	return source(max(frames-first, 0), func(i int) int16 { return int16(first + i) })
 }
 
 func source(frames int, level func(i int) int16) *Source {

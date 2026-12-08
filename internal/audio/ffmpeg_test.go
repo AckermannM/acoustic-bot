@@ -3,6 +3,7 @@ package audio_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,7 +62,7 @@ func TestFFmpegPlaysAFileInSmallFramesOnTime(t *testing.T) {
 	sink := &audiotest.Sink{}
 	p.Attach(sink)
 
-	src, err := audio.Decode(path)
+	src, err := audio.Decode(path, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +97,29 @@ func TestFFmpegPlaysAFileInSmallFramesOnTime(t *testing.T) {
 		due := start.Add(time.Duration(i) * audio.FrameDuration)
 		if late := f.At.Sub(due); late > 5*time.Millisecond || late < -time.Millisecond {
 			t.Fatalf("frame %d went out %s off its due time", i, late)
+		}
+	}
+}
+
+func TestDecodingStartsAtTheGivenPosition(t *testing.T) {
+	needFFmpeg(t)
+	path := clip(t, 3, "tone.flac")
+	for _, c := range []struct {
+		from time.Duration
+		want time.Duration
+	}{{0, 3 * time.Second}, {2 * time.Second, time.Second}, {5 * time.Second, 0}} {
+		src, err := audio.Decode(path, c.from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pcm, err := io.ReadAll(src)
+		src.Close()
+		if err != nil {
+			t.Fatalf("decode from %v: %v", c.from, err)
+		}
+		got := time.Duration(len(pcm)/audio.FrameBytes) * audio.FrameDuration
+		if d := got - c.want; d < -40*time.Millisecond || d > 40*time.Millisecond {
+			t.Errorf("decoding from %v gave %v of audio, want %v", c.from, got, c.want)
 		}
 	}
 }

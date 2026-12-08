@@ -80,6 +80,35 @@ func TestPreviousLaterInATrackStartsItAgain(t *testing.T) {
 	})
 }
 
+func TestPreviousAfterSeekingPastTheFirst3sStartsTheTrackAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "a"), 0), false)
+		mustEnqueue(t, m, 7, item(tr(2, "b"), 0), false)
+		if err := m.Next(7); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		if err := m.SeekTo(7, 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+
+		if err := m.Previous(7, 99, "dj"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := playing(m, 7); got != 2 || !near(position(m.Status(7)), 0) {
+			t.Errorf("after previous 30 s in: playing %d at %v, want 2 from the start", got, position(m.Status(7)))
+		}
+		if q := queued(m, 7); len(q) != 0 {
+			t.Errorf("queue = %v, want it empty", q)
+		}
+	})
+}
+
 func TestPreviousWithNoHistoryStartsTheTrackAgainOrHasNothingToGoBackTo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, _, s := newPlayingManager(t, func() *audiotest.Source { return audiotest.Tone(5000, 100) })

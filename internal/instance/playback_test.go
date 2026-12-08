@@ -21,7 +21,7 @@ type sources struct {
 	new  func() *audiotest.Source
 }
 
-func (s *sources) decode(path string) (io.ReadCloser, error) {
+func (s *sources) decode(path string, _ time.Duration) (io.ReadCloser, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	src := s.new()

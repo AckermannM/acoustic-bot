@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
@@ -25,6 +26,8 @@ type Player interface {
 	PlayPlaylist(id int64, p instance.Playlist) error
 	SetRepeat(id int64, mode store.RepeatMode)
 	SetShuffle(id int64, on bool)
+	SeekTo(id int64, pos time.Duration) error
+	SeekBy(id int64, d time.Duration) error
 }
 
 // queueListMax is how many Queue items !queue lists.
@@ -53,6 +56,8 @@ func (r *Router) playback() []Command {
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.previous},
 		{Name: "stop", Summary: "stop playing; the Queue stays",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.stop},
+		{Name: "seek", Args: "<m:ss | h:mm:ss | seconds | +s | -s>", Summary: "jump to a position in the Track, or by seconds on or back",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.seek},
 		{Name: "vol", Args: "[0-100]", Summary: "show or set the volume",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.volume},
 		{Name: "playing", Summary: "show what is playing", Run: r.playing},
@@ -235,6 +240,75 @@ func (r *Router) stop(c Call) string {
 		return r.playerError("stop", err)
 	}
 	return "Stopped."
+}
+
+// seek jumps to the position the arguments name, "1:23", "1:02:03" or
+// "90" seconds, or by the seconds "+30" on or "-10" back.
+func (r *Router) seek(c Call) string {
+	arg := strings.TrimSpace(c.Args)
+	sign := 0
+	switch {
+	case strings.HasPrefix(arg, "+"):
+		sign, arg = 1, arg[1:]
+	case strings.HasPrefix(arg, "-"):
+		sign, arg = -1, arg[1:]
+	}
+	d, ok := parseClock(arg)
+	if !ok {
+		p := c.Prefix()
+		return fmt.Sprintf("Send %sseek 1:23 or %sseek 1:02:03 to jump to a position, %sseek 90 for seconds, or %sseek +30 or %sseek -10 to skip on or back.", p, p, p, p, p)
+	}
+	var err error
+	if sign == 0 {
+		err = r.o.Player.SeekTo(c.Instance.ID, d)
+	} else {
+		err = r.o.Player.SeekBy(c.Instance.ID, time.Duration(sign)*d)
+	}
+	switch {
+	case errors.Is(err, instance.ErrNothingPlaying):
+		return "Nothing is playing."
+	case errors.Is(err, instance.ErrNotSeekable):
+		return "This is live audio; it can't be seeked."
+	case err != nil:
+		return r.playerError("seek", err)
+	}
+	st := r.o.Player.Status(c.Instance.ID)
+	if st.Playing == nil {
+		return "That was past the end. The Queue is empty."
+	}
+	return fmt.Sprintf("Playing %s from %s.", st.Playing.Name(), formatClock(time.Duration(st.Position)*time.Millisecond))
+}
+
+// parseClock parses "90" seconds, "1:23" or "1:02:03".
+func parseClock(s string) (time.Duration, bool) {
+	parts := strings.Split(s, ":")
+	if len(parts) > 3 {
+		return 0, false
+	}
+	var d time.Duration
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || p[0] == '+' || (i > 0 && (n > 59 || len(p) > 2)) {
+			return 0, false
+		}
+		d = d*60 + time.Duration(n)
+		if d > maxSeek {
+			return 0, false
+		}
+	}
+	return d * time.Second, true
+}
+
+// maxSeek is the most seconds !seek takes, far past any Track's end.
+const maxSeek = 1000 * 3600
+
+// formatClock writes d as "1:23", or "1:02:03" from an hour on.
+func formatClock(d time.Duration) string {
+	s := int(d / time.Second)
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
 func (r *Router) volume(c Call) string {

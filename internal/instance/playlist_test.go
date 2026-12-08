@@ -22,7 +22,7 @@ type played struct {
 	paths []string
 }
 
-func (p *played) decode(path string) (io.ReadCloser, error) {
+func (p *played) decode(path string, _ time.Duration) (io.ReadCloser, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.paths = append(p.paths, path)
