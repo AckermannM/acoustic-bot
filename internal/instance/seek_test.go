@@ -3,6 +3,7 @@ package instance_test
 import (
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -263,6 +264,76 @@ func TestSeekingWhilePausedStaysPausedAtTheTargetAndResumesFromThere(t *testing.
 		for i, l := range got {
 			if l != int16(1500+i) {
 				t.Fatalf("frame %d after resuming has level %d, want %d: the audio goes on from 30 s", i, l, 1500+i)
+			}
+		}
+	})
+}
+
+func TestTheTrackAfterASeekStartsAtZeroWithItsOwnDuration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const fiveMinutes = 15000 // frames
+		m := instance.NewManager(instance.Options{
+			Platform:   &voicetest.Platform{Channels: channels},
+			Backoff:    backoff,
+			NewEncoder: func() (audio.Encoder, error) { return audiotest.NewEncoder(), nil },
+			Decode: func(_ string, from time.Duration) (io.ReadCloser, error) {
+				return audiotest.RampFrom(int(from/audio.FrameDuration), fiveMinutes), nil
+			},
+		})
+		m.SetVolume(7, 100)
+		t.Cleanup(func() { m.Shutdown(t.Context()) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		w := m.Watch()
+		defer w.Close()
+
+		long := instance.Track{ID: 42, Title: "Long", Path: "/blobs/ab12", Duration: 5 * time.Minute}
+		short := instance.Track{ID: 43, Title: "Short", Path: "/blobs/cd34", Duration: 2*time.Minute + 26*time.Second}
+		longer := instance.Track{ID: 44, Title: "Longer", Path: "/blobs/ef56", Duration: 6 * time.Minute}
+		for _, c := range []struct {
+			name   string
+			to     instance.Track
+			change func() error
+		}{
+			{"play a shorter Track now", short, func() error { return m.Play(7, short) }},
+			{"next to a longer Track", longer, func() error {
+				mustEnqueue(t, m, 7, instance.QueueItem{Track: longer}, false)
+				return m.Next(7)
+			}},
+		} {
+			if err := m.Play(7, long); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second)
+			if err := m.SeekTo(7, 4*time.Minute+45*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if got := position(m.Status(7)); got < 4*time.Minute+45*time.Second || got > 4*time.Minute+46*time.Second {
+				t.Fatalf("%s: 1 s after seeking to 4:45: position %v", c.name, got)
+			}
+			w.Changed()
+
+			if err := c.change(); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if got := changed(t, w); !slices.Equal(got, []int64{7}) {
+				t.Errorf("%s: changed %v, want [7]", c.name, got)
+			}
+			st := m.Status(7)
+			if st.Playing == nil || st.Playing.ID != c.to.ID || st.Position != 0 || st.Duration != c.to.Duration.Milliseconds() {
+				t.Errorf("%s: status = %+v, want Track %d at 0 of %d ms", c.name, st, c.to.ID, c.to.Duration.Milliseconds())
+			}
+			if st.PositionAt.Before(time.Now()) {
+				t.Errorf("%s: positionAt %v, want it no earlier than now (%v)", c.name, st.PositionAt, time.Now())
+			}
+			// positionAt allows for the last of the Track before, still on
+			// its way to the Voice server.
+			time.Sleep(2 * time.Second)
+			if got, want := position(st), position(m.Status(7)); !near(got, want) || want < time.Second {
+				t.Errorf("%s: 2 s later, extrapolated %v, measured %v; want them to agree", c.name, got, want)
 			}
 		}
 	})
