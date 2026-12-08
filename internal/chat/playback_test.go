@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -289,6 +290,84 @@ func TestSearchListsMatchingTracksToQueueByID(t *testing.T) {
 	b.say(stranger, "!q #2")
 	if p.playing == nil || p.playing.Title != "Ceremony" {
 		t.Errorf("after !q #2: playing %+v, want Ceremony", p.playing)
+	}
+}
+
+// addTracks adds Tracks to b's Library, titles with artists.
+func (b *bot) addTracks(titleArtist ...string) {
+	b.t.Helper()
+	for i := 0; i+1 < len(titleArtist); i += 2 {
+		m := store.TrackMeta{Title: titleArtist[i], Artist: titleArtist[i+1]}
+		if _, err := b.db.CreateTrack(b.t.Context(), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 0, m, b.owner.ID, now); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+}
+
+// soundalikes are titles with the letters of "blado" and "blcd" in order,
+// but less closely than Black Dog. Black Dog is added last, so that it
+// isn't first by age.
+var soundalikes = []string{
+	"Bleached Doors", "Some Band",
+	"Blackout Dove", "Low Cards",
+	"Ballad of Dogs", "Blues Collective",
+	"Blackbird Down", "The Bloodhounds",
+	"Black Dog", "Led Zeppelin",
+}
+
+func TestSearchRanksFuzzilyAndListsTheBest10(t *testing.T) {
+	b, _ := newDJ(t, access.QueueAdd)
+	b.addTracks(soundalikes...)
+	for i := range 12 {
+		b.addTracks(fmt.Sprintf("Dogma %d", i), "Blur")
+	}
+
+	got := b.say(stranger, "!search blado")
+	lines := strings.Split(got, "\n")
+	if len(lines) < 2 || lines[1] != "#7 Led Zeppelin – Black Dog" {
+		t.Errorf("!search blado = %q, want Black Dog first", got)
+	}
+	if got := b.say(stranger, "!search zep dog"); !strings.Contains(got, "#7 Led Zeppelin – Black Dog") {
+		t.Errorf("!search zep dog = %q, want Black Dog", got)
+	}
+	got = b.say(stranger, "!search dogma")
+	if n := strings.Count(got, "\n#"); n != 10 || !strings.Contains(got, "and more") {
+		t.Errorf("!search dogma = %q, want the best 10 of 12 and a note that there are more", got)
+	}
+}
+
+func TestPlayAndQueueTakeTheBestCloseMatch(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd, access.QueueAddFront)
+	b.addTracks(soundalikes...)
+
+	got := b.say(stranger, "!play blado")
+	if p.playing == nil || p.playing.Title != "Black Dog" || !strings.Contains(got, "Playing Led Zeppelin – Black Dog") {
+		t.Fatalf("!play blado = %q, playing %+v; want Black Dog, named", got, p.playing)
+	}
+	if got := b.say(stranger, "!q blcd"); !strings.Contains(got, "Queued Led Zeppelin – Black Dog") {
+		t.Errorf("!q blcd = %q, want Black Dog queued", got)
+	}
+	if got := b.say(stranger, "!queuenext motorhead"); !strings.Contains(got, "No Track matches") {
+		t.Errorf("!queuenext without any match = %q", got)
+	}
+	// #ID names a Track exactly, whatever it scores.
+	if got := b.say(stranger, "!queuenext #2"); !strings.Contains(got, "Queued New Order – Ceremony") {
+		t.Errorf("!queuenext #2 = %q, want Ceremony queued", got)
+	}
+}
+
+func TestAWeakMatchPlaysNothingAndListsTheTop3(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd, access.QueueAddFront)
+	b.addTracks(soundalikes...)
+
+	for _, cmd := range []string{"!play eoe", "!q eoe", "!queuenext eoe"} {
+		got := b.say(stranger, cmd)
+		if p.playing != nil || len(p.queue) != 0 {
+			t.Fatalf("%s played %+v, queued %+v; want nothing", cmd, p.playing, p.queue)
+		}
+		if !strings.Contains(got, `No close match for "eoe"`) || strings.Count(got, "\n#") != 3 {
+			t.Errorf("%s = %q, want a refusal listing 3 #IDs", cmd, got)
+		}
 	}
 }
 

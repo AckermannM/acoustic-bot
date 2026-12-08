@@ -66,19 +66,9 @@ func newTrackInfo(t store.Track) trackInfo {
 	return info
 }
 
-// searchLimit bounds the Tracks a search returns.
-const searchLimit = 500
-
-// listTracks returns every Track, or with ?q= those with every word of q
-// in their title, artist or album.
+// listTracks returns every Track.
 func (a *api) listTracks(w http.ResponseWriter, r *http.Request, _ *caller) {
-	var all []store.Track
-	var err error
-	if q := r.URL.Query().Get("q"); q != "" {
-		all, err = a.o.Store.SearchTracks(r.Context(), q, searchLimit)
-	} else {
-		all, err = a.o.Store.Tracks(r.Context())
-	}
+	all, err := a.o.Store.Tracks(r.Context())
 	if err != nil {
 		internalError(w, r, "list Tracks", err)
 		return

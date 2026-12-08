@@ -328,9 +328,8 @@ export type Track = {
   playCount: number;
 };
 
-/** Every Track, or with a query those with every word of it in their title, artist or album. */
-export const listTracks = (query = "") =>
-  call<Track[]>("GET", query ? `/tracks?q=${encodeURIComponent(query)}` : "/tracks");
+/** Every Track. */
+export const listTracks = () => call<Track[]>("GET", "/tracks");
 
 /** Uploads audio files to the Library, one Track each, into a folder or at the top. */
 export function uploadTracks(files: Iterable<File>, folderId: number | null = null) {
@@ -354,6 +353,23 @@ export const trackCoverUrl = (id: number) => `/api/v1/tracks/${id}/cover`;
 export type Folder = { id: number; name: string; parentId: number | null };
 
 export const listFolders = () => call<Folder[]>("GET", "/folders");
+
+/** What a search of the whole Library found, ranked fzf-style by the Host. */
+export type SearchResult = {
+  /** Every folder whose name matches, best first. */
+  folders: (Folder & { matches: { name: number[] } })[];
+  /** The best matching Tracks, best first, at most 200. */
+  tracks: (Track & { matches: { title: number[]; artist: number[]; album: number[] } })[];
+  /** Whether more Tracks matched than are listed. */
+  more: boolean;
+};
+
+/**
+ * Searches the whole Library. Each hit's matches are the matched characters
+ * of each field, as code point indexes (Array.from(text)), not UTF-16 ones.
+ */
+export const searchLibrary = (query: string) =>
+  call<SearchResult>("GET", `/search?q=${encodeURIComponent(query)}`);
 
 export const createFolder = (name: string, parentId: number | null) =>
   call<Folder>("POST", "/folders", { name, parentId });

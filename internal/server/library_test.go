@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -312,22 +311,6 @@ func TestTracksRememberWhoAddedThem(t *testing.T) {
 	h.owner.do(http.MethodDelete, fmt.Sprintf("/api/v1/users/%d", bobUser.ID), "")
 	if got := h.tracks(); got[0].AddedBy != nil {
 		t.Errorf("after bob is deleted: added by %+v, want nobody", got[0].AddedBy)
-	}
-}
-
-func TestTheLibraryIsSearchedByEveryWord(t *testing.T) {
-	h := newHost(t)
-	h.owner.upload(
-		upload{"a.flac", "tags:Blue Monday|New Order|Power"},
-		upload{"b.flac", "tags:Ceremony|New Order|Singles"},
-		upload{"c.flac", "tags:Monday Morning|Someone|Other"},
-	)
-	res := h.owner.do(http.MethodGet, "/api/v1/tracks?q="+url.QueryEscape("monday ORDER"), "")
-	if res.Code != http.StatusOK {
-		t.Fatalf("search: status = %d", res.Code)
-	}
-	if got := decodeAs[[]trackBody](t, res); len(got) != 1 || got[0].Title != "Blue Monday" {
-		t.Errorf("search = %+v, want only Blue Monday", got)
 	}
 }
 
