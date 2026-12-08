@@ -60,9 +60,9 @@ type Store interface {
 
 	// Setting reads a Host setting into v, reporting false if it was
 	// never saved.
-	Setting(ctx context.Context, key string, v any) (bool, error)
-	SetSetting(ctx context.Context, key string, v any) error
-	DeleteSetting(ctx context.Context, key string) error
+	Setting(ctx context.Context, key store.SettingKey, v any) (bool, error)
+	SetSetting(ctx context.Context, key store.SettingKey, v any) error
+	DeleteSetting(ctx context.Context, key store.SettingKey) error
 
 	Roles(ctx context.Context) ([]access.Role, error)
 	CreateRole(ctx context.Context, name string, perms []access.Permission, now time.Time) (access.Role, error)

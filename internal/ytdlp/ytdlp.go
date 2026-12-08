@@ -109,8 +109,8 @@ type Env interface {
 
 // Store is what an Updater needs from the database; *store.Store is one.
 type Store interface {
-	Setting(ctx context.Context, key string, v any) (bool, error)
-	SetSetting(ctx context.Context, key string, v any) error
+	Setting(ctx context.Context, key store.SettingKey, v any) (bool, error)
+	SetSetting(ctx context.Context, key store.SettingKey, v any) error
 	AnyEgress(ctx context.Context) (bool, error)
 	Egress(ctx context.Context, id int64) (store.Egress, error)
 	UsableEgresses(ctx context.Context, userID int64, since time.Time) ([]store.EgressAccess, error)
@@ -149,12 +149,6 @@ const (
 	RetryNotTested = time.Hour
 	// updateTimeout bounds one update: making the venv, pip and the check.
 	updateTimeout = 10 * time.Minute
-)
-
-// Setting keys.
-const (
-	settingsKey = "ytdlp.settings"
-	lastKey     = "ytdlp.last"
 )
 
 // Updater updates yt-dlp.
@@ -213,7 +207,7 @@ func (u *Updater) Run(ctx context.Context) {
 // Interval ago, or RetryNotTested if it wasn't tested.
 func (u *Updater) due(ctx context.Context) (bool, error) {
 	var last Result
-	ok, err := u.o.Store.Setting(ctx, lastKey, &last)
+	ok, err := u.o.Store.Setting(ctx, store.SettingYtDlpLast, &last)
 	if err != nil || !ok {
 		return err == nil, err
 	}
@@ -251,7 +245,7 @@ func (u *Updater) Status(ctx context.Context) (Status, error) {
 	}
 	st := Status{Settings: s}
 	var last Result
-	ok, err := u.o.Store.Setting(ctx, lastKey, &last)
+	ok, err := u.o.Store.Setting(ctx, store.SettingYtDlpLast, &last)
 	if err != nil {
 		return Status{}, err
 	}
@@ -268,7 +262,7 @@ func (u *Updater) Status(ctx context.Context) (Status, error) {
 
 func (u *Updater) settings(ctx context.Context) (Settings, error) {
 	s := Settings{Channel: Stable}
-	if _, err := u.o.Store.Setting(ctx, settingsKey, &s); err != nil {
+	if _, err := u.o.Store.Setting(ctx, store.SettingYtDlp, &s); err != nil {
 		return Settings{}, err
 	}
 	return s, nil
@@ -282,7 +276,7 @@ func (u *Updater) Configure(ctx context.Context, s Settings) error {
 	}
 	if s.Egress == 0 {
 		s.PickedBy = 0
-		return u.o.Store.SetSetting(ctx, settingsKey, s)
+		return u.o.Store.SetSetting(ctx, store.SettingYtDlp, s)
 	}
 	if _, err := u.o.Store.Egress(ctx, s.Egress); errors.Is(err, store.ErrNotFound) {
 		return ErrUnknownEgress
@@ -296,7 +290,7 @@ func (u *Updater) Configure(ctx context.Context, s Settings) error {
 	if !slices.ContainsFunc(usable, func(a store.EgressAccess) bool { return a.ID == s.Egress }) {
 		return ErrEgressNotYours
 	}
-	return u.o.Store.SetSetting(ctx, settingsKey, s)
+	return u.o.Store.SetSetting(ctx, store.SettingYtDlp, s)
 }
 
 // Update installs the latest yt-dlp of the Owner's channel, checks it and
@@ -308,7 +302,7 @@ func (u *Updater) Update(ctx context.Context) Result {
 	r := u.update(updateCtx)
 	cancel()
 	u.o.Log.InfoContext(ctx, "yt-dlp update", "outcome", r.Outcome, "from", r.From, "to", r.To, "message", r.Message)
-	if err := u.o.Store.SetSetting(ctx, lastKey, r); err != nil {
+	if err := u.o.Store.SetSetting(ctx, store.SettingYtDlpLast, r); err != nil {
 		u.o.Log.ErrorContext(ctx, "record the yt-dlp update", "err", err)
 	}
 	return r
