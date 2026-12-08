@@ -187,8 +187,8 @@ func (a *api) addTrack(w http.ResponseWriter, r *http.Request, c *caller, folder
 	// A delete mustn't remove the blob between its commit and the
 	// Track that uses it, and two uploads of one file into one folder
 	// mustn't both find no duplicate.
-	a.blobMu.Lock()
-	defer a.blobMu.Unlock()
+	a.o.Blobs.Lock()
+	defer a.o.Blobs.Unlock()
 	t, err = a.o.Store.TrackOnBlobIn(r.Context(), staged.Hash, folder)
 	if err == nil {
 		staged.Discard()

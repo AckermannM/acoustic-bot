@@ -35,6 +35,7 @@ The usage log beside the shares lists each download through the Egress for the l
 - A User with no Egress and none shared with them is refused with "no egress available to you". On a Host with no Egress paired at all, downloads go direct.
 - If none of their Egresses is connected (or all are paused), the download waits up to 10 minutes for one, then fails. It never goes direct and never through someone else's Egress.
 - Guests and Voice identities not linked to a User can't start downloads. They can still play what is in the Library.
+- Saving a link to the Library (`!yt`, `!qyt`, or **Play & save** on the Queue page) downloads through an Egress of whoever asked, each item of a playlist link on its own. A Playlist's **Refresh** goes through the Egresses of whoever clicked it. Saving the Stream that plays (**Save to Library**) downloads nothing while its audio is in the Stream cache.
 - Playing a link as a Stream (`!ytstream`, `!qytstream`, or **Play** on the Queue page) downloads too: looking the link up and fetching its audio go through an Egress of whoever asked, and each item of a playlist link is fetched, and counted, on its own, when it comes up next. A live stream goes through the Egress for as long as it plays.
 
 ## Configuration

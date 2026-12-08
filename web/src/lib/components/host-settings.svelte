@@ -1,7 +1,10 @@
 <script lang="ts">
   // Host settings an Owner sets: SMTP, for invites, address confirmations
-  // and password resets by email; and yt-dlp's updates.
+  // and password resets by email; yt-dlp's updates and YouTube cookies;
+  // the Stream cache; and how many items of a playlist link are saved.
   import YtDlpSettings from "$lib/components/ytdlp-settings.svelte";
+  import YtDlpCookiesSettings from "$lib/components/ytdlp-cookies-settings.svelte";
+  import LinkSettings from "$lib/components/link-settings.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
@@ -171,5 +174,9 @@
 
   <YtDlpSettings />
 
+  <YtDlpCookiesSettings />
+
   <StreamCacheSettings />
+
+  <LinkSettings />
 </section>

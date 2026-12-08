@@ -143,8 +143,8 @@ func (a *api) deleteLibraryItems(w http.ResponseWriter, r *http.Request, c *call
 	}
 	if !dryRun {
 		// Hold uploads back, so none puts a new Track on a blob about to go.
-		a.blobMu.Lock()
-		defer a.blobMu.Unlock()
+		a.o.Blobs.Lock()
+		defer a.o.Blobs.Unlock()
 	}
 	var info deletionInfo
 	d, err := a.o.Store.DeleteItems(r.Context(), items, func(d store.Deletion) error {

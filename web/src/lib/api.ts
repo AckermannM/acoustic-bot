@@ -291,6 +291,29 @@ export const enqueueStation = (id: number, stationId: number, front = false) =>
 export const streamLink = (id: number, url: string, queue = false) =>
   call<Instance>("POST", `/instances/${id}/streams`, { url, queue });
 
+/** What Play & save saved, and the Instance after it played. */
+export type Saved = {
+  instance: Instance;
+  /** How many Tracks are new to the Library; how many of a playlist's items couldn't be downloaded. */
+  added: number;
+  failed: number;
+  /** The Library Playlist a playlist link became, or null for one video. */
+  playlist: Playlist | null;
+  tracks: Track[];
+};
+
+/**
+ * Play & save: downloads a link (or a playlist's items) into the Library, then plays it now or adds
+ * it to the end of the Queue. A link already in the Library isn't downloaded again. Answers once
+ * everything is saved, which may take a long while for a playlist.
+ */
+export const downloadLink = (id: number, url: string, queue = false) =>
+  call<Saved>("POST", `/instances/${id}/downloads`, { url, queue });
+
+/** Saves the Stream the Instance plays now to the Library, from the Stream cache. */
+export const saveNowPlaying = (id: number) =>
+  call<{ track: Track; added: boolean }>("POST", `/instances/${id}/now-playing/save`);
+
 export const removeFromQueue = (id: number, item: number) =>
   call<Instance>("DELETE", `/instances/${id}/queue/${item}`);
 
@@ -561,6 +584,8 @@ export type Playlist = {
   /** How many Tracks it has, and how long they last together. */
   length: number;
   durationMs: number;
+  /** The playlist link it was downloaded from, which Refresh fetches new items from; null if none. */
+  sourceUrl: string | null;
 };
 
 /** A Playlist with its Tracks, in order; a Track may appear more than once. */
@@ -587,6 +612,10 @@ export const addToPlaylist = (id: number, items: PlaylistItems) =>
   call<PlaylistDetail>("POST", `/playlists/${id}/tracks`, items);
 
 export const deletePlaylist = (id: number) => call<void>("DELETE", `/playlists/${id}`);
+
+/** Fetches the items of a Playlist's link that it doesn't hold yet and adds them to its end. */
+export const refreshPlaylist = (id: number) =>
+  call<Playlist & { added: number; failed: number }>("POST", `/playlists/${id}/refresh`);
 
 /** A Permission of the catalogue. */
 export type PermissionInfo = {
@@ -704,6 +733,21 @@ export const getStreamCache = () => call<StreamCacheLimits>("GET", "/settings/st
 
 export const saveStreamCache = (l: StreamCacheLimits) =>
   call<StreamCacheLimits>("PUT", "/settings/stream-cache", l);
+
+/** Host settings for saving links: how many items of a playlist link are saved. */
+export type LinkSettings = { playlistMax: number };
+
+export const getLinkSettings = () => call<LinkSettings>("GET", "/settings/links");
+
+export const saveLinkSettings = (s: LinkSettings) => call<LinkSettings>("PUT", "/settings/links", s);
+
+/** Whether YouTube cookies are set for yt-dlp; once saved, they are never shown again. */
+export const getYtDlpCookies = () => call<{ set: boolean }>("GET", "/settings/ytdlp/cookies");
+
+export const saveYtDlpCookies = (cookies: string) =>
+  call<{ set: boolean }>("PUT", "/settings/ytdlp/cookies", { cookies });
+
+export const removeYtDlpCookies = () => call<{ set: boolean }>("DELETE", "/settings/ytdlp/cookies");
 
 /** Saves the SMTP settings; password undefined keeps the saved one. */
 export const saveSmtp = (s: Omit<Smtp, "passwordSet" | "saved"> & { password?: string }) =>

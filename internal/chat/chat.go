@@ -57,6 +57,9 @@ type Options struct {
 	// Links, if set with Player, adds the commands that play links as
 	// Streams.
 	Links Links
+	// Downloads, if set with Player, adds the commands that save links
+	// to the Library and play them.
+	Downloads Downloads
 	// Later, if set, sends an answer to the chat message m on the
 	// Instance with that ID after its command returned, for link
 	// commands that take longer than LinkWait. Without it they wait.
@@ -135,6 +138,9 @@ func New(o Options, extra ...Command) *Router {
 	}
 	if o.Player != nil && o.Links != nil {
 		r.commands = append(r.commands, r.links()...)
+	}
+	if o.Player != nil && o.Downloads != nil {
+		r.commands = append(r.commands, r.downloadCommands()...)
 	}
 	return r
 }
