@@ -51,7 +51,12 @@ func scanFolder(row interface{ Scan(...any) error }, extra ...any) (Folder, erro
 
 // Folders returns every folder, by name.
 func (s *Store) Folders(ctx context.Context) ([]Folder, error) {
-	rows, err := s.db.QueryContext(ctx, selectFolders+` ORDER BY f.name COLLATE NOCASE, f.id`)
+	return s.queryFolders(ctx, ` ORDER BY f.name COLLATE NOCASE, f.id`)
+}
+
+// queryFolders returns the folders selectFolders+rest selects.
+func (s *Store) queryFolders(ctx context.Context, rest string, args ...any) ([]Folder, error) {
+	rows, err := s.db.QueryContext(ctx, selectFolders+rest, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -100,12 +105,21 @@ func (s *Store) CreateFolder(ctx context.Context, name string, parent, by int64,
 		f, err = folderIn(ctx, tx, id)
 		return err
 	})
-	return f, err
+	if err != nil {
+		return Folder{}, err
+	}
+	if err := s.reindexFolder(ctx, f.ID); err != nil {
+		return Folder{}, err
+	}
+	return f, nil
 }
 
 // RenameFolder renames a folder.
 func (s *Store) RenameFolder(ctx context.Context, id int64, name string) error {
-	return folderErr(one(s.db.ExecContext(ctx, `UPDATE folders SET name = ? WHERE id = ?`, name, id)))
+	if err := folderErr(one(s.db.ExecContext(ctx, `UPDATE folders SET name = ? WHERE id = ?`, name, id))); err != nil {
+		return err
+	}
+	return s.reindexFolder(ctx, id)
 }
 
 // MoveFolder moves a folder into parent, or to the top for 0. Moving it
@@ -136,7 +150,10 @@ func (s *Store) DeleteFolder(ctx context.Context, id int64) error {
 	if isForeignKey(err) {
 		return ErrFolderNotEmpty
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return s.reindexFolder(ctx, id)
 }
 
 // folderErr turns constraint violations into the store's errors: a name

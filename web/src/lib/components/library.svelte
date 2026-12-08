@@ -37,6 +37,7 @@
     listPlaylists,
     listTracks,
     playFolderOnInstance,
+    searchLibrary,
     playOnInstance,
     trackCoverUrl,
     uploadTracks,
@@ -134,6 +135,8 @@
 
   /** The Tracks found for the query, or null while not searching. */
   let results = $state<Track[] | null>(null);
+  /** Whether more Tracks matched than results holds. */
+  let more = $state(false);
   let searchRun = 0;
 
   async function search() {
@@ -144,8 +147,8 @@
       return;
     }
     try {
-      const found = await listTracks(q);
-      if (run === searchRun) results = found;
+      const found = await searchLibrary(q);
+      if (run === searchRun) [results, more] = [found.tracks, found.more];
     } catch (e) {
       if (run === searchRun) show(e);
     }
@@ -544,7 +547,11 @@
 
   {#if searching}
     <p class="text-sm text-muted-foreground" role="status">
-      {shown.length === 1 ? "1 Track" : `${shown.length} Tracks`} found in the whole Library.
+      {#if more}
+        The best {shown.length} Tracks in the whole Library. Type more to narrow it down.
+      {:else}
+        {shown.length === 1 ? "1 Track" : `${shown.length} Tracks`} found in the whole Library.
+      {/if}
     </p>
   {:else}
     <div class="flex flex-wrap items-center justify-between gap-2">
