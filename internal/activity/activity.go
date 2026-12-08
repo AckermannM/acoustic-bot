@@ -42,6 +42,13 @@ const (
 	TrackReimported  Action = "track.reimported"
 	FolderImported   Action = "folder.imported"
 	FolderReimported Action = "folder.reimported"
+	// The same for Stations, Sounds and Playlists.
+	StationImported    Action = "station.imported"
+	StationReimported  Action = "station.reimported"
+	SoundImported      Action = "sound.imported"
+	SoundReimported    Action = "sound.reimported"
+	PlaylistImported   Action = "playlist.imported"
+	PlaylistReimported Action = "playlist.reimported"
 
 	PlaylistCreated Action = "playlist.created"
 	PlaylistEdited  Action = "playlist.edited"

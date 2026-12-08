@@ -22,6 +22,12 @@ describe("whatHappened", () => {
     );
     expect(whatHappened(entry("folder.imported", "Rock"))).toBe("imported the folder Rock from SinusBot");
     expect(whatHappened(entry("folder.reimported", "Rock"))).toBe("updated the folder Rock from SinusBot");
+    expect(whatHappened(entry("station.imported", "Radio"))).toBe("imported the Station Radio from SinusBot");
+    expect(whatHappened(entry("station.reimported", "Radio"))).toBe("updated the Station Radio from SinusBot");
+    expect(whatHappened(entry("sound.imported", "Airhorn"))).toBe("imported the Sound Airhorn from SinusBot");
+    expect(whatHappened(entry("sound.reimported", "Airhorn"))).toBe("updated the Sound Airhorn from SinusBot");
+    expect(whatHappened(entry("playlist.imported", "Mix"))).toBe("imported the Playlist Mix from SinusBot");
+    expect(whatHappened(entry("playlist.reimported", "Mix"))).toBe("updated the Playlist Mix from SinusBot");
   });
 
   it("names the Instance it was done on", () => {

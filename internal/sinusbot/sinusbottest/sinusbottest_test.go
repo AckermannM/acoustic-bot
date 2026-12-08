@@ -72,9 +72,11 @@ func TestExternalTracksAreFilesWithPathHashIDs(t *testing.T) {
 
 	db := open(t, layout.BotDB)
 	// sha1("Genre/ext-one.wav") and sha1("Genre"), worked out with sha1sum.
+	// The sandbox stores an external folder's path as "", a file's as its
+	// path below the external folder.
 	for uuid, path := range map[string]string{
 		"5561dc1b06edd7774ef31bf1321e640bfa8bbeaa": "Genre/ext-one.wav",
-		"2aa31fca5e4f84ebdfaab36c9a6da36cf8d36509": "Genre",
+		"2aa31fca5e4f84ebdfaab36c9a6da36cf8d36509": "",
 	} {
 		var p string
 		var ext bool
@@ -86,6 +88,35 @@ func TestExternalTracksAreFilesWithPathHashIDs(t *testing.T) {
 		}
 		if p != path || !ext {
 			t.Errorf("entry %s: path %q, ext %v; want %q, true", uuid, p, ext, path)
+		}
+	}
+}
+
+// The sandbox SinusBot stores the Tag-Editor's SFX flag and per-Track
+// volume in trackinfo as "sfx" and "volume", leaving each out when unset.
+func TestSFXAndVolumeAreStoredAsTheSandboxStoresThem(t *testing.T) {
+	layout, err := sinusbottest.Write(t.TempDir(), sinusbottest.Fixture{
+		Tracks: []sinusbottest.Track{
+			{UUID: "a0000000-0000-4000-8000-000000000001", Title: "Airhorn", Audio: sinusbottest.Clip(1), SFX: true, Volume: 37},
+			{UUID: "a0000000-0000-4000-8000-000000000002", Title: "Plain", Audio: sinusbottest.Clip(2)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := open(t, layout.BotDB)
+	for uuid, want := range map[string]string{
+		"a0000000-0000-4000-8000-000000000001": "1 37",
+		"a0000000-0000-4000-8000-000000000002": "- -",
+	} {
+		var got string
+		err := db.QueryRowContext(t.Context(), `SELECT ifnull(json_extract(trackinfo, '$.sfx'), '-') || ' ' ||
+			ifnull(json_extract(trackinfo, '$.volume'), '-') FROM storage_files WHERE uuid = ?`, uuid).Scan(&got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("entry %s: sfx and volume %q, want %q", uuid, got, want)
 		}
 	}
 }
