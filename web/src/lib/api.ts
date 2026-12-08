@@ -5,11 +5,17 @@ export type About = {
   version: string;
   licence: string;
   sourceUrl: string;
+  /** Whether the Host can send email; its email features are hidden otherwise. */
+  emailEnabled: boolean;
 };
 
 export type Session = {
   user: { id: number; username: string; owner: boolean };
   permissions: string[];
+  /** The confirmed email address, used for password resets and invites. */
+  email: string | null;
+  /** An address waiting for its confirmation link to be opened. */
+  pendingEmail: string | null;
 };
 
 /** An error answer from the API, with its HTTP status. */
@@ -622,6 +628,72 @@ export const setOwner = (id: number, owner: boolean) =>
   call<User>("PATCH", `/users/${id}`, { owner });
 
 export const deleteUser = (id: number) => call<void>("DELETE", `/users/${id}`);
+
+/** A one-time link's token and when it stops working. */
+export type TokenLink = { token: string; expiresAt: string };
+
+/** Issues a one-time password-reset link for a User, to pass on by hand. */
+export const issuePasswordReset = (userId: number) =>
+  call<TokenLink>("POST", `/users/${userId}/password-reset`);
+
+/** An invite not yet used. token is set only in the answer that creates a link invite. */
+export type Invite = {
+  id: number;
+  token?: string;
+  email: string | null;
+  createdAt: string;
+  expiresAt: string;
+};
+
+export const listInvites = () => call<Invite[]>("GET", "/invites");
+
+/** Invites by link, or by email to email when the Host can send email. */
+export const createInvite = (email?: string) => call<Invite>("POST", "/invites", email ? { email } : {});
+
+export const revokeInvite = (id: number) => call<void>("DELETE", `/invites/${id}`);
+
+/** Creates a User from an invite and signs them in. */
+export const acceptInvite = (token: string, username: string, password: string) =>
+  call<Session>("POST", "/invites/accept", { token, username, password });
+
+/** Sets a new password with a reset link's token and signs in. */
+export const resetPassword = (token: string, password: string) =>
+  call<Session>("POST", "/password-reset", { token, password });
+
+/** Asks for a reset link by email; login is a username or confirmed address. */
+export const emailPasswordReset = (login: string) =>
+  call<void>("POST", "/password-reset/email", { login });
+
+/** Sends a confirmation link to a new address for the signed-in User. */
+export const setEmail = (email: string) => call<void>("PUT", "/session/email", { email });
+
+export const removeEmail = () => call<void>("DELETE", "/session/email");
+
+export const confirmEmail = (token: string) => call<void>("POST", "/email/confirm", { token });
+
+export type SmtpSecurity = "starttls" | "tls";
+
+/** The Host's SMTP settings. The password never leaves the Host. */
+export type Smtp = {
+  host: string;
+  port: number;
+  security: SmtpSecurity;
+  username: string;
+  passwordSet: boolean;
+  from: string;
+  /** Whether an Owner saved them; unset when they come from the environment. */
+  saved: boolean;
+};
+
+export const getSmtp = () => call<Smtp>("GET", "/settings/smtp");
+
+/** Saves the SMTP settings; password undefined keeps the saved one. */
+export const saveSmtp = (s: Omit<Smtp, "passwordSet" | "saved"> & { password?: string }) =>
+  call<Smtp>("PUT", "/settings/smtp", s);
+
+export const removeSmtp = () => call<void>("DELETE", "/settings/smtp");
+
+export const sendTestMail = (to: string) => call<void>("POST", "/settings/smtp/test", { to });
 
 /** A named set of Permissions. Shipped Roles can be edited but not deleted. */
 export type Role = { id: number; name: string; shipped: boolean; permissions: string[] };

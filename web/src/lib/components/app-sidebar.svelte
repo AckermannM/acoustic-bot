@@ -7,7 +7,7 @@
   import NavUser from "$lib/components/nav-user.svelte";
   import type { About, Session } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
-  import { pages, type Page } from "$lib/pages";
+  import { mayOpen, pages, type Page } from "$lib/pages";
   import { follow } from "$lib/navigation.svelte";
 
   let {
@@ -38,9 +38,7 @@
     ["Music", "Administration"]
       .map((section) => ({
         section,
-        items: pages.filter(
-          (p) => p.section === section && (!p.needs || session.permissions.includes(p.needs)),
-        ),
+        items: pages.filter((p) => p.section === section && mayOpen(p, session)),
       }))
       .filter((s) => s.items.length > 0),
   );

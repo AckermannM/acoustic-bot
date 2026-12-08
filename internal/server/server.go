@@ -16,6 +16,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -41,6 +42,26 @@ type Store interface {
 	UserVoiceIdentities(ctx context.Context, userID int64) ([]store.VoiceIdentity, error)
 	LinkVoiceIdentity(ctx context.Context, userID int64, uid string, now time.Time) (store.VoiceIdentity, error)
 	UnlinkVoiceIdentity(ctx context.Context, userID, id int64) error
+
+	CreateInvite(ctx context.Context, email string, by int64, now, expires time.Time) (store.Invite, string, error)
+	Invites(ctx context.Context, now time.Time) ([]store.Invite, error)
+	DeleteInvite(ctx context.Context, id int64) error
+	AcceptInvite(ctx context.Context, token, username, passwordHash string, now time.Time) (store.User, error)
+
+	UserEmail(ctx context.Context, userID int64, now time.Time) (store.Email, error)
+	UserByEmail(ctx context.Context, email string) (store.User, error)
+	StartEmailChange(ctx context.Context, userID int64, email string, now, expires time.Time) (string, error)
+	ConfirmEmail(ctx context.Context, token string, now time.Time) (store.User, error)
+	RemoveEmail(ctx context.Context, userID int64) error
+
+	CreatePasswordReset(ctx context.Context, userID int64, now, expires time.Time) (string, error)
+	ResetPassword(ctx context.Context, token, passwordHash string, now time.Time) (store.User, error)
+
+	// Setting reads a Host setting into v, reporting false if it was
+	// never saved.
+	Setting(ctx context.Context, key string, v any) (bool, error)
+	SetSetting(ctx context.Context, key string, v any) error
+	DeleteSetting(ctx context.Context, key string) error
 
 	Roles(ctx context.Context) ([]access.Role, error)
 	CreateRole(ctx context.Context, name string, perms []access.Permission, now time.Time) (access.Role, error)
@@ -137,6 +158,13 @@ type Options struct {
 	Version string
 	// SourceURL is the source-code link (AGPL-3.0 §13).
 	SourceURL string
+	// PublicURL is where people reach the web UI, without a trailing
+	// slash. Links sent by email start with it; "" turns email off.
+	PublicURL string
+	// SMTP pre-fills the SMTP settings until an Owner saves their own.
+	SMTP mail.Config
+	// Mail sends email; nil turns email off.
+	Mail mail.Sender
 }
 
 // New returns the root handler.
@@ -179,6 +207,12 @@ func (a *api) routes() []route {
 		{"POST /api/v1/session/link-code", signedIn, a.createLinkCode},
 		{"GET /api/v1/session/voice-identities", signedIn, a.listOwnVoiceIdentities},
 		{"DELETE /api/v1/session/voice-identities/{vid}", signedIn, a.unlinkOwnVoiceIdentity},
+		{"PUT /api/v1/session/email", signedIn, a.setEmail},
+		{"DELETE /api/v1/session/email", signedIn, a.removeEmail},
+		{"POST /api/v1/email/confirm", public, a.confirmEmail},
+		{"POST /api/v1/invites/accept", public, a.acceptInvite},
+		{"POST /api/v1/password-reset", public, a.resetPassword},
+		{"POST /api/v1/password-reset/email", public, a.emailPasswordReset},
 
 		{"GET /api/v1/instances", signedIn, a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
@@ -230,6 +264,11 @@ func (a *api) routes() []route {
 		{"POST /api/v1/playlists/{id}/tracks", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.addToPlaylist},
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
 
+		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
+		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},
+		{"DELETE /api/v1/settings/smtp", ownerOnly, a.deleteSMTP},
+		{"POST /api/v1/settings/smtp/test", ownerOnly, a.testSMTP},
+
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},
 		{"POST /api/v1/users", requires(access.ManageUsers), a.createUser},
@@ -237,6 +276,10 @@ func (a *api) routes() []route {
 		{"DELETE /api/v1/users/{id}", requires(access.ManageUsers), a.deleteUser},
 		{"POST /api/v1/users/{id}/voice-identities", requires(access.ManageUsers), a.linkVoiceIdentity},
 		{"DELETE /api/v1/users/{id}/voice-identities/{vid}", requires(access.ManageUsers), a.unlinkVoiceIdentity},
+		{"POST /api/v1/users/{id}/password-reset", requires(access.ManageUsers), a.issuePasswordReset},
+		{"GET /api/v1/invites", requires(access.ManageUsers), a.listInvites},
+		{"POST /api/v1/invites", requires(access.ManageUsers), a.createInvite},
+		{"DELETE /api/v1/invites/{id}", requires(access.ManageUsers), a.deleteInvite},
 		{"GET /api/v1/roles", requires(access.ManageRoles), a.listRoles},
 		{"POST /api/v1/roles", requires(access.ManageRoles), a.createRole},
 		{"PATCH /api/v1/roles/{id}", requires(access.ManageRoles), a.editRole},
@@ -258,12 +301,17 @@ func (a *api) health(w http.ResponseWriter, r *http.Request, _ *caller) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (a *api) about(w http.ResponseWriter, _ *http.Request, _ *caller) {
+func (a *api) about(w http.ResponseWriter, r *http.Request, _ *caller) {
+	email, err := a.emailEnabled(r.Context())
+	if err != nil {
+		slog.WarnContext(r.Context(), "read SMTP settings", "err", err)
+	}
 	writeJSON(w, http.StatusOK, about{
-		Name:      "acoustic-bot",
-		Version:   a.o.Version,
-		Licence:   "AGPL-3.0-or-later",
-		SourceURL: a.o.SourceURL,
+		Name:         "acoustic-bot",
+		Version:      a.o.Version,
+		Licence:      "AGPL-3.0-or-later",
+		SourceURL:    a.o.SourceURL,
+		EmailEnabled: email,
 	})
 }
 
@@ -307,6 +355,8 @@ type about struct {
 	Version   string `json:"version"`
 	Licence   string `json:"licence"`
 	SourceURL string `json:"sourceUrl"`
+	// EmailEnabled tells the web UI whether to offer its email features.
+	EmailEnabled bool `json:"emailEnabled"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

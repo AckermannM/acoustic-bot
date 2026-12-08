@@ -27,6 +27,7 @@ type Store interface {
 	Policy(ctx context.Context) (access.Policy, error)
 	UserByVoiceIdentity(ctx context.Context, uid string) (store.User, error)
 	RedeemLinkCode(ctx context.Context, code, uid string, now time.Time) (store.User, error)
+	CreatePasswordReset(ctx context.Context, userID int64, now, expires time.Time) (string, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
 	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
@@ -44,6 +45,10 @@ type Options struct {
 	Store Store
 	// SourceURL is the source-code link (AGPL-3.0 §13).
 	SourceURL string
+	// PublicURL is where people reach the web UI, without a trailing
+	// slash; the reset command's links start with it. "" means the Host
+	// can't build them.
+	PublicURL string
 	// Player, if set, adds the playback commands, which play on it.
 	Player Player
 	// TrackPath returns the file a Track's blob is in; the playback
@@ -106,6 +111,7 @@ func New(o Options, extra ...Command) *Router {
 	r.commands = append([]Command{
 		{Name: "help", Summary: "list the commands you may use", Run: r.help},
 		{Name: "link", Args: "<code>", Summary: "link your Voice identity to your User, with the code from the web UI", Run: r.link},
+		{Name: "reset", Summary: "get a link, privately, to reset the password of the User this Voice identity is linked to", Run: r.reset},
 		{Name: "source", Summary: "print the link to acoustic-bot's source code", Run: r.source},
 	}, extra...)
 	if o.Player != nil {
@@ -258,4 +264,32 @@ func (r *Router) link(c Call) string {
 	}
 	r.log.Info("Voice identity linked", "user_id", u.ID, "uid", c.Message.From.UID)
 	return fmt.Sprintf("Linked: the bot now knows you as %s.", u.Username)
+}
+
+// resetLinkLifetime is how long a reset link sent in chat works.
+const resetLinkLifetime = time.Hour
+
+// reset sends the User the sender's Voice identity is linked to a
+// one-time link to reset their password. The link signs in as the User,
+// so it is only ever sent privately.
+func (r *Router) reset(c Call) string {
+	prefix := c.Prefix()
+	if c.User == nil {
+		return fmt.Sprintf("This Voice identity isn't linked to a User. Link it first with %slink and a code from the web UI, or ask an Admin for a reset link.", prefix)
+	}
+	if !c.Message.Private {
+		return fmt.Sprintf("Send %sreset to me in a private message: a reset link must not be posted where others can read it.", prefix)
+	}
+	if r.o.PublicURL == "" {
+		return "This Host has no web address set, so it can't build a reset link. Ask an Admin for one."
+	}
+	now := r.o.Now()
+	token, err := r.o.Store.CreatePasswordReset(c.Ctx, c.User.ID, now, now.Add(resetLinkLifetime))
+	if err != nil {
+		r.log.Error("chat: issue password reset", "err", err)
+		return internalErrorReply
+	}
+	r.log.Info("password reset link sent in chat", "user_id", c.User.ID)
+	return fmt.Sprintf("Open this link within an hour to choose a new password for %s: %s/reset-password#%s",
+		c.User.Username, r.o.PublicURL, token)
 }

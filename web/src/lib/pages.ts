@@ -5,12 +5,23 @@ import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
 import LibraryIcon from "@lucide/svelte/icons/library";
 import ListOrderedIcon from "@lucide/svelte/icons/list-ordered";
 import ListMusicIcon from "@lucide/svelte/icons/list-music";
+import SettingsIcon from "@lucide/svelte/icons/settings";
 import ShieldIcon from "@lucide/svelte/icons/shield";
 import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
 import UserIcon from "@lucide/svelte/icons/user";
 import UsersIcon from "@lucide/svelte/icons/users";
 
-export type Page = "instance" | "queue" | "library" | "playlists" | "users" | "roles" | "activity" | "account" | "voice";
+export type Page =
+  | "instance"
+  | "queue"
+  | "library"
+  | "playlists"
+  | "users"
+  | "roles"
+  | "activity"
+  | "settings"
+  | "account"
+  | "voice";
 
 export type PageInfo = {
   page: Page;
@@ -20,6 +31,8 @@ export type PageInfo = {
   icon: typeof DiscIcon;
   /** The Host-wide Permission it needs, if any. */
   needs?: string;
+  /** Whether only an Owner may open it, whatever their Grants. */
+  ownerOnly?: boolean;
 };
 
 export const pages: PageInfo[] = [
@@ -30,11 +43,16 @@ export const pages: PageInfo[] = [
   { page: "users", title: "Users", section: "Administration", icon: UsersIcon, needs: "users.manage" },
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
   { page: "activity", title: "Activity log", section: "Administration", icon: ScrollTextIcon, needs: "users.manage" },
+  { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, ownerOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },
   { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },
 ];
 
 /** The pages under the User's own menu. */
 export const profilePages = pages.filter((p) => p.section === "Profile");
+
+/** Whether someone signed in may open a page. */
+export const mayOpen = (p: PageInfo, s: { user: { owner: boolean }; permissions: string[] }) =>
+  (!p.ownerOnly || s.user.owner) && (!p.needs || s.permissions.includes(p.needs));
 
 export const pageInfo = (p: Page) => pages.find((x) => x.page === p) ?? pages[0];

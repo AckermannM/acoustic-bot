@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/AckermannM/acoustic-bot/internal/config"
+	"github.com/AckermannM/acoustic-bot/internal/mail"
 )
 
 func env(vars map[string]string) func(string) (string, bool) {
@@ -70,6 +71,65 @@ func TestLoadRejects(t *testing.T) {
 		"relative source URL":    {"ACOUSTIC_BOT_SOURCE_URL": "acoustic-bot"},
 		"non-http source URL":    {"ACOUSTIC_BOT_SOURCE_URL": "ftp://example.org/src"},
 		"empty data dir":         {"ACOUSTIC_BOT_DATA_DIR": ""},
+	}
+	for name, vars := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := config.Load(env(vars)); err == nil {
+				t.Error("expected an error")
+			}
+		})
+	}
+}
+
+func TestSMTPAndThePublicURLComeFromEnv(t *testing.T) {
+	cfg, err := config.Load(env(map[string]string{
+		"ACOUSTIC_BOT_PUBLIC_URL":    "https://music.example.org/",
+		"ACOUSTIC_BOT_SMTP_HOST":     "smtp.example.org",
+		"ACOUSTIC_BOT_SMTP_USERNAME": "bot",
+		"ACOUSTIC_BOT_SMTP_PASSWORD": "s3cret",
+		"ACOUSTIC_BOT_SMTP_FROM":     "acoustic-bot <bot@example.org>",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PublicURL != "https://music.example.org" {
+		t.Errorf("PublicURL = %q, want it without the trailing slash", cfg.PublicURL)
+	}
+	want := mail.Config{
+		Host: "smtp.example.org", Port: 587, Security: mail.STARTTLS,
+		Username: "bot", Password: "s3cret", From: "acoustic-bot <bot@example.org>",
+	}
+	if cfg.SMTP != want {
+		t.Errorf("SMTP = %+v, want %+v", cfg.SMTP, want)
+	}
+
+	cfg, err = config.Load(env(map[string]string{
+		"ACOUSTIC_BOT_SMTP_HOST":     "smtp.example.org",
+		"ACOUSTIC_BOT_SMTP_SECURITY": "tls",
+		"ACOUSTIC_BOT_SMTP_FROM":     "bot@example.org",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTP.Port != 465 || cfg.SMTP.Security != mail.ImplicitTLS {
+		t.Errorf("implicit TLS: SMTP = %+v, want port 465", cfg.SMTP)
+	}
+}
+
+func TestBadSMTPOrPublicURLSettingsAreRejected(t *testing.T) {
+	smtp := func(extra map[string]string) map[string]string {
+		vars := map[string]string{"ACOUSTIC_BOT_SMTP_HOST": "smtp.example.org", "ACOUSTIC_BOT_SMTP_FROM": "bot@example.org"}
+		for k, v := range extra {
+			vars[k] = v
+		}
+		return vars
+	}
+	cases := map[string]map[string]string{
+		"relative public URL":     {"ACOUSTIC_BOT_PUBLIC_URL": "music.example.org"},
+		"public URL with a query": {"ACOUSTIC_BOT_PUBLIC_URL": "https://music.example.org/?x=1"},
+		"unknown security":        smtp(map[string]string{"ACOUSTIC_BOT_SMTP_SECURITY": "none"}),
+		"port not a number":       smtp(map[string]string{"ACOUSTIC_BOT_SMTP_PORT": "smtp"}),
+		"no sender":               smtp(map[string]string{"ACOUSTIC_BOT_SMTP_FROM": ""}),
 	}
 	for name, vars := range cases {
 		t.Run(name, func(t *testing.T) {
