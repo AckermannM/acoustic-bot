@@ -268,7 +268,7 @@ func (r *Router) seek(c Call) string {
 	case errors.Is(err, instance.ErrNothingPlaying):
 		return "Nothing is playing."
 	case errors.Is(err, instance.ErrNotSeekable):
-		return "This is live audio; it can't be seeked."
+		return "Can't seek in live audio."
 	case err != nil:
 		return r.playerError("seek", err)
 	}

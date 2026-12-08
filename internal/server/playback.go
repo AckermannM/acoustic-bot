@@ -190,7 +190,7 @@ func (a *api) seek(w http.ResponseWriter, r *http.Request, c *caller) {
 	case errors.Is(err, instance.ErrNothingPlaying):
 		writeError(w, http.StatusConflict, "Nothing is playing.")
 	case errors.Is(err, instance.ErrNotSeekable):
-		writeError(w, http.StatusConflict, "Live audio can't be seeked.")
+		writeError(w, http.StatusConflict, "Can't seek in live audio.")
 	case err != nil:
 		internalError(w, r, "seek", err)
 	default:

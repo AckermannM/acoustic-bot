@@ -519,12 +519,12 @@ func TestSeekTakesAPositionOrAnOffsetAndRepliesWithTheNewPosition(t *testing.T) 
 	}
 	for _, bad := range []string{"!seek", "!seek soon", "!seek 1:75", "!seek 1::2", "!seek +", "!seek 1:2:3:4"} {
 		if got := b.say(stranger, bad); !strings.Contains(got, "!seek 1:23") || p.position != 0 {
-			t.Errorf("%s = %q, position %v; want the format explained, nothing seeked", bad, got, p.position)
+			t.Errorf("%s = %q, position %v; want the format explained, no seek", bad, got, p.position)
 		}
 	}
 
 	p.playing = &instance.Track{Title: "Radio", Live: true}
-	if got := b.say(stranger, "!seek 10"); !strings.Contains(got, "live") {
+	if got := b.say(stranger, "!seek 10"); got != "Can't seek in live audio." {
 		t.Errorf("!seek in live audio = %q, want it refused as live", got)
 	}
 }

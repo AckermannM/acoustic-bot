@@ -76,7 +76,7 @@ type Track struct {
 	// Duration is how long the Library says the Track is; 0 if unknown.
 	Duration time.Duration `json:"-"`
 	// Live is set for audio that plays without end, such as a Station's;
-	// it can't be seeked.
+	// seeking in it is refused.
 	Live bool `json:"-"`
 }
 
@@ -231,7 +231,7 @@ var (
 	ErrNotPaused = errors.New("nothing is paused")
 	// ErrNotSeekable is returned for a seek in live audio, such as a
 	// Station's.
-	ErrNotSeekable = errors.New("live audio can't be seeked")
+	ErrNotSeekable = errors.New("can't seek in live audio")
 )
 
 // NewManager returns a Manager with no Instance running.
@@ -948,10 +948,10 @@ type playing struct {
 	heard *atomic.Bool
 }
 
-// seekedPastTheEnd reports whether p started with a seek and ended
+// seekWentPastTheEnd reports whether p started with a seek and ended
 // without any audio: the seek went past the end of a Track whose length
 // is unknown.
-func (p playing) seekedPastTheEnd() bool {
+func (p playing) seekWentPastTheEnd() bool {
 	return p.heard != nil && !p.heard.Load()
 }
 
@@ -980,7 +980,7 @@ func (r *run) ended(tag any) {
 		r.mu.Unlock()
 		return
 	}
-	if r.m.repeat(r.id) == store.RepeatOne && !p.seekedPastTheEnd() {
+	if r.m.repeat(r.id) == store.RepeatOne && !p.seekWentPastTheEnd() {
 		err := r.loopLocked(p)
 		if err == nil {
 			r.mu.Unlock()
