@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/fstest"
 
@@ -14,9 +15,20 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/store/migrate"
 )
 
-// migratedTo creates a database in dir migrated up to and including the
-// migration numbered last, and returns it open.
-func migratedTo(t *testing.T, dir string, last string) *sql.DB {
+// openRaw opens the database in dir without migrating it, closing it when
+// the test ends.
+func openRaw(t *testing.T, dir string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dir, store.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// migrateTo brings db up to the migration numbered last, and no further.
+func migrateTo(t *testing.T, db *sql.DB, last int) {
 	t.Helper()
 	all := os.DirFS("migrations")
 	names, err := fs.Glob(all, "*.sql")
@@ -25,7 +37,8 @@ func migratedTo(t *testing.T, dir string, last string) *sql.DB {
 	}
 	older := fstest.MapFS{}
 	for _, n := range names {
-		if n[:4] > last {
+		// Migration files start with their four-digit number.
+		if v, err := strconv.Atoi(n[:4]); err != nil || v > last {
 			continue
 		}
 		b, err := fs.ReadFile(all, n)
@@ -34,22 +47,17 @@ func migratedTo(t *testing.T, dir string, last string) *sql.DB {
 		}
 		older[n] = &fstest.MapFile{Data: b}
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dir, store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
 	if err := migrate.Run(t.Context(), db, older); err != nil {
 		t.Fatal(err)
 	}
-	return db
 }
 
-func TestQueuePermissionsAreRemovedAndNeverBecomeControl(t *testing.T) {
+func TestQueuePermissionsAreRemovedAndNeverBecomePlaybackControl(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	db := migratedTo(t, dir, "0011")
-	// Bouncers could queue without Control; DJs had both.
+	db := openRaw(t, dir)
+	migrateTo(t, db, 11)
+	// Bouncers could queue without playback control; DJs had both.
 	for _, q := range []string{
 		`INSERT INTO roles (name, created_at) VALUES ('Bouncers', 0), ('DJs', 0)`,
 		`INSERT INTO role_permissions (role_id, permission)
@@ -63,7 +71,6 @@ func TestQueuePermissionsAreRemovedAndNeverBecomeControl(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db.Close()
 
 	s := openStoreIn(t, dir)
 	for name, want := range map[string][]access.Permission{
@@ -78,13 +85,8 @@ func TestQueuePermissionsAreRemovedAndNeverBecomeControl(t *testing.T) {
 
 	// The rows themselves go, so that no later Permission of the same name
 	// would bring them back.
-	raw, err := sql.Open("sqlite", filepath.Join(dir, store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
 	var left int
-	if err := raw.QueryRowContext(ctx, `SELECT count(*) FROM role_permissions WHERE permission LIKE 'queue.%'`).Scan(&left); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM role_permissions WHERE permission LIKE 'queue.%'`).Scan(&left); err != nil {
 		t.Fatal(err)
 	}
 	if left != 0 {

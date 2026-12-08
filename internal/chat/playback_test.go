@@ -371,14 +371,14 @@ func TestAWeakMatchPlaysNothingAndListsTheTop3(t *testing.T) {
 	}
 }
 
-func TestSearchNeedsToSeeTheLibraryOrControl(t *testing.T) {
+func TestSearchNeedsToSeeTheLibraryOrPlaybackControl(t *testing.T) {
 	b, _ := newDJ(t, access.PlaySound)
 	if got := b.say(stranger, "!search order"); !strings.Contains(got, "may not") {
-		t.Errorf("!search without view Library or Control = %q, want a refusal", got)
+		t.Errorf("!search without view Library or playback control = %q, want a refusal", got)
 	}
 }
 
-func TestWithoutControlNobodyQueuesOrIsToldHow(t *testing.T) {
+func TestWithoutPlaybackControlNobodyQueuesOrIsToldHow(t *testing.T) {
 	b, p := newDJ(t)
 	ctx := t.Context()
 	role, err := b.db.CreateRole(ctx, "Browsers", []access.Permission{access.LibraryView, access.PlaySound}, now)
@@ -394,16 +394,16 @@ func TestWithoutControlNobodyQueuesOrIsToldHow(t *testing.T) {
 		t.Errorf("!search with view Library = %q, want the Tracks", got)
 	}
 	if strings.Contains(got, "!q") {
-		t.Errorf("!search without Control = %q, want no hint to queue", got)
+		t.Errorf("!search without playback control = %q, want no hint to queue", got)
 	}
 	// Queueing while idle starts playback, which they couldn't stop.
 	for _, cmd := range []string{"!q #1", "!queue blue", "!queuenext #2", "!q"} {
 		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
-			t.Errorf("%s without Control = %q, want a refusal", cmd, got)
+			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
 		}
 	}
 	if p.playing != nil || len(p.queue) != 0 {
-		t.Errorf("without Control: playing %+v, queued %+v; want nothing", p.playing, p.queue)
+		t.Errorf("without playback control: playing %+v, queued %+v; want nothing", p.playing, p.queue)
 	}
 	if help := b.say(stranger, "!help"); strings.Contains(help, "!queue") || !strings.Contains(help, "!search") {
 		t.Errorf("help = %q, want !search but no !queue", help)

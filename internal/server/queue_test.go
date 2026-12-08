@@ -96,7 +96,7 @@ func TestTracksAreQueuedAtTheEndOrAtTheFront(t *testing.T) {
 	}
 }
 
-func TestOnlyControlQueuesAndItManagesAnyItem(t *testing.T) {
+func TestOnlyPlaybackControlQueuesAndItManagesAnyItem(t *testing.T) {
 	h := newHost(t)
 	id, base, tr := h.connectedWithTracks("A", "B", "C")
 	bob, bobUser := h.addUser("bob")
@@ -104,7 +104,7 @@ func TestOnlyControlQueuesAndItManagesAnyItem(t *testing.T) {
 	h.grant(toUser(h.role("Listener"), bobUser))
 	h.grant(toUser(h.role("Curator"), carolUser))
 
-	// Without Control, queueing while idle would start music bob can't stop.
+	// Without playback control, queueing while idle would start music bob can't stop.
 	if res := bob.do(http.MethodPost, base+"/queue", trackJSON(tr["A"])); res.Code != http.StatusForbidden {
 		t.Errorf("Listener queues: status = %d, want 403", res.Code)
 	}
