@@ -466,14 +466,14 @@
   };
   const playNext: Action = {
     label: "Play next",
-    needs: "queue.add_front",
+    needs: "playback.control",
     call: enqueueFront,
     callFolder: (i, f) => enqueueFolder(i, f, true),
     queues: true,
   };
   const addToQueue: Action = {
     label: "Add to Queue",
-    needs: "queue.add",
+    needs: "playback.control",
     call: enqueue,
     callFolder: (i, f) => enqueueFolder(i, f),
     queues: true,
@@ -486,10 +486,8 @@
       (target?.permissions ?? permissions).includes(a.needs),
     ),
   );
-  // What double-click, Enter and ▶ do.
-  const primary = $derived(
-    offered.includes(playNow) ? playNow : offered.includes(addToQueue) ? addToQueue : null,
-  );
+  // What double-click, Enter and ▶ do. Without Control there is none.
+  const primary = $derived(offered.includes(playNow) ? playNow : null);
   const connected = $derived(target?.status.state === "connected");
   // Whether Track and folder rows have a menu of things to do.
   const trackActionable = $derived(

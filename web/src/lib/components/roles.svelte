@@ -6,6 +6,7 @@
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
     createGrant,
     createRole,
@@ -61,10 +62,6 @@
       title: "Playback",
       perms: [
         ["playback.control", "Control"],
-        ["queue.add", "Add to Queue"],
-        ["queue.add_front", "Add to front of Queue"],
-        ["queue.manage.own", "Manage own Queue items"],
-        ["queue.manage.any", "Manage any Queue items"],
         ["sounds.play", "Play a Sound"],
       ],
     },
@@ -249,9 +246,6 @@
     <Card.Root>
       <Card.Header>
         <Card.Title>{draft.id === null ? "New Role" : `Edit ${draft.name}`}</Card.Title>
-        <Card.Description>
-          ⓘ marks Instance-level Permissions: the only ones a Grant for one Instance confers.
-        </Card.Description>
       </Card.Header>
       <Card.Content>
         <form class="grid gap-4" onsubmit={saveRole}>
@@ -264,14 +258,30 @@
               <fieldset class="grid content-start gap-1 text-sm">
                 <legend class="mb-1 font-medium">{area.title}</legend>
                 {#each area.perms as [name, label] (name)}
-                  <label class="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={draft.permissions.includes(name)}
-                      onchange={(e) => toggle(name, e.currentTarget.checked)}
-                    />
-                    {label}{instanceLevel(name) ? " ⓘ" : ""}
-                  </label>
+                  <div class="flex items-center gap-2">
+                    <label class="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={draft.permissions.includes(name)}
+                        onchange={(e) => toggle(name, e.currentTarget.checked)}
+                      />
+                      {label}
+                    </label>
+                    {#if instanceLevel(name)}
+                      <Tooltip.Root>
+                        <Tooltip.Trigger
+                          type="button"
+                          class="cursor-default rounded-sm border px-1 text-xs text-muted-foreground"
+                        >
+                          Instance
+                        </Tooltip.Trigger>
+                        <Tooltip.Content class="max-w-xs">
+                          Instance-level: it can be granted on one Instance alone. A Grant on one
+                          Instance gives only the Role's Instance-level Permissions, and only there.
+                        </Tooltip.Content>
+                      </Tooltip.Root>
+                    {/if}
+                  </div>
                 {/each}
               </fieldset>
             {/each}
@@ -394,7 +404,7 @@
           <select class="h-9 rounded-md border bg-background px-2" bind:value={grantInstance}>
             <option value={null}>Host-wide</option>
             {#each instances as i (i.id)}
-              <option value={i.id}>on {i.name} (ⓘ only)</option>
+              <option value={i.id}>on {i.name} (Instance-level only)</option>
             {/each}
           </select>
         </label>

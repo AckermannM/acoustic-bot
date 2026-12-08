@@ -51,9 +51,9 @@ func (r *Router) playback() []Command {
 		{Name: "resume", Summary: "play on from where it was paused",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.resume},
 		{Name: "queue", Aliases: []string{"q"}, Args: "[<track>]", Summary: "add a Track to the Queue, or list the Queue",
-			Needs: []access.Permission{access.QueueAdd}, Run: func(c Call) string { return r.enqueue(c, false) }},
+			Needs: []access.Permission{access.PlaybackControl}, Run: func(c Call) string { return r.enqueue(c, false) }},
 		{Name: "queuenext", Args: "<track>", Summary: "add a Track to the front of the Queue",
-			Needs: []access.Permission{access.QueueAddFront}, Run: func(c Call) string { return r.enqueue(c, true) }},
+			Needs: []access.Permission{access.PlaybackControl}, Run: func(c Call) string { return r.enqueue(c, true) }},
 		{Name: "next", Summary: "skip to the next item in the Queue",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.next},
 		{Name: "prev", Aliases: []string{"previous"}, Summary: "go back to the Track before, or start this one again after its first 3 s",
@@ -72,7 +72,7 @@ func (r *Router) playback() []Command {
 		{Name: "shuffle", Args: "[on|off]", Summary: "shuffle the Playlist or play it in order; the Queue is never shuffled",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.shuffle},
 		{Name: "search", Args: "<words>", Summary: "find Tracks in the Library by title, artist or album",
-			Needs: []access.Permission{access.LibraryView, access.QueueAdd}, Run: r.search},
+			Needs: []access.Permission{access.LibraryView, access.PlaybackControl}, Run: r.search},
 	}
 }
 
@@ -385,7 +385,7 @@ func (r *Router) search(c Call) string {
 	if hits.More {
 		b.WriteString("\n… and more. Add words to narrow it down.")
 	}
-	if c.Permissions.Has(access.QueueAdd) {
+	if c.Permissions.Has(access.PlaybackControl) {
 		fmt.Fprintf(&b, "\nQueue one with %sq #ID.", prefix)
 	}
 	return b.String()

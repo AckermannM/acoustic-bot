@@ -223,9 +223,6 @@ var ErrNotConnected = errors.New("the Instance isn't connected")
 var (
 	// ErrNoSuchItem is returned for a Queue item that isn't queued.
 	ErrNoSuchItem = errors.New("no such item in the Queue")
-	// ErrNotAllowed is returned when the caller may not change that
-	// Queue item.
-	ErrNotAllowed = errors.New("not allowed to change that Queue item")
 	// ErrNothingBefore is returned by Previous when nothing plays and the
 	// play history is empty.
 	ErrNothingBefore = errors.New("nothing to go back to")
@@ -703,37 +700,27 @@ func (m *Manager) EnqueueAll(id int64, items []QueueItem, front bool) (int, erro
 	return len(r.queue) - len(items) + 1, nil
 }
 
-// RemoveFromQueue removes the Queue item with that ID, if may allows it.
-func (m *Manager) RemoveFromQueue(id, itemID int64, may func(QueueItem) bool) error {
-	return m.editQueue(id, itemID, func(q []QueueItem, i int) ([]QueueItem, error) {
-		if !may(q[i]) {
-			return nil, ErrNotAllowed
-		}
-		return slices.Delete(q, i, i+1), nil
+// RemoveFromQueue removes the Queue item with that ID.
+func (m *Manager) RemoveFromQueue(id, itemID int64) error {
+	return m.editQueue(id, itemID, func(q []QueueItem, i int) []QueueItem {
+		return slices.Delete(q, i, i+1)
 	})
 }
 
 // MoveInQueue moves the Queue item with that ID to position, counted from
-// 1 and kept within the Queue, if may allows it for that item and for
-// every item it moves past: someone who may move only their own items
-// can't use a move to jump the Queue.
-func (m *Manager) MoveInQueue(id, itemID int64, position int, may func(QueueItem) bool) error {
-	return m.editQueue(id, itemID, func(q []QueueItem, i int) ([]QueueItem, error) {
+// 1 and kept within the Queue.
+func (m *Manager) MoveInQueue(id, itemID int64, position int) error {
+	return m.editQueue(id, itemID, func(q []QueueItem, i int) []QueueItem {
 		to := min(max(position, 1), len(q)) - 1
-		for _, it := range q[min(i, to) : max(i, to)+1] {
-			if !may(it) {
-				return nil, ErrNotAllowed
-			}
-		}
 		it := q[i]
 		q = slices.Delete(q, i, i+1)
-		return slices.Insert(q, to, it), nil
+		return slices.Insert(q, to, it)
 	})
 }
 
 // editQueue applies edit to the Instance's Queue and the index of the
 // item with that ID.
-func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) ([]QueueItem, error)) error {
+func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) []QueueItem) error {
 	r := m.running(id)
 	if r == nil {
 		return ErrNotConnected
@@ -744,11 +731,7 @@ func (m *Manager) editQueue(id, itemID int64, edit func([]QueueItem, int) ([]Que
 	if i < 0 {
 		return ErrNoSuchItem
 	}
-	q, err := edit(slices.Clone(r.queue), i)
-	if err != nil {
-		return err
-	}
-	r.queue = q
+	r.queue = edit(slices.Clone(r.queue), i)
 	m.Changed(id)
 	return nil
 }

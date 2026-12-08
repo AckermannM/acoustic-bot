@@ -174,7 +174,7 @@ func TestPlayAndItsAliasPlayATrackFoundByNameOrID(t *testing.T) {
 }
 
 func TestQueueAppendsAndQueueNextPutsAtPositionOne(t *testing.T) {
-	b, p := newDJ(t, access.QueueAdd, access.QueueAddFront)
+	b, p := newDJ(t, access.PlaybackControl)
 
 	b.say(stranger, "!queue blue monday")
 	if got := b.say(stranger, "!q ceremony"); !strings.Contains(got, "position 1") {
@@ -213,7 +213,7 @@ func TestALinkedUsersQueueItemsAreTheirs(t *testing.T) {
 }
 
 func TestNextSkipsVolSetsTheVolumeAndPlayingSaysWhatPlays(t *testing.T) {
-	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd)
+	b, p := newDJ(t, access.PlaybackControl)
 	b.say(stranger, "!q blue")
 	b.say(stranger, "!q ceremony")
 
@@ -267,7 +267,7 @@ func TestAGuestMayOnlyAskWhatIsPlaying(t *testing.T) {
 }
 
 func TestSearchListsMatchingTracksToQueueByID(t *testing.T) {
-	b, p := newDJ(t, access.QueueAdd)
+	b, p := newDJ(t, access.PlaybackControl)
 
 	got := b.say(stranger, "!search new order")
 	if !strings.Contains(got, "#1 New Order – Blue Monday") || !strings.Contains(got, "#2 New Order – Ceremony") {
@@ -316,7 +316,7 @@ var soundalikes = []string{
 }
 
 func TestSearchRanksFuzzilyAndListsTheBest10(t *testing.T) {
-	b, _ := newDJ(t, access.QueueAdd)
+	b, _ := newDJ(t, access.PlaybackControl)
 	b.addTracks(soundalikes...)
 	for i := range 12 {
 		b.addTracks(fmt.Sprintf("Dogma %d", i), "Blur")
@@ -337,7 +337,7 @@ func TestSearchRanksFuzzilyAndListsTheBest10(t *testing.T) {
 }
 
 func TestPlayAndQueueTakeTheBestCloseMatch(t *testing.T) {
-	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd, access.QueueAddFront)
+	b, p := newDJ(t, access.PlaybackControl)
 	b.addTracks(soundalikes...)
 
 	got := b.say(stranger, "!play blado")
@@ -357,7 +357,7 @@ func TestPlayAndQueueTakeTheBestCloseMatch(t *testing.T) {
 }
 
 func TestAWeakMatchPlaysNothingAndListsTheTop3(t *testing.T) {
-	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd, access.QueueAddFront)
+	b, p := newDJ(t, access.PlaybackControl)
 	b.addTracks(soundalikes...)
 
 	for _, cmd := range []string{"!play eoe", "!q eoe", "!queuenext eoe"} {
@@ -371,10 +371,42 @@ func TestAWeakMatchPlaysNothingAndListsTheTop3(t *testing.T) {
 	}
 }
 
-func TestSearchNeedsToSeeTheLibraryOrQueue(t *testing.T) {
-	b, _ := newDJ(t, access.PlaybackControl)
+func TestSearchNeedsToSeeTheLibraryOrPlaybackControl(t *testing.T) {
+	b, _ := newDJ(t, access.PlaySound)
 	if got := b.say(stranger, "!search order"); !strings.Contains(got, "may not") {
-		t.Errorf("!search without queue add or library view = %q, want a refusal", got)
+		t.Errorf("!search without view Library or playback control = %q, want a refusal", got)
+	}
+}
+
+func TestWithoutPlaybackControlNobodyQueuesOrIsToldHow(t *testing.T) {
+	b, p := newDJ(t)
+	ctx := t.Context()
+	role, err := b.db.CreateRole(ctx, "Browsers", []access.Permission{access.LibraryView, access.PlaySound}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.db.CreateGrant(ctx, access.Grant{Role: role.ID, Subject: access.Subject{Kind: access.SubjectGuests}}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	got := b.say(stranger, "!search new order")
+	if !strings.Contains(got, "#1 New Order – Blue Monday") {
+		t.Errorf("!search with view Library = %q, want the Tracks", got)
+	}
+	if strings.Contains(got, "!q") {
+		t.Errorf("!search without playback control = %q, want no hint to queue", got)
+	}
+	// Queueing while idle starts playback, which they couldn't stop.
+	for _, cmd := range []string{"!q #1", "!queue blue", "!queuenext #2", "!q"} {
+		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
+			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
+		}
+	}
+	if p.playing != nil || len(p.queue) != 0 {
+		t.Errorf("without playback control: playing %+v, queued %+v; want nothing", p.playing, p.queue)
+	}
+	if help := b.say(stranger, "!help"); strings.Contains(help, "!queue") || !strings.Contains(help, "!search") {
+		t.Errorf("help = %q, want !search but no !queue", help)
 	}
 }
 
@@ -456,7 +488,7 @@ func TestRepeatAndShuffleAreSetCycledAndKept(t *testing.T) {
 }
 
 func TestPlaylistRepeatAndShuffleNeedPlaybackControl(t *testing.T) {
-	b, p := newDJ(t, access.QueueAdd)
+	b, p := newDJ(t, access.PlaySound)
 	playlists(t, b)
 	for _, cmd := range []string{"!playlist evening", "!repeat", "!shuffle"} {
 		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
@@ -469,7 +501,7 @@ func TestPlaylistRepeatAndShuffleNeedPlaybackControl(t *testing.T) {
 }
 
 func TestPrevAndPreviousGoBackAsWhoeverSentThem(t *testing.T) {
-	b, p := newDJ(t, access.PlaybackControl, access.QueueAdd)
+	b, p := newDJ(t, access.PlaybackControl)
 	if got := b.say(stranger, "!prev"); !strings.Contains(got, "nothing to go back to") {
 		t.Errorf("!prev on an idle Instance = %q, want nothing to go back to", got)
 	}
@@ -495,8 +527,8 @@ func TestPrevAndPreviousGoBackAsWhoeverSentThem(t *testing.T) {
 }
 
 func TestPrevNeedsPlaybackControl(t *testing.T) {
-	b, p := newDJ(t, access.QueueAdd)
-	b.say(stranger, "!q blue")
+	b, p := newDJ(t, access.PlaySound)
+	p.playing = &instance.Track{Title: "Blue Monday"}
 	for _, cmd := range []string{"!prev", "!previous"} {
 		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
 			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
@@ -550,8 +582,8 @@ func TestPauseTogglesAndResumeAndPlayAloneResume(t *testing.T) {
 }
 
 func TestPauseAndResumeNeedPlaybackControl(t *testing.T) {
-	b, p := newDJ(t, access.QueueAdd)
-	b.say(stranger, "!q blue")
+	b, p := newDJ(t, access.PlaySound)
+	p.playing = &instance.Track{Title: "Blue Monday"}
 	for _, cmd := range []string{"!pause", "!resume", "!play"} {
 		if got := b.say(stranger, cmd); !strings.Contains(got, "may not") {
 			t.Errorf("%s without playback control = %q, want a refusal", cmd, got)
@@ -625,8 +657,8 @@ func TestSeekWhilePausedRepliesThatItStaysPausedAtTheNewPosition(t *testing.T) {
 }
 
 func TestSeekNeedsPlaybackControl(t *testing.T) {
-	b, p := newDJ(t, access.QueueAdd)
-	b.say(stranger, "!q blue")
+	b, p := newDJ(t, access.PlaySound)
+	p.playing = &instance.Track{Title: "Blue Monday"}
 	if got := b.say(stranger, "!seek 10"); !strings.Contains(got, "may not") || p.position != 0 {
 		t.Errorf("!seek without playback control = %q, position %v; want a refusal", got, p.position)
 	}

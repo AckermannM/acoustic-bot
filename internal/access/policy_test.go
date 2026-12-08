@@ -22,9 +22,9 @@ var lobby = access.Instance{ID: 100, VoiceServer: "ts.example.org"}
 func policy(grants ...access.Grant) access.Policy {
 	return access.Policy{
 		Roles: []access.Role{
-			{ID: curator, Name: "Curator", Permissions: []access.Permission{access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.QueueAdd}},
-			{ID: listener, Name: "Listener", Permissions: []access.Permission{access.LibraryView, access.QueueAdd}},
-			{ID: guest, Name: "Guest", Permissions: []access.Permission{access.QueueAdd}},
+			{ID: curator, Name: "Curator", Permissions: []access.Permission{access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.PlaySound}},
+			{ID: listener, Name: "Listener", Permissions: []access.Permission{access.LibraryView, access.PlaySound}},
+			{ID: guest, Name: "Guest", Permissions: []access.Permission{access.PlaySound}},
 			{ID: admin, Name: "Admin", Permissions: access.Catalogue()},
 		},
 		Grants: grants,
@@ -56,7 +56,7 @@ func assertExactly(t *testing.T, got access.Set, want ...access.Permission) {
 func TestAHostWideGrantGivesAUserItsRolesPermissionsOnTheHost(t *testing.T) {
 	p := policy(toUser(curator, alice, 0))
 	assertExactly(t, p.Host(access.Principal{User: alice}),
-		access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.QueueAdd)
+		access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.PlaySound)
 	assertExactly(t, p.Host(access.Principal{User: bob}))
 }
 
@@ -69,7 +69,7 @@ func TestOnAnInstanceAUserHoldsTheUnionOfHostWideAndThatInstancesGrants(t *testi
 	// Curator on the lobby adds only its Instance-level Permissions:
 	// PlaybackControl, not LibraryAdd.
 	assertExactly(t, p.On(access.Principal{User: alice}, lobby),
-		access.LibraryView, access.QueueAdd, access.PlaybackControl)
+		access.LibraryView, access.PlaySound, access.PlaybackControl)
 }
 
 func TestAnInstanceScopedGrantConfersOnlyInstanceLevelPermissions(t *testing.T) {
@@ -82,8 +82,7 @@ func TestAnInstanceScopedGrantConfersOnlyInstanceLevelPermissions(t *testing.T) 
 	}
 	// PRD section 2 marks these ⓘ.
 	want := []access.Permission{
-		access.StreamFromLinks, access.PlaybackControl, access.QueueAdd, access.QueueAddFront,
-		access.QueueManageOwn, access.QueueManageAny, access.PlaySound,
+		access.StreamFromLinks, access.PlaybackControl, access.PlaySound,
 		access.InstanceConnect, access.InstanceSettings,
 	}
 	assertExactly(t, got, want...)
@@ -101,7 +100,7 @@ func TestAServerGroupGrantAppliesOnlyOnItsVoiceServer(t *testing.T) {
 
 	// "TS.example.org:9987" and "ts.example.org" name the same Voice server.
 	assertExactly(t, p.On(inGroup, lobby),
-		access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.QueueAdd)
+		access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.PlaySound)
 	assertExactly(t, p.On(inGroup, access.Instance{ID: 101, VoiceServer: "other.example.org"}))
 	assertExactly(t, p.On(access.Principal{User: alice, ServerGroups: []int64{8}}, lobby))
 	// Server groups are only known on an Instance's Voice server.
@@ -111,7 +110,7 @@ func TestAServerGroupGrantAppliesOnlyOnItsVoiceServer(t *testing.T) {
 func TestAnInstanceScopedServerGroupGrantAppliesOnlyOnThatInstance(t *testing.T) {
 	p := policy(toGroup(curator, "ts.example.org", 7, lobby.ID))
 	inGroup := access.Principal{ServerGroups: []int64{7}}
-	assertExactly(t, p.On(inGroup, lobby), access.PlaybackControl, access.QueueAdd)
+	assertExactly(t, p.On(inGroup, lobby), access.PlaybackControl, access.PlaySound)
 	assertExactly(t, p.On(inGroup, access.Instance{ID: 101, VoiceServer: "ts.example.org"}))
 }
 
@@ -122,16 +121,16 @@ func TestSomeoneWhoIsNeitherAUserNorInAGrantedServerGroupIsAGuest(t *testing.T) 
 		toGroup(curator, "ts.example.org", 7, 0),
 	)
 	stranger := access.Principal{ServerGroups: []int64{8}}
-	assertExactly(t, p.On(stranger, lobby), access.QueueAdd)
+	assertExactly(t, p.On(stranger, lobby), access.PlaySound)
 	// Elsewhere only the Host-wide Guest Grant applies.
 	other := access.Instance{ID: 101, VoiceServer: "ts.example.org"}
-	assertExactly(t, p.On(stranger, other), access.QueueAdd)
+	assertExactly(t, p.On(stranger, other), access.PlaySound)
 
 	// A recognised User isn't a Guest, nor is someone a server-group Grant
 	// covers.
 	assertExactly(t, p.On(access.Principal{User: alice}, lobby))
 	assertExactly(t, p.On(access.Principal{ServerGroups: []int64{7}}, lobby),
-		access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.QueueAdd)
+		access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.PlaySound)
 	// Guests have no Host.
 	assertExactly(t, p.Host(stranger))
 }

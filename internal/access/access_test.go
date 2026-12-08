@@ -8,10 +8,10 @@ import (
 
 func TestAnOwnerHoldsEveryPermissionWithNoGrants(t *testing.T) {
 	owner := access.Policy{}.Host(access.Principal{Owner: true})
-	// PRD section 2: Library 7, Links 2, Playlists 5, Playback 6, Sounds 1,
+	// PRD section 2: Library 7, Links 2, Playlists 5, Playback 2, Sounds 1,
 	// Instance 2, Host admin 5, Companion Apps 1.
-	if len(access.Catalogue()) != 29 {
-		t.Fatalf("catalogue has %d Permissions, want 29", len(access.Catalogue()))
+	if len(access.Catalogue()) != 25 {
+		t.Fatalf("catalogue has %d Permissions, want 25", len(access.Catalogue()))
 	}
 	for _, p := range access.Catalogue() {
 		if !owner.Has(p) {
@@ -37,7 +37,7 @@ func TestTheCatalogueNamesEachPermissionOnce(t *testing.T) {
 		}
 		seen[p] = true
 	}
-	for _, p := range []access.Permission{access.LibraryView, access.ManageUsers, access.PairEgress, access.QueueManageAny} {
+	for _, p := range []access.Permission{access.LibraryView, access.ManageUsers, access.PairEgress, access.PlaySound} {
 		if !seen[p] {
 			t.Errorf("catalogue lacks %q", p)
 		}
