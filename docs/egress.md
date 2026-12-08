@@ -19,7 +19,22 @@ It ships as `ghcr.io/ackermannm/acoustic-bot-egress` for linux/amd64 and linux/a
 
 The Egresses page also shows when each Egress was last seen and how much traffic it carried. **Revoke** disconnects it for good: its credential stops working, and the Egress stops with exit status 3. To use it again, delete its data volume (or `credential.json`) and pair it with a new token.
 
-An Egress belongs to the User who paired it. Owners see and can revoke every Egress, but test only their own.
+An Egress belongs to the User who paired it. Owners see, pause and revoke every Egress, but test, share and use only their own and those shared with them.
+
+## Sharing and abuse controls
+
+Under **Sharing and usage** on the Egresses page, the owner shares an Egress with individual Users by username, never with Roles or Guests. Each share can have a quota: at most so many downloads, or so many MB, a day (the last 24 hours). Without one it is unlimited. Sharing with the same User again changes their quota, and **Revoke** ends the share.
+
+**Pause** stops an Egress from carrying new downloads without disconnecting it; **Resume** lets it carry them again. Downloads under way finish either way.
+
+The usage log beside the shares lists each download through the Egress for the last 30 days: who asked for it, the link, when, and how much traffic it carried. The owner and the Host's Owners can read it. Pairing, pausing, resuming, revoking and every share change also go into the activity log.
+
+## Which Egress a download uses
+
+- A download uses a connected Egress of the User who asked for it, else a connected one shared with them. A download nobody asked for just then, such as a re-download, uses the Egresses of whoever first asked for the item.
+- A User with no Egress and none shared with them is refused with "no egress available to you". On a Host with no Egress paired at all, downloads go direct.
+- If none of their Egresses is connected (or all are paused), the download waits up to 10 minutes for one, then fails. It never goes direct and never through someone else's Egress.
+- Guests and Voice identities not linked to a User can't start downloads. They can still play what is in the Library.
 
 ## Configuration
 

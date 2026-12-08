@@ -38,6 +38,7 @@ type egressBody struct {
 	LastSeenAt *time.Time `json:"lastSeenAt"`
 	BytesUp    int64      `json:"bytesUp"`
 	BytesDown  int64      `json:"bytesDown"`
+	Paused     bool       `json:"paused"`
 }
 
 type checkBody struct {

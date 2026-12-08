@@ -108,3 +108,58 @@ func TestAnEgressKeepsItsTrafficAndLastSeen(t *testing.T) {
 		t.Errorf("delete twice: err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestTheUsageLogKeepsThirtyDays(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	alice, err := s.CreateFirstOwner(ctx, "alice", "h", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := s.CreateEgressPairing(ctx, alice.ID, "Home", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _, err := s.PairEgress(ctx, token, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Time{now.Add(-31 * 24 * time.Hour), now.Add(-29 * 24 * time.Hour)} {
+		if _, err := s.StartEgressUse(ctx, store.EgressUse{Egress: e.ID, User: alice.ID, URL: "https://youtu.be/x", At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.PruneEgressUses(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	uses, err := s.EgressUses(ctx, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uses) != 1 || !uses[0].At.Equal(now.Add(-29*24*time.Hour)) {
+		t.Errorf("usage log after pruning = %+v, want only the job 29 days ago", uses)
+	}
+}
+
+func TestAnEgressIsNotSharedWithItsOwner(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	alice, err := s.CreateFirstOwner(ctx, "alice", "h", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := s.CreateEgressPairing(ctx, alice.ID, "Home", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _, err := s.PairEgress(ctx, token, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ShareEgress(ctx, store.EgressShare{Egress: e.ID, User: alice.ID}); !errors.Is(err, store.ErrShareWithOwner) {
+		t.Errorf("share with its owner: err = %v, want ErrShareWithOwner", err)
+	}
+	if err := s.ShareEgress(ctx, store.EgressShare{Egress: e.ID, User: 999}); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("share with no such User: err = %v, want ErrNotFound", err)
+	}
+}

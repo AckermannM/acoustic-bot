@@ -25,6 +25,8 @@ type Egress struct {
 	LastSeen  time.Time
 	BytesUp   int64
 	BytesDown int64
+	// Paused is true while it carries no new job.
+	Paused bool
 }
 
 // CreateEgressPairing issues a one-time pairing token for the User to pair
@@ -142,14 +144,14 @@ func (s *Store) AddEgressTraffic(ctx context.Context, id, up, down int64, now ti
 }
 
 const egressSelect = `
-	SELECT e.id, e.owner_id, u.username, e.name, e.created_at, e.last_seen_at, e.bytes_up, e.bytes_down
+	SELECT e.id, e.owner_id, u.username, e.name, e.created_at, e.last_seen_at, e.bytes_up, e.bytes_down, e.paused
 	FROM egresses e JOIN users u ON u.id = e.owner_id`
 
 func scanEgress(row interface{ Scan(...any) error }) (Egress, error) {
 	var e Egress
 	var created int64
 	var seen sql.NullInt64
-	err := row.Scan(&e.ID, &e.Owner, &e.OwnerName, &e.Name, &created, &seen, &e.BytesUp, &e.BytesDown)
+	err := row.Scan(&e.ID, &e.Owner, &e.OwnerName, &e.Name, &created, &seen, &e.BytesUp, &e.BytesDown, &e.Paused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Egress{}, ErrNotFound
 	}
@@ -180,4 +182,11 @@ func oneRow(res sql.Result) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// AnyEgress reports whether the Host has any Egress paired.
+func (s *Store) AnyEgress(ctx context.Context) (bool, error) {
+	var paired bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM egresses)`).Scan(&paired)
+	return paired, err
 }
