@@ -9,20 +9,33 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
-// trackRequest names a Track in the Library, or a folder that stands for
-// every Track in it and its subfolders.
+// trackRequest names a Track or a Station in the Library, or a folder
+// that stands for every Track in it and its subfolders.
 type trackRequest struct {
-	TrackID  int64 `json:"trackId"`
-	FolderID int64 `json:"folderId"`
+	TrackID   int64 `json:"trackId"`
+	StationID int64 `json:"stationId"`
+	FolderID  int64 `json:"folderId"`
 }
 
 // libraryTracks returns the Tracks the request body names, as an Instance
-// plays them: one Track, or a folder's Tracks in tree order. Otherwise it
-// answers with what went wrong.
+// plays them: one Track, one Station, or a folder's Tracks in tree order.
+// Otherwise it answers with what went wrong.
 func (a *api) libraryTracks(w http.ResponseWriter, r *http.Request) ([]instance.Track, bool) {
 	var req trackRequest
-	if !readJSON(w, r, &req, "Send a JSON object with trackId or folderId.") {
+	if !readJSON(w, r, &req, "Send a JSON object with trackId, stationId or folderId.") {
 		return nil, false
+	}
+	if req.StationID != 0 {
+		s, err := a.o.Store.Station(r.Context(), req.StationID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, noSuchStation)
+			return nil, false
+		}
+		if err != nil {
+			internalError(w, r, "look up Station", err)
+			return nil, false
+		}
+		return []instance.Track{instance.NewStation(s)}, true
 	}
 	var tracks []store.Track
 	if req.FolderID != 0 {

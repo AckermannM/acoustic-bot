@@ -34,6 +34,7 @@ type Store interface {
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	Playlist(ctx context.Context, id int64) (store.Playlist, error)
 	PlaylistTracks(ctx context.Context, id int64) ([]store.Track, error)
+	Stations(ctx context.Context) ([]store.Station, error)
 }
 
 // Options configures a Router.

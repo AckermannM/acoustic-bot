@@ -70,6 +70,8 @@ func (r *Router) playback() []Command {
 		{Name: "playing", Summary: "show what is playing", Run: r.playing},
 		{Name: "playlist", Args: "[<playlist>]", Summary: "play a Playlist, by name or #ID, or list the Playlists",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.playlist},
+		{Name: "stream", Args: "[<station>]", Summary: "play a Station, by name or #ID, or list the Stations",
+			Needs: []access.Permission{access.PlaybackControl}, Run: r.stream},
 		{Name: "repeat", Args: "[one|playlist|off]", Summary: "set or cycle what repeats: the Track, the Playlist or nothing",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.repeat},
 		{Name: "shuffle", Args: "[on|off]", Summary: "shuffle the Playlist or play it in order; the Queue is never shuffled",

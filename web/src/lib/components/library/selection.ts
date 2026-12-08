@@ -62,13 +62,14 @@ export type Move = LibraryItems & { target: number | null };
 
 /** The moves that put every moved item back in its own former folder. */
 export function undoMoves(moved: MovedItems): Move[] {
-  const groups = new Map<number | null, Move>();
+  const groups = new Map<number | null, Required<Move>>();
   const group = (target: number | null) => {
     let g = groups.get(target);
-    if (!g) groups.set(target, (g = { target, folderIds: [], trackIds: [] }));
+    if (!g) groups.set(target, (g = { target, folderIds: [], trackIds: [], stationIds: [] }));
     return g;
   };
   for (const m of moved.folders) group(m.from).folderIds.push(m.id);
   for (const m of moved.tracks) group(m.from).trackIds.push(m.id);
+  for (const m of moved.stations) group(m.from).stationIds.push(m.id);
   return [...groups.values()];
 }
