@@ -3,12 +3,13 @@
 // Grants, paired, paused, removed or shared an Egress, or signed in. Users
 // with manage Users read it in the web UI.
 //
-// To log something, build an Entry and hand it to a Recorder, which the
-// store is.
+// To log something, build an Entry and hand it to Record with a Recorder,
+// which the store is.
 package activity
 
 import (
 	"context"
+	"log/slog"
 	"time"
 )
 
@@ -98,6 +99,19 @@ type Entry struct {
 // Recorder keeps Entries in the log.
 type Recorder interface {
 	RecordActivity(ctx context.Context, e Entry) error
+}
+
+// Record adds e to the log through rec, at now if e has no time. What it
+// logs has happened by then, so a failure to log it is only reported to
+// log, and the caller's work isn't undone. It records even once ctx is
+// cancelled.
+func Record(ctx context.Context, rec Recorder, log *slog.Logger, e Entry) {
+	if e.At.IsZero() {
+		e.At = time.Now()
+	}
+	if err := rec.RecordActivity(context.WithoutCancel(ctx), e); err != nil {
+		log.ErrorContext(ctx, "record activity", "action", e.Action, "user_id", e.UserID, "err", err)
+	}
 }
 
 // Retention bounds: Entries are kept DefaultRetentionDays unless the

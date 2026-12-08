@@ -532,7 +532,5 @@ func (d *Downloader) record(ctx context.Context, by int64, action activity.Actio
 			e.Actor = u.Username
 		}
 	}
-	if err := d.o.Store.RecordActivity(context.WithoutCancel(ctx), e); err != nil {
-		d.o.Log.Error("record activity", "action", action, "user_id", by, "err", err)
-	}
+	activity.Record(ctx, d.o.Store, d.o.Log, e)
 }

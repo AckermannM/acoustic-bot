@@ -159,9 +159,7 @@ func (r *Router) record(c Call, action activity.Action, subject string) {
 	if c.User != nil {
 		e.UserID, e.Actor = c.User.ID, c.User.Username
 	}
-	if err := r.o.Store.RecordActivity(c.Ctx, e); err != nil {
-		r.log.Error("chat: record activity", "action", action, "err", err)
-	}
+	activity.Record(c.Ctx, r.o.Store, r.log, e)
 }
 
 // internalErrorReply is the answer when something went wrong on the Host.

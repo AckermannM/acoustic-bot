@@ -18,10 +18,8 @@ const activityPageMax = 100
 // Instance named instance if any. The change has happened by then, so a
 // failure to log it is only logged.
 func (a *api) record(r *http.Request, u store.User, action activity.Action, subject, instance string) {
-	e := activity.Entry{At: time.Now(), UserID: u.ID, Actor: u.Username, Action: action, Subject: subject, Instance: instance}
-	if err := a.o.Store.RecordActivity(r.Context(), e); err != nil {
-		slog.ErrorContext(r.Context(), "record activity", "action", action, "user_id", u.ID, "err", err)
-	}
+	activity.Record(r.Context(), a.o.Store, slog.Default(),
+		activity.Entry{UserID: u.ID, Actor: u.Username, Action: action, Subject: subject, Instance: instance})
 }
 
 // activityInfo is an activity log entry as the API shows it. UserID is
