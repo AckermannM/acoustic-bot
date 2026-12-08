@@ -620,3 +620,28 @@ export const listGrants = () => call<Grant[]>("GET", "/grants");
 export const createGrant = (g: Omit<Grant, "id">) => call<Grant>("POST", "/grants", g);
 
 export const deleteGrant = (id: number) => call<void>("DELETE", `/grants/${id}`);
+
+/** One thing someone did, from the activity log. */
+export type ActivityEntry = {
+  id: number;
+  at: string;
+  /** Null for someone who isn't a User, such as a Guest in chat, or no longer is. */
+  userId: number | null;
+  /** Who did it, as they were called then. */
+  actor: string;
+  action: string;
+  subject: string;
+  /** The Instance it was done on, or "". */
+  instance: string;
+};
+
+/** A page of the activity log, newest first, and how many days entries are kept. */
+export type ActivityPage = { entries: ActivityEntry[]; retentionDays: number };
+
+/** The newest entries, or with before those older than that entry. */
+export const getActivity = (before?: number) =>
+  call<ActivityPage>("GET", before === undefined ? "/activity" : `/activity?before=${before}`);
+
+/** Sets how many days the activity log keeps entries (needs Host settings). */
+export const setActivityRetention = (days: number) =>
+  call<{ days: number }>("PUT", "/activity/retention", { days });

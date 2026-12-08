@@ -35,6 +35,8 @@ const usage = `usage: acoustic-bot [command]
 commands:
   serve        run the Host (default)
   healthcheck  exit 0 if the running Host's /api/v1/health is OK
+  import       import sinusbot --check --data <copy> --config <config.ini>:
+               check a copy of a SinusBot install, read-only
   version      print the version
 `
 
@@ -49,6 +51,8 @@ func main() {
 		err = serve()
 	case "healthcheck":
 		err = healthcheck()
+	case "import":
+		err = runImport(context.Background(), os.Args[2:], os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -57,6 +61,10 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "acoustic-bot:", err)
+		if errors.As(err, new(usageError)) {
+			fmt.Fprint(os.Stderr, importUsage)
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -112,6 +120,7 @@ func serve() error {
 	if err := resumeInstances(ctx, db, instances); err != nil {
 		return err
 	}
+	go pruneActivity(ctx, db, log)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
@@ -165,6 +174,27 @@ func resumeInstances(ctx context.Context, db *store.Store, m *instance.Manager) 
 		}
 	}
 	return nil
+}
+
+// activityPruneEvery is how often entries older than the activity log's
+// retention are deleted.
+const activityPruneEvery = time.Hour
+
+// pruneActivity deletes old activity log entries now and every
+// activityPruneEvery until ctx ends.
+func pruneActivity(ctx context.Context, db *store.Store, log *slog.Logger) {
+	tick := time.NewTicker(activityPruneEvery)
+	defer tick.Stop()
+	for {
+		if err := db.PruneActivity(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			log.Error("prune the activity log", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func healthcheck() error {

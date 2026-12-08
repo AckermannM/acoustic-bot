@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/fuzzy"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -232,16 +233,23 @@ func (r *Router) clearQueue(c Call) string {
 	if err != nil {
 		return r.playerError("clear the Queue", err)
 	}
+	items := fmt.Sprintf("%d items", n)
 	if n == 1 {
-		return "Cleared 1 item from the Queue."
+		items = "1 item"
 	}
-	return fmt.Sprintf("Cleared %d items from the Queue.", n)
+	r.record(c, activity.QueueCleared, items)
+	return "Cleared " + items + " from the Queue."
 }
 
 func (r *Router) next(c Call) string {
+	var skipped string
+	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
+		skipped = p.Name()
+	}
 	if err := r.o.Player.Next(c.Instance.ID); err != nil {
 		return r.playerError("skip", err)
 	}
+	r.record(c, activity.QueueSkipped, skipped)
 	if p := r.o.Player.Status(c.Instance.ID).Playing; p != nil {
 		return "Skipped. Now playing " + p.Name() + "."
 	}

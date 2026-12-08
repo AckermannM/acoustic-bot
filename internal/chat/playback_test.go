@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -750,5 +751,36 @@ func TestClearqNeedsPlaybackControl(t *testing.T) {
 	}
 	if help := b.say(stranger, "!help"); strings.Contains(help, "!clearq") {
 		t.Errorf("help = %q, want no !clearq", help)
+	}
+}
+
+func TestChatSkipsAndClearsAreLogged(t *testing.T) {
+	b, _ := newDJ(t, access.PlaybackControl)
+	ctx := t.Context()
+	if _, err := b.db.LinkVoiceIdentity(ctx, b.owner.ID, aliceTS.UID, now); err != nil {
+		t.Fatal(err)
+	}
+	b.say(stranger, "!q blue monday")
+	b.say(stranger, "!q ceremony")
+	b.say(stranger, "!q ceremony")
+	b.say(stranger, "!next")
+	b.say(aliceTS, "!cq")
+	b.say(aliceTS, "!next")
+
+	log, err := b.db.Activity(ctx, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range slices.Backward(log) {
+		got = append(got, fmt.Sprintf("%s (User %d) %s %s @%s", e.Actor, e.UserID, e.Action, e.Subject, e.Instance))
+	}
+	want := []string{
+		"Stranger (User 0) queue.skipped New Order – Blue Monday @Lounge",
+		fmt.Sprintf("alice (User %d) queue.cleared 1 item @Lounge", b.owner.ID),
+		fmt.Sprintf("alice (User %d) queue.skipped New Order – Ceremony @Lounge", b.owner.ID),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("activity log =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }
