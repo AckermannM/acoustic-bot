@@ -293,16 +293,22 @@ func TestRepeatAndShuffleAreSetCycledAndKept(t *testing.T) {
 		return in
 	}
 
+	if got := b.say(stranger, "!repeat"); !strings.Contains(got, "Track") || p.repeat != store.RepeatOne || stored().Repeat != store.RepeatOne {
+		t.Errorf("!repeat from off = %q, repeat %q, stored %q; want one", got, p.repeat, stored().Repeat)
+	}
 	if got := b.say(stranger, "!repeat"); !strings.Contains(got, "Playlist") || p.repeat != store.RepeatPlaylist || stored().Repeat != store.RepeatPlaylist {
-		t.Errorf("!repeat from off = %q, repeat %q, stored %q; want Playlist", got, p.repeat, stored().Repeat)
+		t.Errorf("!repeat from one = %q, repeat %q, stored %q; want Playlist", got, p.repeat, stored().Repeat)
 	}
 	if got := b.say(stranger, "!repeat"); !strings.Contains(got, "off") || p.repeat != store.RepeatOff {
 		t.Errorf("!repeat from Playlist = %q, repeat %q; want off", got, p.repeat)
 	}
+	if got := b.say(stranger, "!repeat One"); !strings.Contains(got, "Track") || p.repeat != store.RepeatOne {
+		t.Errorf("!repeat One = %q, repeat %q; want one", got, p.repeat)
+	}
 	if b.say(stranger, "!repeat playlist"); p.repeat != store.RepeatPlaylist {
 		t.Errorf("!repeat playlist: repeat %q", p.repeat)
 	}
-	if got := b.say(stranger, "!repeat sometimes"); !strings.Contains(got, "off") || p.repeat != store.RepeatPlaylist {
+	if got := b.say(stranger, "!repeat sometimes"); !strings.Contains(got, "one") || p.repeat != store.RepeatPlaylist {
 		t.Errorf("!repeat sometimes = %q, repeat %q; want its usage, unchanged", got, p.repeat)
 	}
 

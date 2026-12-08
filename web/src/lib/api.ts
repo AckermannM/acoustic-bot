@@ -112,7 +112,7 @@ export type Instance = {
   nowPlayingInChat: boolean;
   /** Whether the Track playing is shown in the Instance's TeamSpeak description. */
   nowPlayingInDescription: boolean;
-  /** What it repeats: nothing, or its Playlist when it ends. */
+  /** What it repeats: nothing, the Track that plays (ahead of the Queue), or its Playlist when it ends. */
   repeat: RepeatMode;
   /** Whether it plays Playlists in a random order. */
   shuffle: boolean;
@@ -148,7 +148,7 @@ export type Instance = {
   permissions: string[];
 };
 
-export type RepeatMode = "off" | "playlist";
+export type RepeatMode = "off" | "one" | "playlist";
 
 /** An Instance's idle or startup source: a Track or a Playlist. */
 export type Source = { trackId: number } | { playlistId: number };

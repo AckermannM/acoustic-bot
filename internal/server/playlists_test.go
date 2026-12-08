@@ -215,7 +215,7 @@ func TestAPlaylistPlaysOnAnInstanceWithRepeatAndShuffleKeptAcrossRestarts(t *tes
 	if res := bob.do(http.MethodPut, base+"/repeat", `{"mode":"playlist"}`); res.Code != http.StatusForbidden {
 		t.Errorf("a Listener sets repeat: status = %d, want 403", res.Code)
 	}
-	for _, bad := range []string{`{"mode":"one"}`, `{"mode":"always"}`, `{}`} {
+	for _, bad := range []string{`{"mode":"always"}`, `{}`} {
 		if res := h.owner.do(http.MethodPut, base+"/repeat", bad); res.Code != http.StatusBadRequest {
 			t.Errorf("repeat %s: status = %d, want 400", bad, res.Code)
 		}

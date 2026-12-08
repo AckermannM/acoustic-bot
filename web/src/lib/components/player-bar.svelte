@@ -3,6 +3,7 @@
   // timeline, and, with playback control, its controls and volume.
   import ListMusicIcon from "@lucide/svelte/icons/list-music";
   import RepeatIcon from "@lucide/svelte/icons/repeat";
+  import Repeat1Icon from "@lucide/svelte/icons/repeat-1";
   import ShuffleIcon from "@lucide/svelte/icons/shuffle";
   import SkipForwardIcon from "@lucide/svelte/icons/skip-forward";
   import SquareIcon from "@lucide/svelte/icons/square";
@@ -18,6 +19,7 @@
     setShuffle,
     stopInstance,
     type Instance,
+    type RepeatMode,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
 
@@ -26,6 +28,10 @@
   let error = $state<string | null>(null);
   // The volume being dragged to, shown until the Host confirms it.
   let dragging = $state<number | null>(null);
+
+  // The repeat button steps through the modes in the order !repeat does.
+  const nextRepeat: Record<RepeatMode, RepeatMode> = { off: "one", one: "playlist", playlist: "off" };
+  const repeatNames: Record<RepeatMode, string> = { off: "off", one: "this Track", playlist: "the Playlist" };
 
   async function act(f: () => Promise<Instance>) {
     error = null;
@@ -124,21 +130,28 @@
                 <Button
                   {...props}
                   size="icon-sm"
-                  variant={st.repeat === "playlist" ? "secondary" : "ghost"}
-                  aria-label="Repeat the Playlist"
-                  aria-pressed={st.repeat === "playlist"}
-                  onclick={() => act(() => setRepeat(i.id, st.repeat === "playlist" ? "off" : "playlist"))}
+                  variant={st.repeat === "off" ? "ghost" : "secondary"}
+                  aria-label="Repeat: {repeatNames[st.repeat]}"
+                  onclick={() => act(() => setRepeat(i.id, nextRepeat[st.repeat]))}
                 >
-                  <RepeatIcon />
+                  {#if st.repeat === "one"}
+                    <Repeat1Icon />
+                  {:else}
+                    <RepeatIcon />
+                  {/if}
                 </Button>
               {/snippet}
             </Tooltip.Trigger>
-            <Tooltip.Content>Repeat: {st.repeat === "playlist" ? "the Playlist" : "off"}</Tooltip.Content>
+            <Tooltip.Content>Repeat: {repeatNames[st.repeat]}</Tooltip.Content>
           </Tooltip.Root>
         </div>
       {:else if st.state !== "disconnected" && (st.shuffle || st.repeat !== "off")}
         <p class="text-xs text-muted-foreground">
-          {[st.shuffle && "Shuffle", st.repeat === "playlist" && "Repeat Playlist"].filter(Boolean).join(" · ")}
+          {[
+            st.shuffle && "Shuffle",
+            st.repeat === "one" && "Repeat one",
+            st.repeat === "playlist" && "Repeat Playlist",
+          ].filter(Boolean).join(" · ")}
         </p>
       {/if}
       <Timeline status={st} />

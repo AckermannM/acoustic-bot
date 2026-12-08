@@ -58,8 +58,9 @@ type Status struct {
 	// Playlist is the Playlist the Instance plays, nil for none. It
 	// resumes whenever the Queue is empty.
 	Playlist *PlaylistStatus `json:"playlist"`
-	// Repeat and Shuffle say how the Playlist plays; they never apply to
-	// the Queue.
+	// Repeat is what the Instance repeats: with one, the Track that plays
+	// loops ahead of the Queue. Shuffle says how the Playlist plays; it
+	// never applies to the Queue.
 	Repeat  store.RepeatMode `json:"repeat"`
 	Shuffle bool             `json:"shuffle"`
 }
@@ -742,13 +743,22 @@ func (r *run) play(t Track) error {
 	return r.startLocked(t)
 }
 
-// ended plays what comes next after a Track ended on its own, unless
-// something else plays by now.
-func (r *run) ended() {
+// ended plays what comes next after the Track tagged tag ended on its own,
+// unless something else plays by now: the same Track again with repeat
+// one, else the next one.
+func (r *run) ended(tag any) {
 	r.mu.Lock()
 	if r.stopped || r.player == nil || r.player.Playing() != nil {
 		r.mu.Unlock()
 		return
+	}
+	if t, ok := tag.(Track); ok && r.m.repeat(r.id) == store.RepeatOne {
+		err := r.loopLocked(t)
+		if err == nil {
+			r.mu.Unlock()
+			return
+		}
+		r.m.log.Warn("a looping Track didn't start again", "instance", r.id, "track", t.ID, "err", err)
 	}
 	ok := r.nextLocked()
 	r.mu.Unlock()
@@ -842,6 +852,18 @@ func (r *run) fallback(startup bool) {
 // startLocked starts the audio pipeline if need be and plays t on it. r.mu
 // is held.
 func (r *run) startLocked(t Track) error {
+	return r.playLocked(t, true)
+}
+
+// loopLocked plays t again after it ended, with repeat one: the loop
+// counts as a play but isn't announced. r.mu is held.
+func (r *run) loopLocked(t Track) error {
+	return r.playLocked(t, false)
+}
+
+// playLocked starts the audio pipeline if need be and plays t on it,
+// announcing it if announce. r.mu is held.
+func (r *run) playLocked(t Track, announce bool) error {
 	if r.player == nil {
 		enc, err := r.m.o.NewEncoder()
 		if err != nil {
@@ -851,7 +873,7 @@ func (r *run) startLocked(t Track) error {
 			Encoder: enc,
 			Volume:  gain(r.m.volume(r.id)),
 			Log:     r.m.log.With("instance", r.id),
-			OnEnd:   func(any) { r.ended() },
+			OnEnd:   r.ended,
 		})
 		if r.session != nil {
 			r.player.Attach(r.session)
@@ -862,6 +884,10 @@ func (r *run) startLocked(t Track) error {
 		return fmt.Errorf("decode the Track: %w", err)
 	}
 	r.player.Play(src, t)
+	if !announce {
+		r.countLocked(t)
+		return nil
+	}
 	r.nowPlayingLocked(&t)
 	return nil
 }
@@ -886,9 +912,7 @@ func (r *run) nowPlayingLocked(t *Track) {
 		defer cancel()
 		log := r.m.log.With("instance", r.id)
 		if t != nil {
-			if err := st.CountPlay(ctx, t.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				log.Error("count a play", "track", t.ID, "err", err)
-			}
+			countPlay(ctx, st, log, *t)
 		}
 		in, err := st.Instance(ctx, r.id)
 		if err != nil {
@@ -918,6 +942,29 @@ func (r *run) nowPlayingLocked(t *Track) {
 			}
 		}
 	}()
+}
+
+// countLocked counts a play of t without announcing it, in the
+// background. r.mu is held.
+func (r *run) countLocked(t Track) {
+	r.m.Changed(r.id)
+	st := r.m.o.Store
+	if st == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), nowPlayingTimeout)
+		defer cancel()
+		countPlay(ctx, st, r.m.log.With("instance", r.id), t)
+	}()
+}
+
+// countPlay counts a play of t; a Track no longer in the Library isn't
+// counted.
+func countPlay(ctx context.Context, st Store, log *slog.Logger, t Track) {
+	if err := st.CountPlay(ctx, t.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		log.Error("count a play", "track", t.ID, "err", err)
+	}
 }
 
 // withPlayer calls f with the audio pipeline, if it has started.

@@ -49,7 +49,7 @@ func (r *Router) playback() []Command {
 		{Name: "playing", Summary: "show what is playing", Run: r.playing},
 		{Name: "playlist", Args: "[<playlist>]", Summary: "play a Playlist, by name or #ID, or list the Playlists",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.playlist},
-		{Name: "repeat", Args: "[off|playlist]", Summary: "set or cycle what repeats: nothing or the Playlist",
+		{Name: "repeat", Args: "[one|playlist|off]", Summary: "set or cycle what repeats: the Track, the Playlist or nothing",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.repeat},
 		{Name: "shuffle", Args: "[on|off]", Summary: "shuffle the Playlist or play it in order; the Queue is never shuffled",
 			Needs: []access.Permission{access.PlaybackControl}, Run: r.shuffle},
@@ -308,27 +308,40 @@ func listPlaylists(c Call, all []store.Playlist) string {
 	return b.String()
 }
 
-// repeat sets the repeat mode the arguments name, or cycles it: off →
-// Playlist → off.
+// repeatCycle is the order !repeat alone steps through the repeat modes.
+var repeatCycle = map[store.RepeatMode]store.RepeatMode{
+	store.RepeatOff:      store.RepeatOne,
+	store.RepeatOne:      store.RepeatPlaylist,
+	store.RepeatPlaylist: store.RepeatOff,
+}
+
+// repeatReplies name each repeat mode once it is set.
+var repeatReplies = map[store.RepeatMode]string{
+	store.RepeatOff:      "Repeat is off.",
+	store.RepeatOne:      "Repeat one: the Track loops until repeat is off or someone skips it.",
+	store.RepeatPlaylist: "Repeat: the Playlist starts over when it ends.",
+}
+
+// repeat sets the repeat mode the arguments name, or cycles it: off → one
+// → Playlist → off.
 func (r *Router) repeat(c Call) string {
 	mode := store.RepeatMode(strings.ToLower(c.Args))
 	switch {
-	case c.Args == "" && c.Instance.Repeat == store.RepeatPlaylist:
-		mode = store.RepeatOff
 	case c.Args == "":
-		mode = store.RepeatPlaylist
+		mode = repeatCycle[c.Instance.Repeat]
+		if mode == "" {
+			mode = store.RepeatOne
+		}
 	case !mode.Valid():
-		return fmt.Sprintf("Send %srepeat off or %srepeat playlist, or %srepeat alone to switch.", c.Prefix(), c.Prefix(), c.Prefix())
+		p := c.Prefix()
+		return fmt.Sprintf("Send %srepeat one, %srepeat playlist or %srepeat off, or %srepeat alone to switch.", p, p, p, p)
 	}
 	if err := r.o.Store.SetInstanceRepeat(c.Ctx, c.Instance.ID, mode); err != nil {
 		r.log.Error("chat: set repeat", "err", err)
 		return internalErrorReply
 	}
 	r.o.Player.SetRepeat(c.Instance.ID, mode)
-	if mode == store.RepeatPlaylist {
-		return "Repeat: the Playlist starts over when it ends."
-	}
-	return "Repeat is off."
+	return repeatReplies[mode]
 }
 
 // shuffle turns shuffle on or off as the arguments say, or switches it.

@@ -58,6 +58,10 @@ type instanceInfo struct {
 }
 
 func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
+	st := a.o.Instances.Status(in.ID)
+	// The Host keeps repeat and shuffle; the Manager learns them only when
+	// the Instance connects.
+	st.Repeat, st.Shuffle = in.Repeat, in.Shuffle
 	return instanceInfo{
 		ID:                      in.ID,
 		Name:                    in.Settings.Name,
@@ -77,7 +81,7 @@ func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 		Shuffle:                 in.Shuffle,
 		IdleSource:              newSourceRef(in.Settings.IdleSource),
 		StartupSource:           newSourceRef(in.Settings.StartupSource),
-		Status:                  a.o.Instances.Status(in.ID),
+		Status:                  st,
 		Permissions:             c.on(in).List(),
 	}
 }
