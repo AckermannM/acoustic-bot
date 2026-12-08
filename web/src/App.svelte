@@ -8,6 +8,7 @@
   import Playlists from "$lib/components/playlists.svelte";
   import Users from "$lib/components/users.svelte";
   import Roles from "$lib/components/roles.svelte";
+  import Activity from "$lib/components/activity.svelte";
   import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
   import AppSidebar from "$lib/components/app-sidebar.svelte";
@@ -219,6 +220,8 @@
             <Users {session} {emailEnabled} />
           {:else if view.page === "roles"}
             <Roles {session} onChanged={reloadSession} />
+          {:else if view.page === "activity"}
+            <Activity {session} />
           {:else if view.page === "settings"}
             <HostSettings {session} onChanged={loadAbout} />
           {:else if view.page === "account"}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/password"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -283,7 +284,9 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request, _ *caller) {
 		writeError(w, http.StatusUnauthorized, "Wrong username or password.")
 		return
 	}
-	a.startSession(w, r, u, http.StatusOK)
+	if a.startSession(w, r, u, http.StatusOK) {
+		a.record(r, u, activity.SignedIn, "", "")
+	}
 }
 
 func (a *api) session(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -312,20 +315,23 @@ func (a *api) signOut(w http.ResponseWriter, r *http.Request, _ *caller) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *api) startSession(w http.ResponseWriter, r *http.Request, u store.User, status int) {
+// startSession signs u in and answers with status, reporting whether it
+// did.
+func (a *api) startSession(w http.ResponseWriter, r *http.Request, u store.User, status int) bool {
 	now := time.Now()
 	token, err := a.o.Store.CreateSession(r.Context(), u.ID, now, now.Add(sessionLifetime))
 	if err != nil {
 		internalError(w, r, "create session", err)
-		return
+		return false
 	}
 	c, err := a.callerFor(r.Context(), u)
 	if err != nil {
 		internalError(w, r, "look up Permissions", err)
-		return
+		return false
 	}
 	setSessionCookie(w, r, token, int(sessionLifetime/time.Second))
 	a.writeSession(w, r, c, status)
+	return true
 }
 
 // setSessionCookie sets the session cookie, or clears it for maxAge < 0.

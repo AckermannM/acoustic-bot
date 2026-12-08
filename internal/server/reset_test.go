@@ -126,3 +126,19 @@ func TestAUserWithAConfirmedAddressResetsByEmail(t *testing.T) {
 		t.Error("the new password doesn't work")
 	}
 }
+
+func TestSignInsThroughAnInviteOrResetAreLogged(t *testing.T) {
+	h := newHost(t)
+	inv := h.owner.invite(`{}`)
+	if res := newClient(t, h.h).do(http.MethodPost, "/api/v1/invites/accept", acceptInvite(inv.Token, "dave", "correct horse")); res.Code != http.StatusCreated {
+		t.Fatalf("accept: status = %d", res.Code)
+	}
+	h.wantActivity("dave session.signed_in")
+
+	_, bob := h.addUser("bob")
+	link := decodeAs[resetLinkBody](t, h.owner.do(http.MethodPost, resetPath(bob.ID), ""))
+	if res := newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset", newPassword(link.Token, "new horse battery")); res.Code != http.StatusOK {
+		t.Fatalf("reset: status = %d", res.Code)
+	}
+	h.wantActivity("bob session.signed_in", "bob session.signed_in")
+}

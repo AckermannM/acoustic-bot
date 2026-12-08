@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
@@ -102,6 +103,10 @@ type Store interface {
 	CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (store.Folder, error)
 	RenameFolder(ctx context.Context, id int64, name string) error
 	MoveFolder(ctx context.Context, id, parent int64) error
+	CreateStation(ctx context.Context, name, url string, folder, addedBy int64, now time.Time) (store.Station, error)
+	Station(ctx context.Context, id int64) (store.Station, error)
+	SetStation(ctx context.Context, id int64, name, url string) error
+
 	// FolderContents returns a folder, the folders it is in and what it
 	// holds, or the top of the Library's for 0.
 	FolderContents(ctx context.Context, id int64) (store.FolderContents, error)
@@ -123,6 +128,14 @@ type Store interface {
 	SetPlaylistTracks(ctx context.Context, id int64, trackIDs []int64) error
 	AppendToPlaylist(ctx context.Context, id int64, trackIDs []int64) error
 	DeletePlaylist(ctx context.Context, id int64) error
+
+	activity.Recorder
+	// Activity returns up to limit entries of the activity log, newest
+	// first, older than the entry with ID before unless that is 0.
+	Activity(ctx context.Context, before int64, limit int) ([]activity.Entry, error)
+	ActivityRetention(ctx context.Context) (days int, err error)
+	SetActivityRetention(ctx context.Context, days int) error
+	PruneActivity(ctx context.Context, now time.Time) error
 }
 
 // Options configures the handler.
@@ -234,6 +247,9 @@ func (a *api) routes() []route {
 		{"PATCH /api/v1/tracks/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editTrack},
 		{"DELETE /api/v1/tracks/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteTrack},
 		{"GET /api/v1/tracks/{id}/cover", requires(access.LibraryView), a.trackCover},
+		{"POST /api/v1/stations", requires(access.LibraryAdd), a.createStation},
+		{"PATCH /api/v1/stations/{id}", requires(access.LibraryEditOwn, access.LibraryEditAny, access.LibraryFolders), a.editStation},
+		{"DELETE /api/v1/stations/{id}", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny), a.deleteStation},
 		{"GET /api/v1/library", requires(access.LibraryView), a.folderContents},
 		{"GET /api/v1/folders", requires(access.LibraryView), a.listFolders},
 		{"POST /api/v1/folders", requires(access.LibraryFolders), a.createFolder},
@@ -271,6 +287,8 @@ func (a *api) routes() []route {
 		{"GET /api/v1/grants", requires(access.ManageRoles), a.listGrants},
 		{"POST /api/v1/grants", requires(access.ManageRoles), a.createGrant},
 		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
+		{"GET /api/v1/activity", requires(access.ManageUsers), a.listActivity},
+		{"PUT /api/v1/activity/retention", requires(access.EditHostSettings), a.setActivityRetention},
 	}
 }
 

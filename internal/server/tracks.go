@@ -14,7 +14,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -137,6 +139,7 @@ func (a *api) uploadTracks(w http.ResponseWriter, r *http.Request, c *caller) {
 		}
 		if !duplicate {
 			status = http.StatusCreated
+			a.record(r, c.user, activity.TrackAdded, trackName(t), "")
 		}
 		out = append(out, uploaded{trackInfo: newTrackInfo(t), Duplicate: duplicate})
 	}
@@ -343,6 +346,7 @@ func (a *api) editTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "Track edited", "track_id", t.ID, "by", c.user.ID)
+	a.record(r, c.user, activity.TrackEdited, trackName(t), "")
 	writeJSON(w, http.StatusOK, newTrackInfo(t))
 }
 
@@ -359,6 +363,10 @@ func (a *api) deleteTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	a.deleteLibraryItems(w, r, c, store.Items{Tracks: []int64{t.ID}}, false, "No such Track.")
 }
+
+// trackName names t as chat and the activity log do: "Artist – Title", or
+// the title alone.
+func trackName(t store.Track) string { return instance.NewTrack(t, "").Name() }
 
 // trackGone answers for an error changing a Track: 404 when it is gone.
 func trackGone(w http.ResponseWriter, r *http.Request, err error) {

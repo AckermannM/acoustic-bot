@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -135,5 +136,7 @@ func (a *api) acceptInvite(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "User created from an invite", "user_id", u.ID)
-	a.startSession(w, r, u, http.StatusCreated)
+	if a.startSession(w, r, u, http.StatusCreated) {
+		a.record(r, u, activity.SignedIn, "", "")
+	}
 }

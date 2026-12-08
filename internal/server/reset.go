@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -75,7 +76,9 @@ func (a *api) resetPassword(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "password reset", "user_id", u.ID)
-	a.startSession(w, r, u, http.StatusOK)
+	if a.startSession(w, r, u, http.StatusOK) {
+		a.record(r, u, activity.SignedIn, "", "")
+	}
 }
 
 type emailResetRequest struct {

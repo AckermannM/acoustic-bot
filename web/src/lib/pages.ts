@@ -7,6 +7,7 @@ import ListOrderedIcon from "@lucide/svelte/icons/list-ordered";
 import ListMusicIcon from "@lucide/svelte/icons/list-music";
 import SettingsIcon from "@lucide/svelte/icons/settings";
 import ShieldIcon from "@lucide/svelte/icons/shield";
+import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
 import UserIcon from "@lucide/svelte/icons/user";
 import UsersIcon from "@lucide/svelte/icons/users";
 
@@ -17,6 +18,7 @@ export type Page =
   | "playlists"
   | "users"
   | "roles"
+  | "activity"
   | "settings"
   | "account"
   | "voice";
@@ -40,6 +42,7 @@ export const pages: PageInfo[] = [
   { page: "playlists", title: "Playlists", section: "Music", icon: ListMusicIcon, needs: "library.view" },
   { page: "users", title: "Users", section: "Administration", icon: UsersIcon, needs: "users.manage" },
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
+  { page: "activity", title: "Activity log", section: "Administration", icon: ScrollTextIcon, needs: "users.manage" },
   { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, ownerOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },
   { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },
