@@ -211,6 +211,18 @@ func (p *Player) Playing() any {
 	return p.tag
 }
 
+// Retag replaces the tag of the source that plays now with what f returns
+// for it, so that Playing and the end report the new one. With nothing
+// playing, f isn't called. f runs with the Player locked: it must not
+// call the Player.
+func (p *Player) Retag(f func(tag any) any) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.src != nil {
+		p.tag = f(p.tag)
+	}
+}
+
 // Position returns how much of the source that plays now has been sent
 // to the Sink: the frames mixed from it, less those still on their way
 // through the encoder. It is negative while audio from before the source
