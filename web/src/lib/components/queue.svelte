@@ -19,56 +19,62 @@
 
   let { instances }: { instances: Instances } = $props();
 
-  let error = $state<string | null>(null);
+  // What went wrong last, on which Instance: picking another hides it.
+  let failed = $state<{ instance: number; message: string } | null>(null);
+  const error = $derived(failed?.instance === instances.selected?.id ? failed?.message : null);
 
-  async function update(f: () => Promise<Instance>) {
-    error = null;
+  async function update(i: Instance, f: () => Promise<Instance>) {
+    failed = null;
     try {
       instances.replace(await f());
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      failed = { instance: i.id, message: e instanceof Error ? e.message : String(e) };
     }
   }
 
   const trackName = (t: PlayingTrack) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
-  const items = (n: number) => (n === 1 ? "1 item" : `${n} items`);
+  const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
   async function clearAll(i: Instance) {
     const yes = await confirmDialog?.ask({
-      title: `Clear ${items(i.status.queue.length)} from the Queue?`,
+      title: `Clear ${count(i.status.queue.length)} from the Queue?`,
       description: "What plays now plays on.",
       action: "Clear all",
     });
-    if (yes) await update(async () => (await clearQueue(i.id)).instance);
+    if (yes) await update(i, async () => (await clearQueue(i.id)).instance);
   }
 
   let confirmDialog = $state<ConfirmDialog>();
 </script>
 
 <section class="grid gap-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h1 class="text-xl font-semibold">Queue</h1>
+    {#if instances.selected?.permissions.includes("playback.control")}
+      {@const i = instances.selected}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={i.status.queue.length === 0}
+        onclick={() => clearAll(i)}
+      >
+        Clear all
+      </Button>
+    {/if}
+  </div>
+
   {#if instances.selected}
     {@const i = instances.selected}
     {@const control = i.permissions.includes("playback.control")}
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-xl font-semibold">Queue</h1>
-      {#if control}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={i.status.queue.length === 0}
-          onclick={() => clearAll(i)}
-        >
-          Clear all
-        </Button>
-      {/if}
-    </div>
 
     {#if error}
       <p class="text-sm text-destructive" role="alert">{error}</p>
     {/if}
 
     {#if i.status.queue.length === 0}
-      <p class="text-muted-foreground">The Queue is empty. Add Tracks from the Library.</p>
+      <p class="text-muted-foreground">
+        The Queue is empty.{i.status.state === "disconnected" ? "" : " Add Tracks from the Library."}
+      </p>
     {:else}
       <ol class="grid gap-1 text-sm">
         {#each i.status.queue as it, n (it.id)}
@@ -84,7 +90,7 @@
                 variant="ghost"
                 aria-label="Move up"
                 disabled={n === 0}
-                onclick={() => update(() => moveInQueue(i.id, it.id, n))}
+                onclick={() => update(i, () => moveInQueue(i.id, it.id, n))}
               >
                 <ChevronUpIcon />
               </Button>
@@ -93,7 +99,7 @@
                 variant="ghost"
                 aria-label="Move down"
                 disabled={n === i.status.queue.length - 1}
-                onclick={() => update(() => moveInQueue(i.id, it.id, n + 2))}
+                onclick={() => update(i, () => moveInQueue(i.id, it.id, n + 2))}
               >
                 <ChevronDownIcon />
               </Button>
@@ -101,7 +107,7 @@
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Remove from the Queue"
-                onclick={() => update(() => removeFromQueue(i.id, it.id))}
+                onclick={() => update(i, () => removeFromQueue(i.id, it.id))}
               >
                 <XIcon />
               </Button>
@@ -111,7 +117,6 @@
       </ol>
     {/if}
   {:else}
-    <h1 class="text-xl font-semibold">Queue</h1>
     <p class="text-muted-foreground">Select an Instance to see its Queue.</p>
   {/if}
 </section>

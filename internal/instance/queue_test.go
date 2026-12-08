@@ -2,6 +2,7 @@ package instance_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -251,6 +252,9 @@ func TestClearQueueRemovesEveryUpcomingItemAndPlaysOn(t *testing.T) {
 		for _, x := range []instance.Track{tr(1, "a"), tr(2, "b"), tr(3, "c")} {
 			mustEnqueue(t, m, 7, item(x, 0), false)
 		}
+		synctest.Wait()
+		w := m.Watch()
+		defer w.Close()
 
 		n, err := m.ClearQueue(7)
 		if err != nil {
@@ -262,6 +266,14 @@ func TestClearQueueRemovesEveryUpcomingItemAndPlaysOn(t *testing.T) {
 		synctest.Wait()
 		if got, q := playing(m, 7), queued(m, 7); got != 1 || len(q) != 0 || s.get("/blobs/a").Closed() {
 			t.Errorf("after clearing: playing %d, queue %v; want 1 playing on and nothing queued", got, q)
+		}
+		select {
+		case <-w.C():
+			if got := w.Changed(); !slices.Equal(got, []int64{7}) {
+				t.Errorf("after clearing = %v, want [7]", got)
+			}
+		default:
+			t.Error("clearing told no Watcher")
 		}
 		if n, err := m.ClearQueue(7); n != 0 || err != nil {
 			t.Errorf("clearing an empty Queue = %d, %v; want 0, nil", n, err)
