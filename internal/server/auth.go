@@ -38,6 +38,8 @@ type need struct {
 	// onInstance checks perms on the Instance named by the path's {id},
 	// so Grants for that Instance count.
 	onInstance bool
+	// all asks for every one of perms, not any.
+	all bool
 	// owner asks for an Owner, whatever their Grants.
 	owner bool
 	// egress means the caller is an Egress, not a User: the handler
@@ -63,6 +65,23 @@ func onInstance(ps ...access.Permission) need {
 	return need{signedIn: true, perms: ps, onInstance: true}
 }
 
+// onInstanceAll asks for a session whose User holds every one of ps on
+// the Instance the path's {id} names.
+func onInstanceAll(ps ...access.Permission) need {
+	return need{signedIn: true, perms: ps, onInstance: true, all: true}
+}
+
+// allows reports whether perms meet n's Permissions.
+func (n need) allows(perms access.Set) bool {
+	if len(n.perms) == 0 {
+		return true
+	}
+	if n.all {
+		return !slices.ContainsFunc(n.perms, func(p access.Permission) bool { return !perms.Has(p) })
+	}
+	return slices.ContainsFunc(n.perms, perms.Has)
+}
+
 func (n need) String() string {
 	switch {
 	case n.owner:
@@ -72,7 +91,11 @@ func (n need) String() string {
 		for i, p := range n.perms {
 			names[i] = string(p)
 		}
-		s := strings.Join(names, " or ")
+		sep := " or "
+		if n.all {
+			sep = " and "
+		}
+		s := strings.Join(names, sep)
 		if n.onInstance {
 			s += " on the Instance"
 		}
@@ -160,7 +183,7 @@ func (a *api) guard(rt route) http.Handler {
 				return
 			}
 		}
-		if len(rt.need.perms) > 0 && !slices.ContainsFunc(rt.need.perms, perms.Has) {
+		if !rt.need.allows(perms) {
 			writeError(w, http.StatusForbidden, "You lack the Permission "+rt.need.String()+".")
 			return
 		}

@@ -1,17 +1,20 @@
 <script lang="ts">
   // The Queue of the Instance picked in the sidebar: what plays next, in
   // order, and who added it. With playback control it is reordered,
-  // trimmed and cleared here; without, it is read-only. What plays now is
-  // in the player bar, not here.
+  // trimmed and cleared here; without, it is read-only. With Stream from
+  // links as well, a link plays, or is queued, as a Stream from here. What
+  // plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
   import XIcon from "@lucide/svelte/icons/x";
   import { Button } from "$lib/components/ui/button/index.js";
+  import { Input } from "$lib/components/ui/input/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import {
     clearQueue,
     moveInQueue,
     removeFromQueue,
+    streamLink,
     type Instance,
     type PlayingTrack,
   } from "$lib/api";
@@ -32,8 +35,24 @@
     }
   }
 
-  const trackName = (t: PlayingTrack) =>
-    t.station ? `${t.title} (Station)` : t.artist ? `${t.artist} – ${t.title}` : t.title;
+  const trackName = (t: PlayingTrack) => {
+    const name = t.artist ? `${t.artist} – ${t.title}` : t.title;
+    return t.station ? `${t.title} (Station)` : t.stream ? `${name} (Stream)` : name;
+  };
+
+  // A link to play as a Stream: it needs Stream from links and playback control.
+  let link = $state("");
+  let fetching = $state(false);
+  const canStream = (i: Instance) =>
+    i.permissions.includes("links.stream") && i.permissions.includes("playback.control");
+
+  async function playLink(i: Instance, queue: boolean) {
+    if (!link.trim()) return;
+    fetching = true;
+    await update(i, () => streamLink(i.id, link.trim(), queue));
+    fetching = false;
+    if (failed === null) link = "";
+  }
   const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
   async function clearAll(i: Instance) {
@@ -67,6 +86,33 @@
   {#if instances.selected}
     {@const i = instances.selected}
     {@const control = i.permissions.includes("playback.control")}
+
+    {#if canStream(i) && i.status.state !== "disconnected"}
+      <form
+        class="flex flex-wrap items-center gap-2"
+        onsubmit={(e) => {
+          e.preventDefault();
+          playLink(i, false);
+        }}
+      >
+        <Input
+          class="min-w-0 flex-1"
+          type="url"
+          placeholder="Play a link, such as a YouTube video or playlist"
+          aria-label="Link to play as a Stream"
+          required
+          disabled={fetching}
+          bind:value={link}
+        />
+        <Button type="submit" size="sm" disabled={fetching}>Play</Button>
+        <Button type="button" size="sm" variant="outline" disabled={fetching} onclick={() => playLink(i, true)}>
+          Queue
+        </Button>
+        {#if fetching}
+          <span class="text-sm text-muted-foreground" role="status">Fetching the link…</span>
+        {/if}
+      </form>
+    {/if}
 
     {#if error}
       <p class="text-sm text-destructive" role="alert">{error}</p>
