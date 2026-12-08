@@ -41,6 +41,40 @@ Back up the whole volume, either with the container stopped or after `sqlite3 /d
 
 **Encrypt the disk and the backups.** acoustic-bot doesn't encrypt its data at rest ([ADR-0002](adr/0002-third-party-terms-stance.md)), so use disk or volume encryption on the machine that runs acoustic-bot (e.g. LUKS) and an encrypting backup tool (e.g. restic or Borg).
 
+## Moving from SinusBot
+
+acoustic-bot can import a SinusBot Library (Tracks, folders, URL entries and Playlists) from a **copy** of SinusBot's data directory. It never writes to that copy, and it reads only SinusBot's SQLite backend.
+
+### Make a copy
+
+A copy made with `sqlite3 .backup` is safe while SinusBot runs: it is a consistent snapshot of each database even if SinusBot writes during the copy. Copy the rest of the data directory as it is; audio blobs never change once written. With SinusBot's data in `/opt/sinusbot/data`:
+
+```sh
+mkdir -p /srv/sinusbot-copy/data/db
+for db in /opt/sinusbot/data/db/*.sqlite; do
+  sqlite3 "$db" ".backup /srv/sinusbot-copy/data/db/$(basename "$db")"
+done
+cp -a /opt/sinusbot/data/store /opt/sinusbot/data/cache /srv/sinusbot-copy/data/
+cp /opt/sinusbot/config.ini /srv/sinusbot-copy/
+```
+
+Don't copy the `.sqlite` files with `cp` while SinusBot runs: a database caught mid-write can be inconsistent.
+
+### Check the copy
+
+`--check` tells you whether the copy's database matches the schema acoustic-bot's importer was built against (SinusBot 1.1f, database version 8), without changing anything:
+
+```sh
+docker compose run --rm -v /srv/sinusbot-copy:/sinusbot:ro acoustic-bot \
+  import sinusbot --check --data /sinusbot/data --config /sinusbot/config.ini
+```
+
+It prints the backend, the database's `user_version`, every table with its row count, and any drift from the observed schema: missing or extra tables and columns, changed column types, another `user_version`, rows in the legacy `files` table, or database settings in `config.ini` that suggest a MySQL backend. It exits with status 1 when it found drift. If it reports drift, please open an issue with its output before importing.
+
+### The new bot has a new TeamSpeak identity
+
+acoustic-bot doesn't import SinusBot's Instances or their TeamSpeak identities: every Instance gets a fresh identity, so **the new bot has a new TS UID**. The server groups, channel permissions and other rights your SinusBot had on the TeamSpeak server don't carry over; grant them to the new bot by hand on the TeamSpeak server.
+
 ## Third-party terms
 
 Some features sit against third-party terms (YouTube, Spotify, Deezer). acoustic-bot is self-hosted and non-commercial, and complying with those terms is the operator's responsibility. See [ADR-0002](adr/0002-third-party-terms-stance.md).
