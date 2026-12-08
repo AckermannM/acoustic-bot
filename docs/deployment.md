@@ -41,6 +41,10 @@ Back up the whole volume, either with the container stopped or after `sqlite3 /d
 
 **Encrypt the disk and the backups.** acoustic-bot doesn't encrypt its data at rest ([ADR-0002](adr/0002-third-party-terms-stance.md)), so use disk or volume encryption on the machine that runs acoustic-bot (e.g. LUKS) and an encrypting backup tool (e.g. restic or Borg).
 
+## Residential Egress
+
+yt-dlp traffic leaves through an Egress on a home network, which dials in over the same HTTPS address; the Host needs no extra port. See [Running an Egress](egress.md).
+
 ## Third-party terms
 
 Some features sit against third-party terms (YouTube, Spotify, Deezer). acoustic-bot is self-hosted and non-commercial, and complying with those terms is the operator's responsibility. See [ADR-0002](adr/0002-third-party-terms-stance.md).

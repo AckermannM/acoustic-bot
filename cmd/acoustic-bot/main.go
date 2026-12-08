@@ -19,6 +19,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/chat"
 	"github.com/AckermannM/acoustic-bot/internal/config"
+	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -113,17 +114,34 @@ func serve() error {
 		return err
 	}
 
+	// The Egresses' tunnels, and the proxy yt-dlp reaches them through. It
+	// listens on a free loopback port: nothing outside the Host uses it.
+	egresses := egress.NewHub(egress.Options{
+		Log: log,
+		Traffic: func(id, up, down int64) {
+			if err := db.AddEgressTraffic(context.Background(), id, up, down, time.Now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+				log.Error("record Egress traffic", "egress", id, "err", err)
+			}
+		},
+	})
+	defer egresses.Close()
+	if err := egresses.ListenProxy(ctx, "127.0.0.1:0"); err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: server.New(server.Options{
-			Store:     db,
-			Instances: instances,
-			Blobs:     blobs,
-			Probe:     audio.Probe,
-			Cover:     audio.Cover,
-			UI:        web.UI(),
-			Version:   version,
-			SourceURL: cfg.SourceURL,
+			Store:       db,
+			Instances:   instances,
+			Blobs:       blobs,
+			Probe:       audio.Probe,
+			Cover:       audio.Cover,
+			Egresses:    egresses,
+			EgressCheck: egress.Check,
+			UI:          web.UI(),
+			Version:     version,
+			SourceURL:   cfg.SourceURL,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

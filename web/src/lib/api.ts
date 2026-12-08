@@ -599,3 +599,33 @@ export const listGrants = () => call<Grant[]>("GET", "/grants");
 export const createGrant = (g: Omit<Grant, "id">) => call<Grant>("POST", "/grants", g);
 
 export const deleteGrant = (id: number) => call<void>("DELETE", `/grants/${id}`);
+
+/** A residential Egress: yt-dlp traffic leaves through its home connection. */
+export type Egress = {
+  id: number;
+  name: string;
+  /** The User who paired it, and owns it. */
+  owner: { id: number; username: string };
+  connected: boolean;
+  /** When its tunnel was last up; null if it never connected. */
+  lastSeenAt: string | null;
+  bytesUp: number;
+  bytesDown: number;
+  createdAt: string;
+};
+
+/** A one-time token that pairs a new Egress. */
+export type EgressPairing = { token: string; expiresAt: string };
+
+/** What the Test button's yt-dlp check through an Egress found. */
+export type EgressCheck = { ok: boolean; message: string; durationMs: number };
+
+/** The caller's Egresses; an Owner gets every one. */
+export const listEgresses = () => call<Egress[]>("GET", "/egresses");
+
+export const createEgressPairing = (name: string) =>
+  call<EgressPairing>("POST", "/egresses/pairings", { name });
+
+export const revokeEgress = (id: number) => call<void>("DELETE", `/egresses/${id}`);
+
+export const testEgress = (id: number) => call<EgressCheck>("POST", `/egresses/${id}/test`);

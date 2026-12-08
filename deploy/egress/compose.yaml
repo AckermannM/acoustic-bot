@@ -1,0 +1,24 @@
+# acoustic-bot-egress at home. See docs/egress.md.
+#
+#   ACOUSTIC_URL=https://music.example.org \
+#   ACOUSTIC_PAIRING_TOKEN=<token from Add egress> docker compose up -d
+#
+# The token is needed once: the Egress swaps it for a credential kept in
+# the "data" volume. Remove it from the environment afterwards if you like.
+# No ports: the Egress only dials out.
+
+services:
+  acoustic-bot-egress:
+    image: ghcr.io/ackermannm/acoustic-bot-egress:main
+    restart: unless-stopped
+    environment:
+      ACOUSTIC_URL: ${ACOUSTIC_URL:?set ACOUSTIC_URL to the Host's https:// address}
+      ACOUSTIC_PAIRING_TOKEN: ${ACOUSTIC_PAIRING_TOKEN:-}
+      # More domains to allow, comma-separated, on top of YouTube,
+      # googlevideo and SoundCloud:
+      # ACOUSTIC_EGRESS_ALLOW: bandcamp.com,bcbits.com
+    volumes:
+      - data:/data
+
+volumes:
+  data:

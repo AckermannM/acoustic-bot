@@ -27,7 +27,8 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: traefik
-      # The web UI and /api/v1 share one router.
+      # The web UI and /api/v1 share one router, including the Egress
+      # tunnel (a WebSocket on /api/v1/egress/tunnel): no extra port.
       traefik.http.routers.acoustic-bot.rule: Host(`${ACOUSTIC_BOT_HOSTNAME:?set ACOUSTIC_BOT_HOSTNAME}`)
       traefik.http.routers.acoustic-bot.entrypoints: websecure
       traefik.http.routers.acoustic-bot.tls.certresolver: production
