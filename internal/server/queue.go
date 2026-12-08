@@ -176,3 +176,24 @@ func (a *api) next(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 }
+
+// previous goes back to the Track before, or starts the current one again
+// after its first 3 s. The Track it leaves returns to the Queue as the
+// caller's, unless it came from the Queue.
+func (a *api) previous(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	err := a.o.Instances.Previous(in.ID, c.user.ID, c.user.Username)
+	switch {
+	case errors.Is(err, instance.ErrNotConnected):
+		notConnected(w)
+	case errors.Is(err, instance.ErrNothingBefore):
+		writeError(w, http.StatusConflict, "There is nothing to go back to.")
+	case err != nil:
+		internalError(w, r, "go back", err)
+	default:
+		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+	}
+}

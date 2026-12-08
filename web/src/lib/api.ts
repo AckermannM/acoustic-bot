@@ -222,6 +222,12 @@ export const setInstanceVolume = (id: number, volume: number) =>
 /** Skips to the first Queue item, or stops when the Queue is empty. */
 export const nextOnInstance = (id: number) => call<Instance>("POST", `/instances/${id}/next`);
 
+/**
+ * Goes back to the Track before, putting the current one back at Queue
+ * position 1; after a Track's first 3 s, starts it again instead.
+ */
+export const previousOnInstance = (id: number) => call<Instance>("POST", `/instances/${id}/previous`);
+
 /** Adds a Track to the end of the Queue; while nothing plays, it plays at once. */
 export const enqueue = (id: number, trackId: number) =>
   call<Instance>("POST", `/instances/${id}/queue`, { trackId });
