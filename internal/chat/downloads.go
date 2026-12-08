@@ -1,0 +1,104 @@
+package chat
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/downloads"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
+)
+
+// Downloads saves links to the Library; *downloads.Downloader is one.
+type Downloads interface {
+	// Download saves what link holds to the Library for user. Its errors
+	// are fit to show user.
+	Download(ctx context.Context, link string, user int64) (downloads.Result, error)
+}
+
+// downloadTimeout bounds saving one link, a whole playlist's items
+// included.
+const downloadTimeout = 3 * time.Hour
+
+// downloadCommands returns the commands that save links to the Library
+// and play them (PRD 4.5). They need Download to Library and, since they
+// start playback, playback control.
+func (r *Router) downloadCommands() []Command {
+	needs := []access.Permission{access.DownloadToLibrary, access.PlaybackControl}
+	return []Command{
+		{Name: "yt", Aliases: []string{"ytdl"}, Args: "<link>", Summary: "save a link, or a playlist, to the Library and play it now",
+			NeedsAll: needs, Run: func(c Call) string { return r.downloadLink(c, true) }},
+		{Name: "qyt", Aliases: []string{"qytdl"}, Args: "<link>", Summary: "save a link, or a playlist, to the Library and add it to the Queue",
+			NeedsAll: needs, Run: func(c Call) string { return r.downloadLink(c, false) }},
+	}
+}
+
+// downloadLink saves the link c names to the Library and plays it now, or
+// adds it to the Queue.
+func (r *Router) downloadLink(c Call, now bool) string {
+	name := "qyt"
+	if now {
+		name = "yt"
+	}
+	return r.linkCommand(c, name, downloadTimeout, func(ctx context.Context, link string) string {
+		return r.saveLink(ctx, c, link, now)
+	})
+}
+
+// saveLink saves link for the sender of c and plays what it saved, and
+// returns the answer.
+func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) string {
+	res, err := r.o.Downloads.Download(ctx, link, c.User.ID)
+	if err != nil {
+		r.log.Info("chat: a link wasn't saved", "url", link, "err", err)
+		return "Can't save that link: " + strings.TrimSuffix(err.Error(), ".") + "."
+	}
+	tracks := make([]instance.Track, 0, len(res.Tracks))
+	for _, t := range res.Tracks {
+		path, err := r.o.TrackPath(t.Blob)
+		if err != nil {
+			return r.playerError("find a saved Track's audio", err)
+		}
+		tracks = append(tracks, instance.NewTrack(t, path))
+	}
+	if len(tracks) == 0 {
+		return "That playlist has nothing new in it."
+	}
+	pos, refused := r.playTracks(c, tracks, now, "a saved Track")
+	if refused != "" {
+		return refused
+	}
+	if res.Playlist == nil {
+		first := tracks[0].Name()
+		said := "Saved " + first + " to the Library"
+		if res.Added == 0 {
+			said = first + " is in the Library already"
+		}
+		if pos == 0 {
+			return said + "; playing it now."
+		}
+		return fmt.Sprintf("%s; queued it at position %d.", said, pos)
+	}
+	said := fmt.Sprintf("Saved the Playlist %s (#%d): %d new %s in the Library", res.Playlist.Name, res.Playlist.ID,
+		res.Added, plural(res.Added, "Track", "Tracks"))
+	if res.Failed > 0 {
+		said += fmt.Sprintf(", %d %s couldn't be downloaded", res.Failed, plural(res.Failed, "item", "items"))
+	}
+	switch {
+	case pos == 0 && len(tracks) == 1:
+		return fmt.Sprintf("%s. Playing %s now.", said, tracks[0].Name())
+	case pos == 0:
+		return fmt.Sprintf("%s. Playing %s now; %d more are next in the Queue.", said, tracks[0].Name(), len(tracks)-1)
+	}
+	return fmt.Sprintf("%s. Queued its %d Tracks from position %d.", said, len(tracks), pos)
+}
+
+// plural is one if n is 1, else many.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}

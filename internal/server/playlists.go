@@ -29,6 +29,9 @@ type playlistInfo struct {
 	// Length is how many Tracks it has; DurationMs how long they last.
 	Length     int   `json:"length"`
 	DurationMs int64 `json:"durationMs"`
+	// SourceURL is the playlist link it was downloaded from, which its
+	// refresh fetches new items from; null for one made by hand.
+	SourceURL *string `json:"sourceUrl"`
 }
 
 // playlistDetail is a Playlist with its Tracks, in order.
@@ -45,6 +48,9 @@ func newPlaylistInfo(p store.Playlist) playlistInfo {
 		CreatedAt:  p.CreatedAt,
 		Length:     p.Length,
 		DurationMs: p.Duration.Milliseconds(),
+	}
+	if p.SourceURL != "" {
+		info.SourceURL = &p.SourceURL
 	}
 	if p.CreatedBy != 0 {
 		info.CreatedBy = &userRef{ID: p.CreatedBy, Username: p.CreatedByName}

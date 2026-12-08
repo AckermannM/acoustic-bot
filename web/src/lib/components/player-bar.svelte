@@ -2,6 +2,7 @@
   // The player for the Instance picked in the header: what it plays, the
   // timeline, and, with playback control, its controls and volume.
   import ListMusicIcon from "@lucide/svelte/icons/list-music";
+  import LibraryIcon from "@lucide/svelte/icons/library-big";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
   import RepeatIcon from "@lucide/svelte/icons/repeat";
@@ -20,6 +21,7 @@
     previousOnInstance,
     pauseInstance,
     resumeInstance,
+    saveNowPlaying,
     seekInstance,
     setInstanceVolume,
     setRepeat,
@@ -29,6 +31,7 @@
     type RepeatMode,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import { toast } from "svelte-sonner";
 
   let { instances }: { instances: Instances } = $props();
 
@@ -39,6 +42,21 @@
   // The repeat button steps through the modes in the order !repeat does.
   const nextRepeat: Record<RepeatMode, RepeatMode> = { off: "one", one: "playlist", playlist: "off" };
   const repeatNames: Record<RepeatMode, string> = { off: "off", one: "this Track", playlist: "the Playlist" };
+
+  // Saves the Stream that plays to the Library, from the Stream cache.
+  let saving = $state(false);
+  async function save(i: Instance) {
+    error = null;
+    saving = true;
+    try {
+      const { track, added } = await saveNowPlaying(i.id);
+      toast.success(added ? `Saved ${track.title} to the Library` : `${track.title} is in the Library already`);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      saving = false;
+    }
+  }
 
   async function act(f: () => Promise<Instance>) {
     error = null;
@@ -70,6 +88,12 @@
               ? " · paused while reconnecting"
               : ""}
         </p>
+        {#if st.playing.stream && i.permissions.includes("links.download")}
+          <Button size="sm" variant="outline" class="mt-1" disabled={saving} onclick={() => save(i)}>
+            <LibraryIcon aria-hidden="true" />
+            Save to Library
+          </Button>
+        {/if}
       {:else}
         <p class="text-muted-foreground">
           {st.state === "disconnected" ? `${i.name} isn't connected` : "Nothing playing"}

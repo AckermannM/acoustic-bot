@@ -19,6 +19,8 @@ import (
 // Egress's (PRD 3.2), or direct for "".
 type Program struct {
 	Path string
+	// Cookies, if an Owner saved some, go to every run.
+	Cookies Cookies
 }
 
 func (p Program) path() string {
@@ -29,10 +31,19 @@ func (p Program) path() string {
 }
 
 // common are the arguments every run starts with: no user configuration,
-// the proxy ("" forces direct, whatever the environment says), and no
-// cache of yt-dlp's own on disk.
-func common(proxy string) []string {
-	return []string{"--ignore-config", "--no-warnings", "--no-cache-dir", "--socket-timeout", "30", "--proxy", proxy}
+// the proxy ("" forces direct, whatever the environment says), no cache
+// of yt-dlp's own on disk, and a copy of the cookies if any are saved.
+// Call done once the run has ended.
+func (p Program) common(proxy string) (args []string, done func(), err error) {
+	args = []string{"--ignore-config", "--no-warnings", "--no-cache-dir", "--socket-timeout", "30", "--proxy", proxy}
+	cookies, done, err := p.Cookies.copy()
+	if err != nil {
+		return nil, nil, err
+	}
+	if cookies != "" {
+		args = append(args, "--cookies", cookies)
+	}
+	return args, done, nil
 }
 
 // Info is what yt-dlp reports about a link: one video, or a playlist and
@@ -93,8 +104,12 @@ func (i Info) Link() string {
 
 // Info reads what link holds through proxy, without downloading media.
 func (p Program) Info(ctx context.Context, link, proxy string) (Info, error) {
-	args := append(common(proxy), "-J", "--flat-playlist", "--", link)
-	out, err := p.run(ctx, args, proxy)
+	args, done, err := p.common(proxy)
+	if err != nil {
+		return Info{}, err
+	}
+	defer done()
+	out, err := p.run(ctx, append(args, "-J", "--flat-playlist", "--", link), proxy)
 	if err != nil {
 		return Info{}, err
 	}
@@ -109,9 +124,14 @@ func (p Program) Info(ctx context.Context, link, proxy string) (Info, error) {
 // at dst through proxy. The file's modification time is when it was
 // written, not the upload's.
 func (p Program) Download(ctx context.Context, link, proxy, dst string) error {
-	args := append(common(proxy), "--no-playlist", "--no-mtime", "--no-part", "--force-overwrites",
+	args, done, err := p.common(proxy)
+	if err != nil {
+		return err
+	}
+	defer done()
+	args = append(args, "--no-playlist", "--no-mtime", "--no-part", "--force-overwrites",
 		"-f", "bestaudio/best", "-o", dst, "--", link)
-	_, err := p.run(ctx, args, proxy)
+	_, err = p.run(ctx, args, proxy)
 	return err
 }
 
@@ -119,21 +139,27 @@ func (p Program) Download(ctx context.Context, link, proxy, dst string) error {
 // stream ends or the returned reader is closed. It is for live audio,
 // which is never kept.
 func (p Program) Pipe(ctx context.Context, link, proxy string) (io.ReadCloser, error) {
+	args, done, err := p.common(proxy)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	args := append(common(proxy), "--no-playlist", "--no-part", "-f", "bestaudio/best", "-o", "-", "--", link)
+	args = append(args, "--no-playlist", "--no-part", "-f", "bestaudio/best", "-o", "-", "--", link)
 	cmd := exec.CommandContext(ctx, p.path(), args...)
 	stderr := &tail{}
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
+		done()
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
 		cancel()
+		done()
 		return nil, fmt.Errorf("start yt-dlp: %w", err)
 	}
-	return &pipe{cmd: cmd, cancel: cancel, out: out, stderr: stderr, proxy: proxy}, nil
+	return &pipe{cmd: cmd, cancel: cancel, out: out, stderr: stderr, proxy: proxy, done: done}, nil
 }
 
 type pipe struct {
@@ -142,8 +168,10 @@ type pipe struct {
 	out    io.Reader
 	stderr *tail
 	proxy  string
-	once   sync.Once
-	err    error
+	// done removes the run's copy of the cookies.
+	done func()
+	once sync.Once
+	err  error
 }
 
 func (p *pipe) Read(b []byte) (int, error) {
@@ -163,7 +191,10 @@ func (p *pipe) Close() error {
 }
 
 func (p *pipe) wait() error {
-	p.once.Do(func() { p.err = p.cmd.Wait() })
+	p.once.Do(func() {
+		p.err = p.cmd.Wait()
+		p.done()
+	})
 	return p.err
 }
 

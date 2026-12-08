@@ -20,6 +20,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/chat"
 	"github.com/AckermannM/acoustic-bot/internal/config"
+	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
@@ -157,11 +158,15 @@ func serve() error {
 	}
 	go ytdlpUpdater.Run(ctx)
 
+	// YouTube cookies, if an Owner gives some, go to every yt-dlp run.
+	cookies := ytdlp.Cookies{Path: filepath.Join(cfg.DataDir, "cookies", "youtube.txt")}
+	program := ytdlp.Program{Cookies: cookies}
+
 	// Links play as Streams through the requester's Egress, into the
 	// Stream cache.
 	links = streams.New(streams.Options{
 		Router: streams.Egress(router),
-		YTDLP:  ytdlp.Program{},
+		YTDLP:  program,
 		Cache:  streamCache,
 		Limits: func(ctx context.Context) (streams.Limits, error) {
 			l, err := db.StreamCacheLimits(ctx)
@@ -170,6 +175,23 @@ func serve() error {
 		Log: log,
 	})
 	go links.PruneEvery(ctx, time.Hour)
+	// Links are saved to the Library through the requester's Egress too;
+	// the Stream that plays from the Stream cache.
+	downloadDir := filepath.Join(cfg.DataDir, "downloads")
+	// What an interrupted download left behind.
+	if err := os.RemoveAll(downloadDir); err != nil {
+		return err
+	}
+	saver := downloads.New(downloads.Options{
+		Store:  db,
+		Blobs:  blobs,
+		Probe:  audio.Probe,
+		Router: streams.Egress(router),
+		YTDLP:  program,
+		Cached: links.Cached,
+		Dir:    downloadDir,
+		Log:    log,
+	})
 	commands = chat.New(chat.Options{
 		Store:     db,
 		SourceURL: cfg.SourceURL,
@@ -178,6 +200,7 @@ func serve() error {
 		Player:    instances,
 		TrackPath: blobs.Path,
 		Links:     links,
+		Downloads: saver,
 		Later: func(ctx context.Context, id int64, m voice.Message, text string) {
 			if err := instances.Reply(ctx, id, m, text); err != nil {
 				log.Warn("couldn't answer in chat", "instance", id, "err", err)
@@ -199,6 +222,8 @@ func serve() error {
 			Egresses:    egresses,
 			EgressCheck: egress.Check,
 			Links:       links,
+			Downloads:   saver,
+			Cookies:     cookies,
 			UI:          web.UI(),
 			Version:     version,
 			SourceURL:   cfg.SourceURL,

@@ -159,3 +159,63 @@ func TestPipeStreamsTheAudioThroughTheProxy(t *testing.T) {
 		t.Errorf("args = %q", args)
 	}
 }
+
+func TestWithoutCookiesNoRunPassesAny(t *testing.T) {
+	p, argsFile := fakeYTDLP(t, "echo '"+video+"'")
+	p.Cookies = ytdlp.Cookies{Path: filepath.Join(t.TempDir(), "cookies.txt")}
+	if _, err := p.Info(t.Context(), "https://youtu.be/abc", ""); err != nil {
+		t.Fatal(err)
+	}
+	if args := readArgs(t, argsFile); strings.Contains(strings.Join(args, " "), "--cookies") {
+		t.Errorf("args = %q, want no cookies while none are set", args)
+	}
+}
+
+func TestSavedCookiesGoToEveryRunAsACopyYTDLPCantChange(t *testing.T) {
+	// The stand-in keeps the cookies it was given, then overwrites them,
+	// as yt-dlp saves cookies back.
+	p, argsFile := fakeYTDLP(t, `seen="$(dirname "$0")/seen"; while [ "$1" != "--cookies" ]; do shift; done; `+
+		`cat "$2" > "$seen"; echo changed > "$2"; echo '`+video+`'`)
+	jar := ytdlp.Cookies{Path: filepath.Join(t.TempDir(), "cookies.txt")}
+	if jar.Set() {
+		t.Fatal("cookies are set before any were saved")
+	}
+	const text = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tthrowaway\n"
+	if err := jar.Save(text); err != nil {
+		t.Fatal(err)
+	}
+	if !jar.Set() {
+		t.Fatal("cookies aren't set after saving them")
+	}
+	p.Cookies = jar
+	if _, err := p.Info(t.Context(), "https://youtu.be/abc", ""); err != nil {
+		t.Fatal(err)
+	}
+	args := readArgs(t, argsFile)
+	seen, err := os.ReadFile(filepath.Join(filepath.Dir(argsFile), "seen"))
+	if err != nil {
+		t.Fatalf("yt-dlp got no --cookies: args = %q", args)
+	}
+	if string(seen) != text {
+		t.Errorf("yt-dlp read cookies %q, want %q", seen, text)
+	}
+	if b, _ := os.ReadFile(jar.Path); string(b) != text {
+		t.Errorf("saved cookies = %q after a run, want them unchanged", b)
+	}
+	if hasPair(args, "--cookies", jar.Path) {
+		t.Error("yt-dlp got the saved cookie file itself, which it writes back to")
+	}
+	if err := jar.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if jar.Set() {
+		t.Error("cookies are still set after Clear")
+	}
+}
+
+func TestSavingEmptyCookiesIsRefused(t *testing.T) {
+	jar := ytdlp.Cookies{Path: filepath.Join(t.TempDir(), "cookies.txt")}
+	if err := jar.Save("  \n"); err == nil {
+		t.Error("saved empty cookies")
+	}
+}

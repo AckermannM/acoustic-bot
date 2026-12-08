@@ -7,6 +7,7 @@
   import ListMusicIcon from "@lucide/svelte/icons/list-music";
   import PlayIcon from "@lucide/svelte/icons/play";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import XIcon from "@lucide/svelte/icons/x";
   import { toast } from "svelte-sonner";
   import { formatTime } from "$lib/utils";
@@ -22,6 +23,7 @@
     getPlaylist,
     listPlaylists,
     playPlaylist,
+    refreshPlaylist,
     type Playlist,
     type PlaylistDetail,
     type Track,
@@ -122,6 +124,20 @@
     await change(() => deletePlaylist(p.id), "Playlist deleted");
   }
 
+  // A Playlist saved from a link fetches its link's new items on demand,
+  // with Download to Library; nothing syncs on its own.
+  const mayRefresh = (p: Playlist) => p.sourceUrl !== null && can("links.download") && mayEdit(p);
+  let refreshing = $state<number | null>(null);
+  async function refreshFromLink(p: Playlist) {
+    refreshing = p.id;
+    await change(async () => {
+      const r = await refreshPlaylist(p.id);
+      const failures = r.failed > 0 ? `; ${r.failed} couldn't be downloaded` : "";
+      toast.success(r.added > 0 ? `Added ${count(r.added)} from the link${failures}` : `Nothing new at the link${failures}`);
+    });
+    refreshing = null;
+  }
+
   /** Saves the open Playlist's Tracks in a new order. */
   function reorder(p: PlaylistDetail, tracks: Track[]) {
     open = { ...p, tracks }; // at once, before the Host answers
@@ -219,11 +235,22 @@
                   ? ` · by ${p.createdBy.username}`
                   : ""}
               </p>
+              {#if p.sourceUrl}
+                <p class="truncate text-xs text-muted-foreground">
+                  From <a class="underline" href={p.sourceUrl} target="_blank" rel="noreferrer">{p.sourceUrl}</a>
+                </p>
+              {/if}
             </div>
             {#if target?.permissions.includes("playback.control")}
               <Button size="sm" disabled={!mayPlay || p.length === 0} onclick={() => play(p)}>
                 <PlayIcon />
                 Play on {target.name}
+              </Button>
+            {/if}
+            {#if mayRefresh(p)}
+              <Button size="sm" variant="outline" disabled={refreshing === p.id} onclick={() => refreshFromLink(p)}>
+                <RefreshCwIcon />
+                {refreshing === p.id ? "Refreshing…" : "Refresh"}
               </Button>
             {/if}
             {#if editable}

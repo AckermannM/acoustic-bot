@@ -2,8 +2,9 @@
   // The Queue of the Instance picked in the sidebar: what plays next, in
   // order, and who added it. With playback control it is reordered,
   // trimmed and cleared here; without, it is read-only. With Stream from
-  // links as well, a link plays, or is queued, as a Stream from here. What
-  // plays now is in the player bar, not here.
+  // links as well, a link plays, or is queued, as a Stream from here; with
+  // Download to Library, Play & save saves it to the Library and plays it.
+  // What plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
   import XIcon from "@lucide/svelte/icons/x";
@@ -12,6 +13,7 @@
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import {
     clearQueue,
+    downloadLink,
     moveInQueue,
     removeFromQueue,
     streamLink,
@@ -19,6 +21,7 @@
     type PlayingTrack,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import { toast } from "svelte-sonner";
 
   let { instances }: { instances: Instances } = $props();
 
@@ -46,10 +49,31 @@
   const canStream = (i: Instance) =>
     i.permissions.includes("links.stream") && i.permissions.includes("playback.control");
 
+  // Play & save needs Download to Library and playback control.
+  const canSave = (i: Instance) =>
+    i.permissions.includes("links.download") && i.permissions.includes("playback.control");
+
   async function playLink(i: Instance, queue: boolean) {
     if (!link.trim()) return;
     fetching = true;
     await update(i, () => streamLink(i.id, link.trim(), queue));
+    fetching = false;
+    if (failed === null) link = "";
+  }
+
+  async function saveLink(i: Instance) {
+    if (!link.trim()) return;
+    fetching = true;
+    await update(i, async () => {
+      const saved = await downloadLink(i.id, link.trim());
+      const what = saved.playlist
+        ? `the Playlist ${saved.playlist.name}`
+        : saved.tracks.map((t) => (t.artist ? `${t.artist} – ${t.title}` : t.title)).join(", ");
+      const failures = saved.failed > 0 ? `; ${count(saved.failed)} couldn't be downloaded` : "";
+      if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
+      else toast.info(`${what} is in the Library already`);
+      return saved.instance;
+    });
     fetching = false;
     if (failed === null) link = "";
   }
@@ -87,27 +111,41 @@
     {@const i = instances.selected}
     {@const control = i.permissions.includes("playback.control")}
 
-    {#if canStream(i) && i.status.state !== "disconnected"}
+    {#if (canStream(i) || canSave(i)) && i.status.state !== "disconnected"}
       <form
         class="flex flex-wrap items-center gap-2"
         onsubmit={(e) => {
           e.preventDefault();
-          playLink(i, false);
+          if (canStream(i)) playLink(i, false);
+          else saveLink(i);
         }}
       >
         <Input
           class="min-w-0 flex-1"
           type="url"
           placeholder="Play a link, such as a YouTube video or playlist"
-          aria-label="Link to play as a Stream"
+          aria-label="Link to play"
           required
           disabled={fetching}
           bind:value={link}
         />
-        <Button type="submit" size="sm" disabled={fetching}>Play</Button>
-        <Button type="button" size="sm" variant="outline" disabled={fetching} onclick={() => playLink(i, true)}>
-          Queue
-        </Button>
+        {#if canStream(i)}
+          <Button type="submit" size="sm" disabled={fetching}>Play</Button>
+          <Button type="button" size="sm" variant="outline" disabled={fetching} onclick={() => playLink(i, true)}>
+            Queue
+          </Button>
+        {/if}
+        {#if canSave(i)}
+          <Button
+            type={canStream(i) ? "button" : "submit"}
+            size="sm"
+            variant={canStream(i) ? "secondary" : "default"}
+            disabled={fetching}
+            onclick={canStream(i) ? () => saveLink(i) : undefined}
+          >
+            Play &amp; save
+          </Button>
+        {/if}
         {#if fetching}
           <span class="text-sm text-muted-foreground" role="status">Fetching the link…</span>
         {/if}

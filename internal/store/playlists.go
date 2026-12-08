@@ -20,6 +20,10 @@ type Playlist struct {
 	// together, as far as the Library knows.
 	Length   int
 	Duration time.Duration
+	// SourceURL is the playlist link it was downloaded from with yt-dlp,
+	// which its refresh fetches new items from; "" for one made by hand
+	// or imported.
+	SourceURL string
 }
 
 // selectPlaylists selects Playlists as scanPlaylist reads them; p is the
@@ -27,7 +31,8 @@ type Playlist struct {
 const selectPlaylists = `SELECT p.id, p.name, ifnull(p.created_by, 0), ifnull(u.username, ''), p.created_at,
 	(SELECT count(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id),
 	(SELECT ifnull(sum(t.duration_ms), 0) FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
-		WHERE pt.playlist_id = p.id)
+		WHERE pt.playlist_id = p.id),
+	ifnull(p.source_url, '')
 	FROM playlists p LEFT JOIN users u ON u.id = p.created_by`
 
 // Playlists returns every Playlist, by name.
@@ -50,6 +55,16 @@ func (s *Store) Playlist(ctx context.Context, id int64) (Playlist, error) {
 	return p, err
 }
 
+// PlaylistBySourceURL returns the oldest Playlist downloaded from the
+// playlist link; ErrNotFound if there is none.
+func (s *Store) PlaylistBySourceURL(ctx context.Context, link string) (Playlist, error) {
+	p, err := scanPlaylist(s.db.QueryRowContext(ctx, selectPlaylists+` WHERE p.source_url = ? ORDER BY p.id LIMIT 1`, link))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Playlist{}, ErrNotFound
+	}
+	return p, err
+}
+
 // PlaylistTracks returns the Playlist's Tracks in order, the same Track as
 // often as it appears. A Playlist that doesn't exist has none.
 func (s *Store) PlaylistTracks(ctx context.Context, id int64) ([]Track, error) {
@@ -60,10 +75,17 @@ func (s *Store) PlaylistTracks(ctx context.Context, id int64) ([]Track, error) {
 // CreatePlaylist adds a Playlist with the Tracks trackIDs names, in that
 // order. A Track that doesn't exist is ErrNotFound.
 func (s *Store) CreatePlaylist(ctx context.Context, name string, trackIDs []int64, by int64, now time.Time) (Playlist, error) {
+	return s.CreateLinkPlaylist(ctx, name, "", trackIDs, by, now)
+}
+
+// CreateLinkPlaylist adds a Playlist downloaded from the playlist link
+// sourceURL, as CreatePlaylist does; "" is none.
+func (s *Store) CreateLinkPlaylist(ctx context.Context, name, sourceURL string, trackIDs []int64, by int64, now time.Time) (Playlist, error) {
 	var id int64
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO playlists (name, created_by, created_at) VALUES (?, ?, ?)`,
-			name, nullID(by), now.Unix())
+		res, err := tx.ExecContext(ctx, `INSERT INTO playlists (name, created_by, created_at, source_url)
+			VALUES (?, ?, ?, nullif(?, ''))`,
+			name, nullID(by), now.Unix(), sourceURL)
 		if err != nil {
 			return err
 		}
@@ -168,7 +190,7 @@ func (s *Store) queryPlaylists(ctx context.Context, rest string, args ...any) ([
 func scanPlaylist(row interface{ Scan(...any) error }) (Playlist, error) {
 	var p Playlist
 	var created, durationMs int64
-	err := row.Scan(&p.ID, &p.Name, &p.CreatedBy, &p.CreatedByName, &created, &p.Length, &durationMs)
+	err := row.Scan(&p.ID, &p.Name, &p.CreatedBy, &p.CreatedByName, &created, &p.Length, &durationMs, &p.SourceURL)
 	if err != nil {
 		return Playlist{}, err
 	}

@@ -59,15 +59,24 @@ func linkArg(args string) string {
 }
 
 // streamLink plays the link c names as a Stream now, or adds it to the
-// Queue. A link that takes longer than LinkWait to look up is answered
-// once it plays, with Later.
+// Queue.
 func (r *Router) streamLink(c Call, now bool) string {
+	name := "qytstream"
+	if now {
+		name = "ytstream"
+	}
+	return r.linkCommand(c, name, linkTimeout, func(ctx context.Context, link string) string {
+		return r.playLink(ctx, c, link, now)
+	})
+}
+
+// linkCommand runs a link command, named name, for the link c names: run
+// carries it out within timeout and returns the answer. A link that
+// takes longer than LinkWait is answered once it is done, with Later.
+// Only Users can start yt-dlp jobs.
+func (r *Router) linkCommand(c Call, name string, timeout time.Duration, run func(ctx context.Context, link string) string) string {
 	link := linkArg(c.Args)
 	if link == "" {
-		name := "qytstream"
-		if now {
-			name = "ytstream"
-		}
 		return fmt.Sprintf("Send %s%s <link>, such as a YouTube link.", c.Prefix(), name)
 	}
 	if c.User == nil {
@@ -76,11 +85,11 @@ func (r *Router) streamLink(c Call, now bool) string {
 	if r.o.Player.Status(c.Instance.ID).State != instance.Connected {
 		return notConnectedReply
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), linkTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), timeout)
 	answer := make(chan string, 1)
 	go func() {
 		defer cancel()
-		answer <- r.playLink(ctx, c, link, now)
+		answer <- run(ctx, link)
 	}()
 	if r.o.Later == nil {
 		return <-answer
@@ -110,30 +119,11 @@ func (r *Router) playLink(ctx context.Context, c Call, link string, now bool) st
 		r.log.Info("chat: a link didn't play", "url", link, "err", err)
 		return "Can't play that link: " + strings.TrimSuffix(err.Error(), ".") + "."
 	}
-	id, by := c.Instance.ID, adder(c)
-	first, rest := tracks[0], tracks[1:]
-	pos := 0
-	if now {
-		if err := r.o.Player.Play(id, first); err != nil {
-			return r.playerError("play a Stream", err)
-		}
-		// The playlist's other items come next, in order.
-		for i := len(rest) - 1; i >= 0; i-- {
-			if _, err := r.o.Player.Enqueue(id, instance.QueueItem{Track: rest[i], Adder: by}, true); err != nil {
-				return r.playerError("queue a Stream", err)
-			}
-		}
-	} else {
-		for i, t := range tracks {
-			p, err := r.o.Player.Enqueue(id, instance.QueueItem{Track: t, Adder: by}, false)
-			if err != nil {
-				return r.playerError("queue a Stream", err)
-			}
-			if i == 0 {
-				pos = p
-			}
-		}
+	pos, refused := r.playTracks(c, tracks, now, "a Stream")
+	if refused != "" {
+		return refused
 	}
+	first, rest := tracks[0], tracks[1:]
 	switch {
 	case len(rest) == 0 && pos == 0:
 		return "Playing " + first.Name() + " now."
@@ -143,6 +133,37 @@ func (r *Router) playLink(ctx context.Context, c Call, link string, now bool) st
 		return fmt.Sprintf("Playing %s now; %d more from the playlist are next in the Queue.", first.Name(), len(rest))
 	}
 	return fmt.Sprintf("Queued %d Streams from the playlist, from position %d.", len(tracks), pos)
+}
+
+// playTracks plays tracks for the sender of c: the first now and the
+// others next, in order, or all at the end of the Queue. It returns the
+// first's Queue position (0 if it plays now), or the answer if the
+// Instance refused; what names them in that answer.
+func (r *Router) playTracks(c Call, tracks []instance.Track, now bool, what string) (int, string) {
+	id, by := c.Instance.ID, adder(c)
+	if now {
+		if err := r.o.Player.Play(id, tracks[0]); err != nil {
+			return 0, r.playerError("play "+what, err)
+		}
+		rest := tracks[1:]
+		for i := len(rest) - 1; i >= 0; i-- {
+			if _, err := r.o.Player.Enqueue(id, instance.QueueItem{Track: rest[i], Adder: by}, true); err != nil {
+				return 0, r.playerError("queue "+what, err)
+			}
+		}
+		return 0, ""
+	}
+	pos := 0
+	for i, t := range tracks {
+		p, err := r.o.Player.Enqueue(id, instance.QueueItem{Track: t, Adder: by}, false)
+		if err != nil {
+			return 0, r.playerError("queue "+what, err)
+		}
+		if i == 0 {
+			pos = p
+		}
+	}
+	return pos, ""
 }
 
 // sentence writes err's text as a sentence.

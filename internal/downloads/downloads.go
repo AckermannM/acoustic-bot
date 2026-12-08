@@ -1,0 +1,535 @@
+// Package downloads saves links to the Library with yt-dlp (PRD 4.5): one
+// link becomes a Track, a playlist link a Library Playlist of its items,
+// and the Stream that plays a Track made from the audio the Stream cache
+// already holds. Everything yt-dlp does goes through the Egress picked for
+// whoever asked (PRD 3.2). A link already in the Library, by its source
+// URL, isn't downloaded again.
+package downloads
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/AckermannM/acoustic-bot/internal/activity"
+	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/blob"
+	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/streams"
+	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
+)
+
+// Why a link isn't saved. Their texts are fit to show whoever asked.
+var (
+	ErrLive        = errors.New("a live stream can't be saved to the Library: play it as a Stream instead")
+	ErrNotAStream  = errors.New("what plays isn't a Stream from a link")
+	ErrNotFromLink = errors.New("that Playlist wasn't downloaded from a link, so there is nothing to refresh it from")
+	ErrNotAudio    = errors.New("that link has no audio acoustic-bot can read")
+	ErrNoneSaved   = errors.New("none of that playlist's items could be downloaded")
+)
+
+// Store is what a Downloader needs from the database; *store.Store is one.
+type Store interface {
+	User(ctx context.Context, id int64) (store.User, error)
+	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
+	TrackBySourceURL(ctx context.Context, link string) (store.Track, error)
+	TrackOnBlobIn(ctx context.Context, blob string, folder int64) (store.Track, error)
+	FolderNamed(ctx context.Context, parent int64, name string) (store.Folder, error)
+	CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (store.Folder, error)
+	Playlist(ctx context.Context, id int64) (store.Playlist, error)
+	PlaylistBySourceURL(ctx context.Context, link string) (store.Playlist, error)
+	PlaylistTracks(ctx context.Context, id int64) ([]store.Track, error)
+	CreateLinkPlaylist(ctx context.Context, name, sourceURL string, trackIDs []int64, by int64, now time.Time) (store.Playlist, error)
+	AppendToPlaylist(ctx context.Context, id int64, trackIDs []int64) error
+	LinkPlaylistMax(ctx context.Context) (int, error)
+	activity.Recorder
+}
+
+// Options configures a Downloader.
+type Options struct {
+	Store Store
+	// Blobs is the Library's blob store.
+	Blobs *blob.Store
+	// Probe reads a downloaded file's tags and length; audio.Probe in
+	// production.
+	Probe  func(ctx context.Context, path string) (audio.Info, error)
+	Router streams.Router
+	YTDLP  streams.YTDLP
+	// Cached returns the Stream cache's file with a link's audio, if it
+	// has one; (*streams.Streamer).Cached in production.
+	Cached func(link string) (string, bool)
+	// Dir is where downloads land before they go into the blob store.
+	Dir string
+	// Now is the clock; time.Now if nil.
+	Now func() time.Time
+	Log *slog.Logger
+}
+
+// Downloader saves links to the Library.
+type Downloader struct {
+	o Options
+}
+
+// New returns a Downloader.
+func New(o Options) *Downloader {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	return &Downloader{o: o}
+}
+
+// Result is what a download or refresh brought.
+type Result struct {
+	// Tracks are the link's Tracks in order, to play: the one Track, or
+	// the Playlist's. A refresh gives those it added to the Playlist.
+	Tracks []store.Track
+	// Playlist is the Library Playlist of a playlist link, nil for one
+	// video.
+	Playlist *store.Playlist
+	// Added is how many of the Tracks are new to the Library.
+	Added int
+	// Failed is how many of a playlist's items couldn't be downloaded.
+	Failed int
+}
+
+// Download saves what link holds to the Library for user, who must be a
+// User: one Track, at the top of the Library; or for a playlist link its
+// items up to the Host's cap, into a folder named after it, and a Library
+// Playlist that keeps the link. A link already in the Library is not
+// downloaded again; a playlist link already in it is refreshed.
+func (d *Downloader) Download(ctx context.Context, link string, user int64) (Result, error) {
+	if !webLink(link) {
+		return Result{}, streams.ErrNotALink
+	}
+	if user == 0 {
+		return Result{}, egress.ErrNotAUser
+	}
+	if res, ok, err := d.known(ctx, link, user); ok || err != nil {
+		return res, err
+	}
+	rt, err := d.o.Router.Route(ctx, egress.Job{User: user, URL: link})
+	if err != nil {
+		return Result{}, err
+	}
+	info, err := d.o.YTDLP.Info(ctx, link, rt.Proxy())
+	rt.Done(context.WithoutCancel(ctx))
+	if err != nil {
+		return Result{}, err
+	}
+	source := info.Link()
+	if source == "" {
+		source = link
+	}
+	if source != link {
+		if res, ok, err := d.known(ctx, source, user); ok || err != nil {
+			return res, err
+		}
+	}
+	if info.IsPlaylist() {
+		return d.playlist(ctx, info, source, user)
+	}
+	switch {
+	case info.Upcoming():
+		return Result{}, streams.ErrNotStarted
+	case info.Live():
+		return Result{}, ErrLive
+	}
+	t, added, err := d.download(ctx, source, meta(info), 0, egress.Job{User: user}, user)
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Tracks: []store.Track{t}}
+	if added {
+		res.Added = 1
+	}
+	return res, nil
+}
+
+// known returns what the Library holds from link already, if it does: its
+// Track, or its Playlist refreshed for user.
+func (d *Downloader) known(ctx context.Context, link string, user int64) (Result, bool, error) {
+	t, err := d.o.Store.TrackBySourceURL(ctx, link)
+	if err == nil {
+		return Result{Tracks: []store.Track{t}}, true, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return Result{}, false, err
+	}
+	p, err := d.o.Store.PlaylistBySourceURL(ctx, link)
+	if errors.Is(err, store.ErrNotFound) {
+		return Result{}, false, nil
+	}
+	if err != nil {
+		return Result{}, false, err
+	}
+	res, err := d.refresh(ctx, p, user)
+	if err != nil {
+		return Result{}, true, err
+	}
+	if res.Tracks, err = d.o.Store.PlaylistTracks(ctx, p.ID); err != nil {
+		return Result{}, true, err
+	}
+	return res, true, nil
+}
+
+// playlist saves a playlist link's items and makes them a Playlist.
+func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source string, user int64) (Result, error) {
+	name := clean(info.Title)
+	if name == "" {
+		name = "Untitled playlist"
+	}
+	folder, err := d.folder(ctx, name, user)
+	if err != nil {
+		return Result{}, err
+	}
+	entries, err := d.entries(ctx, info)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(entries) == 0 {
+		return Result{}, streams.ErrEmptyPlaylist
+	}
+	res := d.items(ctx, entries, folder, egress.Job{User: user}, user)
+	if len(res.Tracks) == 0 {
+		return Result{}, ErrNoneSaved
+	}
+	ids := make([]int64, len(res.Tracks))
+	for i, t := range res.Tracks {
+		ids[i] = t.ID
+	}
+	p, err := d.o.Store.CreateLinkPlaylist(ctx, name, source, ids, user, d.o.Now())
+	if err != nil {
+		return Result{}, err
+	}
+	d.record(ctx, user, activity.PlaylistCreated, p.Name)
+	res.Playlist = &p
+	return res, nil
+}
+
+// entries returns a playlist's items that can be saved, up to the Host's
+// cap.
+func (d *Downloader) entries(ctx context.Context, info ytdlp.Info) ([]ytdlp.Info, error) {
+	limit, err := d.o.Store.LinkPlaylistMax(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []ytdlp.Info
+	for _, e := range info.Entries {
+		if len(out) == limit {
+			break
+		}
+		if e.Link() == "" || e.Upcoming() || e.Live() {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// items saves a playlist's entries into folder, one job each, and skips
+// those that fail.
+func (d *Downloader) items(ctx context.Context, entries []ytdlp.Info, folder int64, job egress.Job, by int64) Result {
+	var res Result
+	for _, e := range entries {
+		if ctx.Err() != nil {
+			res.Failed++
+			continue
+		}
+		link := e.Link()
+		t, err := d.o.Store.TrackBySourceURL(ctx, link)
+		if err == nil {
+			res.Tracks = append(res.Tracks, t)
+			continue
+		}
+		var added bool
+		if errors.Is(err, store.ErrNotFound) {
+			t, added, err = d.download(ctx, link, meta(e), folder, job, by)
+		}
+		if err != nil {
+			d.o.Log.Info("a playlist item wasn't downloaded", "url", link, "err", err)
+			res.Failed++
+			continue
+		}
+		res.Tracks = append(res.Tracks, t)
+		if added {
+			res.Added++
+		}
+	}
+	return res
+}
+
+// Refresh fetches the items of the Playlist's link that it doesn't hold
+// yet, up to the Host's cap, and adds them to its end. It goes through
+// user's Egress or, for a refresh nobody asked for (user 0), that of
+// whoever downloaded the Playlist. There is no automatic refresh.
+func (d *Downloader) Refresh(ctx context.Context, id, user int64) (Result, error) {
+	p, err := d.o.Store.Playlist(ctx, id)
+	if err != nil {
+		return Result{}, err
+	}
+	return d.refresh(ctx, p, user)
+}
+
+func (d *Downloader) refresh(ctx context.Context, p store.Playlist, user int64) (Result, error) {
+	if p.SourceURL == "" {
+		return Result{}, ErrNotFromLink
+	}
+	job, by := egress.Job{User: user}, user
+	if user == 0 {
+		job, by = egress.Job{Origin: p.CreatedBy}, p.CreatedBy
+	}
+	rt, err := d.o.Router.Route(ctx, egress.Job{User: job.User, Origin: job.Origin, URL: p.SourceURL})
+	if err != nil {
+		return Result{}, err
+	}
+	info, err := d.o.YTDLP.Info(ctx, p.SourceURL, rt.Proxy())
+	rt.Done(context.WithoutCancel(ctx))
+	if err != nil {
+		return Result{}, err
+	}
+	entries, err := d.entries(ctx, info)
+	if err != nil {
+		return Result{}, err
+	}
+	have, err := d.o.Store.PlaylistTracks(ctx, p.ID)
+	if err != nil {
+		return Result{}, err
+	}
+	in := map[string]bool{}
+	for _, t := range have {
+		in[t.SourceURL] = true
+	}
+	var fresh []ytdlp.Info
+	for _, e := range entries {
+		if !in[e.Link()] {
+			in[e.Link()] = true
+			fresh = append(fresh, e)
+		}
+	}
+	res := Result{Playlist: &p}
+	if len(fresh) == 0 {
+		return res, nil
+	}
+	folder, err := d.folder(ctx, p.Name, by)
+	if err != nil {
+		return Result{}, err
+	}
+	res = d.items(ctx, fresh, folder, job, by)
+	if len(res.Tracks) > 0 {
+		ids := make([]int64, len(res.Tracks))
+		for i, t := range res.Tracks {
+			ids[i] = t.ID
+		}
+		if err := d.o.Store.AppendToPlaylist(ctx, p.ID, ids); err != nil {
+			return Result{}, err
+		}
+		d.record(ctx, by, activity.PlaylistEdited, p.Name)
+	}
+	if p, err = d.o.Store.Playlist(ctx, p.ID); err != nil {
+		return Result{}, err
+	}
+	res.Playlist = &p
+	return res, nil
+}
+
+// SaveStream saves the Stream t, which plays now, to the Library for
+// user, from the audio the Stream cache holds, without downloading it
+// again; only if the cache no longer has it is it downloaded, through
+// user's Egress. It returns the Track, and whether it is new: a Stream
+// whose link is in the Library already gives that Track.
+func (d *Downloader) SaveStream(ctx context.Context, t instance.Track, user int64) (store.Track, bool, error) {
+	switch {
+	case !t.Stream:
+		return store.Track{}, false, ErrNotAStream
+	case t.Live:
+		return store.Track{}, false, ErrLive
+	case user == 0:
+		return store.Track{}, false, egress.ErrNotAUser
+	}
+	if tr, err := d.o.Store.TrackBySourceURL(ctx, t.URL); err == nil {
+		return tr, false, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return store.Track{}, false, err
+	}
+	m := store.TrackMeta{Title: clean(t.Title), Artist: clean(t.Artist), Duration: t.Duration}
+	if path, ok := d.o.Cached(t.URL); ok {
+		m.SourceURL = t.URL
+		return d.add(ctx, path, m, 0, user)
+	}
+	return d.download(ctx, t.URL, m, 0, egress.Job{User: user}, user)
+}
+
+// meta is the metadata yt-dlp gives an item.
+func meta(info ytdlp.Info) store.TrackMeta {
+	return store.TrackMeta{Title: clean(info.Title), Artist: clean(info.Artist()), Duration: info.Duration()}
+}
+
+// download downloads link's audio through a Route for job and adds it to
+// folder as a Track with metadata m, added by by.
+func (d *Downloader) download(ctx context.Context, link string, m store.TrackMeta, folder int64, job egress.Job, by int64) (store.Track, bool, error) {
+	job.URL = link
+	rt, err := d.o.Router.Route(ctx, job)
+	if err != nil {
+		return store.Track{}, false, err
+	}
+	defer rt.Done(context.WithoutCancel(ctx))
+	if err := os.MkdirAll(d.o.Dir, 0o700); err != nil {
+		return store.Track{}, false, err
+	}
+	f, err := os.CreateTemp(d.o.Dir, "download-")
+	if err != nil {
+		return store.Track{}, false, err
+	}
+	tmp := f.Name()
+	f.Close()
+	defer os.Remove(tmp)
+	if err := d.o.YTDLP.Download(ctx, link, rt.Proxy(), tmp); err != nil {
+		return store.Track{}, false, err
+	}
+	m.SourceURL = link
+	return d.add(ctx, tmp, m, folder, by)
+}
+
+// add puts the audio file at path into the blob store, as a copy, and adds
+// a Track on it to folder, unless one from the same link or, in that
+// folder, on the same blob is there already. The file's tags fill in
+// what m lacks.
+func (d *Downloader) add(ctx context.Context, path string, m store.TrackMeta, folder, by int64) (store.Track, bool, error) {
+	info, err := d.o.Probe(ctx, path)
+	if errors.Is(err, audio.ErrNotAudio) {
+		return store.Track{}, false, ErrNotAudio
+	}
+	if err != nil {
+		return store.Track{}, false, fmt.Errorf("probe the download: %w", err)
+	}
+	if m.Title == "" {
+		m.Title = clean(info.Title)
+	}
+	if m.Title == "" {
+		m.Title = m.SourceURL
+	}
+	if m.Artist == "" {
+		m.Artist = clean(info.Artist)
+	}
+	m.Album = clean(info.Album)
+	if info.Duration > 0 {
+		m.Duration = info.Duration
+	}
+	m.HasCover = info.HasCover
+	f, err := os.Open(path)
+	if err != nil {
+		return store.Track{}, false, err
+	}
+	staged, err := d.o.Blobs.Stage(f)
+	f.Close()
+	if err != nil {
+		return store.Track{}, false, err
+	}
+	d.o.Blobs.Lock()
+	t, added, err := d.commit(ctx, staged, m, folder, by)
+	d.o.Blobs.Unlock()
+	if err != nil {
+		return store.Track{}, false, err
+	}
+	if added {
+		d.record(ctx, by, activity.TrackAdded, instance.NewTrack(t, "").Name())
+	}
+	return t, added, nil
+}
+
+// commit adds the Track on staged, with the blob store locked.
+func (d *Downloader) commit(ctx context.Context, staged *blob.Staged, m store.TrackMeta, folder, by int64) (store.Track, bool, error) {
+	// A download of the same link may have finished meanwhile.
+	t, err := d.o.Store.TrackBySourceURL(ctx, m.SourceURL)
+	if err == nil {
+		staged.Discard()
+		return t, false, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		staged.Discard()
+		return store.Track{}, false, err
+	}
+	t, err = d.o.Store.TrackOnBlobIn(ctx, staged.Hash, folder)
+	if err == nil {
+		staged.Discard()
+		return t, false, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		staged.Discard()
+		return store.Track{}, false, err
+	}
+	if err := staged.Commit(); err != nil {
+		staged.Discard()
+		return store.Track{}, false, err
+	}
+	t, err = d.o.Store.CreateTrack(ctx, staged.Hash, folder, m, by, d.o.Now())
+	if err != nil {
+		return store.Track{}, false, err
+	}
+	return t, true, nil
+}
+
+// folder returns the folder named name at the top of the Library,
+// creating it for by if need be.
+func (d *Downloader) folder(ctx context.Context, name string, by int64) (int64, error) {
+	f, err := d.o.Store.FolderNamed(ctx, 0, name)
+	if err == nil {
+		return f.ID, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return 0, err
+	}
+	f, err = d.o.Store.CreateFolder(ctx, name, 0, by, d.o.Now())
+	if errors.Is(err, store.ErrFolderNameTaken) {
+		f, err = d.o.Store.FolderNamed(ctx, 0, name)
+	}
+	if err != nil {
+		return 0, err
+	}
+	d.record(ctx, by, activity.FolderCreated, f.Name)
+	return f.ID, nil
+}
+
+// record logs what by did in the activity log.
+func (d *Downloader) record(ctx context.Context, by int64, action activity.Action, subject string) {
+	e := activity.Entry{At: d.o.Now(), UserID: by, Action: action, Subject: subject}
+	if by != 0 {
+		if u, err := d.o.Store.User(ctx, by); err == nil {
+			e.Actor = u.Username
+		}
+	}
+	if err := d.o.Store.RecordActivity(context.WithoutCancel(ctx), e); err != nil {
+		d.o.Log.Error("record activity", "action", action, "user_id", by, "err", err)
+	}
+}
+
+// maxTagRunes bounds a title, artist, album or folder name from a link.
+const maxTagRunes = 255
+
+// clean cleans up a piece of metadata from a link: valid UTF-8, trimmed
+// and not overly long.
+func clean(s string) string {
+	s = strings.TrimSpace(strings.ToValidUTF8(s, "�"))
+	if utf8.RuneCountInString(s) > maxTagRunes {
+		s = string([]rune(s)[:maxTagRunes])
+	}
+	return s
+}
+
+// webLink reports whether link is an http or https link: yt-dlp is never
+// handed a file, or one of its search prefixes.
+func webLink(link string) bool {
+	u, err := url.Parse(link)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+}

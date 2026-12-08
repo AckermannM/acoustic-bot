@@ -48,7 +48,9 @@ All state lives on the one data volume mounted at `/data`:
 
 - `acoustic-bot.db`, an SQLite database in WAL mode, plus its `-wal` and `-shm` files. Migrations run on every start, and acoustic-bot refuses to start on a database written by a newer release. To roll back, restore a backup.
 - `blobs/`, the Library's audio: opaque files named by the SHA-256 of their content, with no extension, titles or folders ([ADR-0002](adr/0002-third-party-terms-stance.md)). Titles and every other piece of metadata are in the database, so back up both together.
-- `staging/`, uploads in progress. acoustic-bot empties it on start; it needn't be backed up.
+- `staging/`, uploads in progress, and `downloads/`, links being saved to the Library. acoustic-bot empties both on start; they needn't be backed up.
+- `stream-cache/`, the audio of links played as Streams, kept a while outside the Library. It needn't be backed up.
+- `cookies/`, the YouTube cookies an Owner may set (below), if any. They are kept out of the database so that its backups and exports never hold them.
 
 Back up the whole volume, either with the container stopped or after `sqlite3 /data/acoustic-bot.db ".backup /backup/acoustic-bot.db"`. Only one acoustic-bot may use a volume at a time.
 
@@ -128,6 +130,10 @@ Owners set it under *Administration → Host settings → yt-dlp updates*, which
 
 - **Channel:** `stable` by default; `nightly` gets fixes sooner but is less tested.
 - **Check through:** the Egress the check runs through. On a Host with no Egress paired it runs direct. With Egresses paired but none picked, or with the picked one offline or paused, the update is skipped and shown as *not tested*, and is tried again an hour later.
+
+## YouTube cookies
+
+yt-dlp can send YouTube cookies with every download, which gets past some of YouTube's checks. They are optional and off by default. Owners paste them, in the Netscape `cookies.txt` format, under *Administration → Host settings → YouTube cookies*; once saved they are never shown again, only replaced or removed. **Use a throwaway account only: it can be banned.** acoustic-bot never asks for anyone's own Google login. How to export cookies, and about PO tokens, is in yt-dlp's wiki: [passing cookies](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp), [exporting YouTube cookies](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) and [the PO token guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide).
 
 ## Third-party terms
 

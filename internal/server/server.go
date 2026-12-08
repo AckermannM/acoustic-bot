@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
@@ -139,6 +138,8 @@ type Store interface {
 	SetActivityRetention(ctx context.Context, days int) error
 	StreamCacheLimits(ctx context.Context) (store.StreamCacheLimits, error)
 	SetStreamCacheLimits(ctx context.Context, l store.StreamCacheLimits) error
+	LinkPlaylistMax(ctx context.Context) (int, error)
+	SetLinkPlaylistMax(ctx context.Context, n int) error
 	PruneActivity(ctx context.Context, now time.Time) error
 
 	CreateEgressPairing(ctx context.Context, userID int64, name string, now time.Time) (string, time.Time, error)
@@ -180,6 +181,12 @@ type Options struct {
 	// Links turns links into Streams for the web UI's Play; nil means the
 	// Host plays no links.
 	Links Links
+	// Downloads saves links to the Library for the web UI's Play & save,
+	// save to Library and refresh; nil means the Host saves no links.
+	Downloads Downloads
+	// Cookies keeps the YouTube cookies Owners may give yt-dlp; nil means
+	// the Host keeps none.
+	Cookies CookieJar
 	// UI holds the built web UI, with index.html at its root.
 	UI fs.FS
 	// Version is the running release.
@@ -221,9 +228,6 @@ func newHandler(o Options, extra ...route) http.Handler {
 // api holds the /api/v1 endpoints.
 type api struct {
 	o Options
-	// blobMu keeps a delete from removing a blob that an upload is
-	// about to give a new Track.
-	blobMu sync.Mutex
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
@@ -268,6 +272,9 @@ func (a *api) routes() []route {
 		// Playing a link starts playback, which needs control; going
 		// through an Egress needs Stream from links.
 		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl), a.streamLink},
+		// Play & save starts playback too.
+		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl), a.downloadLink},
+		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary), a.saveNowPlaying},
 		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
 		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.enqueue},
@@ -298,6 +305,7 @@ func (a *api) routes() []route {
 		{"GET /api/v1/playlists/{id}", requires(access.LibraryView), a.getPlaylist},
 		{"PATCH /api/v1/playlists/{id}", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.editPlaylist},
 		{"POST /api/v1/playlists/{id}/tracks", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.addToPlaylist},
+		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary), a.refreshPlaylist},
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
 
 		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
@@ -308,6 +316,11 @@ func (a *api) routes() []route {
 		{"PUT /api/v1/settings/stream-cache", requires(access.EditHostSettings), a.putStreamCache},
 		{"GET /api/v1/settings/ytdlp", ownerOnly, a.getYtDlp},
 		{"PUT /api/v1/settings/ytdlp", ownerOnly, a.putYtDlp},
+		{"GET /api/v1/settings/ytdlp/cookies", ownerOnly, a.getCookies},
+		{"PUT /api/v1/settings/ytdlp/cookies", ownerOnly, a.putCookies},
+		{"DELETE /api/v1/settings/ytdlp/cookies", ownerOnly, a.deleteCookies},
+		{"GET /api/v1/settings/links", requires(access.EditHostSettings), a.getLinkSettings},
+		{"PUT /api/v1/settings/links", requires(access.EditHostSettings), a.putLinkSettings},
 
 		{"GET /api/v1/permissions", signedIn, a.listPermissions},
 		{"GET /api/v1/users", requires(access.ManageUsers, access.ManageRoles), a.listUsers},

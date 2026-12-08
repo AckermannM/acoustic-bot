@@ -1,0 +1,184 @@
+package chat_test
+
+import (
+	"context"
+
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/chat"
+	"github.com/AckermannM/acoustic-bot/internal/downloads"
+	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/store"
+)
+
+// downloader is a fake chat.Downloads: "https://x/mix" is a playlist of
+// three saved as Playlist 9, "https://x/old" is in the Library already,
+// "https://x/none" is refused as no Egress would take it, and any other
+// link becomes a new Track named after it.
+type downloader struct {
+	mu    sync.Mutex
+	asked []int64
+}
+
+func (d *downloader) Download(_ context.Context, link string, user int64) (downloads.Result, error) {
+	d.mu.Lock()
+	d.asked = append(d.asked, user)
+	d.mu.Unlock()
+	blob := strings.Repeat("ab", 32)
+	switch link {
+	case "https://x/none":
+		return downloads.Result{}, egress.ErrNoEgress
+	case "https://x/old":
+		return downloads.Result{Tracks: []store.Track{{ID: 41, Blob: blob, TrackMeta: store.TrackMeta{Title: "Old", Artist: "Band"}}}}, nil
+	case "https://x/mix":
+		res := downloads.Result{Playlist: &store.Playlist{ID: 9, Name: "The Mix", Length: 3}, Added: 2, Failed: 1}
+		for i := range 3 {
+			res.Tracks = append(res.Tracks, store.Track{ID: int64(50 + i), Blob: blob, TrackMeta: store.TrackMeta{Title: fmt.Sprintf("Item %d", i)}})
+		}
+		return res, nil
+	}
+	title := strings.TrimPrefix(link, "https://x/")
+	return downloads.Result{Tracks: []store.Track{{ID: 42, Blob: blob, TrackMeta: store.TrackMeta{Title: title}}}, Added: 1}, nil
+}
+
+// newDownloadBot returns a bot with the download commands, on which the
+// User bob, linked to bobTS, holds perms Host-wide.
+func newDownloadBot(t *testing.T, perms ...access.Permission) (*bot, *player, *downloader) {
+	t.Helper()
+	b, p := newDJ(t)
+	ctx := t.Context()
+	bob, err := b.db.CreateUser(ctx, "bob", "h", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.db.LinkVoiceIdentity(ctx, bob.ID, bobTS.UID, now); err != nil {
+		t.Fatal(err)
+	}
+	role, err := b.db.CreateRole(ctx, "Bob's", perms, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.db.CreateGrant(ctx, access.Grant{Role: role.ID, Subject: access.Subject{Kind: access.SubjectUser, User: bob.ID}}, now); err != nil {
+		t.Fatal(err)
+	}
+	d := &downloader{}
+	b.r = chat.New(chat.Options{
+		Store:     b.db,
+		SourceURL: sourceURL,
+		Player:    p,
+		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
+		Downloads: d,
+		LinkWait:  time.Second,
+	})
+	return b, p, d
+}
+
+var downloadPerms = []access.Permission{access.DownloadToLibrary, access.PlaybackControl}
+
+func TestYTSavesALinkToTheLibraryAndPlaysItNow(t *testing.T) {
+	for _, cmd := range []string{"!yt", "!ytdl"} {
+		b, p, d := newDownloadBot(t, downloadPerms...)
+		got := b.say(bobTS, cmd+" https://x/song")
+		if p.playing == nil || p.playing.ID != 42 || p.playing.Stream || p.playing.Path != "/blobs/"+strings.Repeat("ab", 32) {
+			t.Fatalf("%s: playing %+v, want the Library Track", cmd, p.playing)
+		}
+		if !strings.Contains(got, "Saved song to the Library") || !strings.Contains(got, "playing it now") {
+			t.Errorf("%s = %q", cmd, got)
+		}
+		if len(d.asked) != 1 || d.asked[0] == 0 || d.asked[0] == b.owner.ID {
+			t.Errorf("%s: asked for %v, want bob", cmd, d.asked)
+		}
+	}
+}
+
+func TestQYTSavesALinkAndQueuesIt(t *testing.T) {
+	for _, cmd := range []string{"!qyt", "!qytdl"} {
+		b, p, _ := newDownloadBot(t, downloadPerms...)
+		b.say(bobTS, "!q blue monday")
+		got := b.say(bobTS, cmd+" [URL]https://x/song[/URL]")
+		if p.playing.Title != "Blue Monday" || len(p.queue) != 1 || p.queue[0].Track.ID != 42 || p.queue[0].By != "bob" {
+			t.Fatalf("%s: playing %+v, queue %+v; want the Track queued as bob's", cmd, p.playing, p.queue)
+		}
+		if !strings.Contains(got, "position 1") {
+			t.Errorf("%s = %q, want its position", cmd, got)
+		}
+	}
+}
+
+func TestYTWithALinkInTheLibrarySaysSoAndPlaysThatTrack(t *testing.T) {
+	b, p, _ := newDownloadBot(t, downloadPerms...)
+	got := b.say(bobTS, "!yt https://x/old")
+	if p.playing == nil || p.playing.ID != 41 {
+		t.Fatalf("playing %+v, want the Track already there", p.playing)
+	}
+	if !strings.Contains(got, "Band – Old is in the Library already") {
+		t.Errorf("!yt = %q", got)
+	}
+}
+
+func TestYTWithAPlaylistSavesItAndPlaysItsItems(t *testing.T) {
+	b, p, _ := newDownloadBot(t, downloadPerms...)
+	b.say(bobTS, "!q blue monday")
+	b.say(bobTS, "!q ceremony")
+	got := b.say(bobTS, "!yt https://x/mix")
+	if p.playing.Title != "Item 0" {
+		t.Fatalf("playing %+v, want the first item", p.playing)
+	}
+	var titles []string
+	for _, it := range p.queue {
+		titles = append(titles, it.Track.Title)
+	}
+	if strings.Join(titles, ",") != "Item 1,Item 2,Ceremony" {
+		t.Errorf("queue = %v, want the playlist's items next", titles)
+	}
+	for _, want := range []string{"Playlist The Mix", "2 new", "1 item couldn't be downloaded", "2 more"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("!yt = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestDownloadCommandsNeedDownloadToLibraryAndControl(t *testing.T) {
+	for _, perms := range [][]access.Permission{{access.DownloadToLibrary}, {access.PlaybackControl}, {access.StreamFromLinks, access.PlaybackControl}} {
+		b, p, d := newDownloadBot(t, perms...)
+		for _, cmd := range []string{"!yt https://x/song", "!qyt https://x/song", "!ytdl https://x/song", "!qytdl https://x/song"} {
+			if got := b.say(bobTS, cmd); !strings.Contains(got, "may not use") {
+				t.Errorf("with %v, %s = %q, want a refusal", perms, cmd, got)
+			}
+		}
+		if p.playing != nil || len(d.asked) != 0 {
+			t.Errorf("with %v, playing %+v after %d downloads", perms, p.playing, len(d.asked))
+		}
+		if help := b.say(bobTS, "!help"); strings.Contains(help, "!yt ") || strings.Contains(help, "!qyt ") {
+			t.Errorf("with %v, !help lists the download commands: %q", perms, help)
+		}
+	}
+	b, _, _ := newDownloadBot(t, downloadPerms...)
+	if help := b.say(bobTS, "!help"); !strings.Contains(help, "!yt") || !strings.Contains(help, "!qyt") {
+		t.Errorf("!help = %q, want the download commands", help)
+	}
+}
+
+func TestGuestsCantDownloadLinks(t *testing.T) {
+	b, p, d := newDownloadBot(t, downloadPerms...)
+	// The Owner's grants don't reach a stranger; a Guest has neither
+	// Permission and never reaches the Downloader.
+	if got := b.say(stranger, "!yt https://x/song"); p.playing != nil || len(d.asked) != 0 {
+		t.Errorf("a Guest's !yt = %q, playing %+v", got, p.playing)
+	}
+}
+
+func TestARefusedDownloadSaysWhy(t *testing.T) {
+	b, p, _ := newDownloadBot(t, downloadPerms...)
+	if got := b.say(bobTS, "!yt https://x/none"); !strings.Contains(got, "no egress available to you") || p.playing != nil {
+		t.Errorf("!yt = %q, playing %+v", got, p.playing)
+	}
+	if got := b.say(bobTS, "!yt"); !strings.Contains(got, "!yt <link>") {
+		t.Errorf("!yt alone = %q, want how to use it", got)
+	}
+}
