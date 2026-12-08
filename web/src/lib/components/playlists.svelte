@@ -10,6 +10,7 @@
   import XIcon from "@lucide/svelte/icons/x";
   import { toast } from "svelte-sonner";
   import { formatTime } from "$lib/utils";
+  import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
@@ -112,7 +113,12 @@
   }
 
   async function remove(p: Playlist) {
-    if (!window.confirm(`Delete the Playlist "${p.name}"? Its Tracks stay in the Library.`)) return;
+    const yes = await confirmDialog?.ask({
+      title: `Delete the Playlist "${p.name}"?`,
+      description: "Its Tracks stay in the Library.",
+      action: "Delete",
+    });
+    if (!yes) return;
     await change(() => deletePlaylist(p.id), "Playlist deleted");
   }
 
@@ -154,6 +160,8 @@
 
   const trackName = (t: Track) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
   const count = (n: number) => (n === 1 ? "1 Track" : `${n} Tracks`);
+
+  let confirmDialog = $state<ConfirmDialog>();
 </script>
 
 <section class="grid gap-4">
@@ -302,3 +310,5 @@
     {/if}
   </Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog bind:this={confirmDialog} />

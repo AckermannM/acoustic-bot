@@ -1,6 +1,7 @@
 <script lang="ts">
   // The signed-in User's own Voice identities: the ones the bot
   // recognises them by in chat, and a code to link another.
+  import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import {
@@ -36,7 +37,12 @@
   }
 
   async function unlink(v: VoiceIdentity) {
-    if (!window.confirm(`Unlink ${v.uid}? The bot stops recognising you from it.`)) return;
+    const yes = await confirmDialog?.ask({
+      title: `Unlink ${v.uid}?`,
+      description: "The bot stops recognising you from it.",
+      action: "Unlink",
+    });
+    if (!yes) return;
     error = null;
     try {
       await unlinkOwnVoiceIdentity(v.id);
@@ -71,6 +77,8 @@
 
   const expires = (c: LinkCode) =>
     new Date(c.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  let confirmDialog = $state<ConfirmDialog>();
 </script>
 
 <section class="grid gap-4">
@@ -118,3 +126,5 @@
     </Card.Content>
   </Card.Root>
 </section>
+
+<ConfirmDialog bind:this={confirmDialog} />
