@@ -218,10 +218,12 @@
           isn't shown again.
         </Card.Description>
       </Card.Header>
-      <Card.Content class="flex flex-wrap gap-2">
-        <Input readonly class="min-w-64 flex-1 font-mono text-xs" value={issued.url} aria-label={issued.what} />
-        <Button size="sm" variant="secondary" onclick={() => issued && copy(issued.url)}>Copy</Button>
-        <Button size="sm" variant="ghost" onclick={() => (issued = null)}>Done</Button>
+      <Card.Content>
+        <div class="flex flex-wrap items-center gap-2">
+          <Input readonly class="w-auto min-w-64 flex-1 font-mono text-xs" value={issued.url} aria-label={issued.what} />
+          <Button size="sm" variant="secondary" onclick={() => issued && copy(issued.url)}>Copy</Button>
+          <Button size="sm" variant="ghost" onclick={() => (issued = null)}>Done</Button>
+        </div>
       </Card.Content>
     </Card.Root>
   {/if}

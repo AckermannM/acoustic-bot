@@ -53,7 +53,7 @@
 
 <Card.Root class="mx-auto w-full max-w-sm">
   <Card.Header>
-    <Card.Title>{setup ? "Set up this Host" : "Sign in"}</Card.Title>
+    <Card.Title>{setup ? "Set up this Host" : forgot ? "Reset your password" : "Sign in"}</Card.Title>
     {#if setup}
       <Card.Description>
         This Host has no Users yet. You become its Owner and can do everything.
