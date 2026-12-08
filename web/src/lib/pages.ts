@@ -1,6 +1,7 @@
 // The pages of the web UI, as the sidebar lists them and the breadcrumbs
 // name them.
 import DiscIcon from "@lucide/svelte/icons/disc-3";
+import FileInputIcon from "@lucide/svelte/icons/file-input";
 import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
 import LibraryIcon from "@lucide/svelte/icons/library";
 import ListOrderedIcon from "@lucide/svelte/icons/list-ordered";
@@ -8,8 +9,18 @@ import ListMusicIcon from "@lucide/svelte/icons/list-music";
 import ShieldIcon from "@lucide/svelte/icons/shield";
 import UserIcon from "@lucide/svelte/icons/user";
 import UsersIcon from "@lucide/svelte/icons/users";
+import type { Session } from "./api";
 
-export type Page = "instance" | "queue" | "library" | "playlists" | "users" | "roles" | "account" | "voice";
+export type Page =
+  | "instance"
+  | "queue"
+  | "library"
+  | "playlists"
+  | "users"
+  | "roles"
+  | "import"
+  | "account"
+  | "voice";
 
 export type PageInfo = {
   page: Page;
@@ -19,6 +30,8 @@ export type PageInfo = {
   icon: typeof DiscIcon;
   /** The Host-wide Permission it needs, if any. */
   needs?: string;
+  /** Whether only Owners may open it, whatever their Permissions. */
+  ownersOnly?: boolean;
 };
 
 export const pages: PageInfo[] = [
@@ -28,6 +41,7 @@ export const pages: PageInfo[] = [
   { page: "playlists", title: "Playlists", section: "Music", icon: ListMusicIcon, needs: "library.view" },
   { page: "users", title: "Users", section: "Administration", icon: UsersIcon, needs: "users.manage" },
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
+  { page: "import", title: "SinusBot import", section: "Administration", icon: FileInputIcon, ownersOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },
   { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },
 ];
@@ -36,3 +50,10 @@ export const pages: PageInfo[] = [
 export const profilePages = pages.filter((p) => p.section === "Profile");
 
 export const pageInfo = (p: Page) => pages.find((x) => x.page === p) ?? pages[0];
+
+/** Whether the signed-in User may open page p. */
+export function mayOpen(s: Session, p: Page): boolean {
+  const info = pageInfo(p);
+  if (info.ownersOnly) return s.user.owner;
+  return !info.needs || s.permissions.includes(info.needs);
+}

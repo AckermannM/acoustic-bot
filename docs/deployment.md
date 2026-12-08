@@ -43,7 +43,7 @@ Back up the whole volume, either with the container stopped or after `sqlite3 /d
 
 ## Moving from SinusBot
 
-acoustic-bot can import a SinusBot Library (Tracks, folders, URL entries and Playlists) from a **copy** of SinusBot's data directory. It never writes to that copy, and it reads only SinusBot's SQLite backend.
+acoustic-bot can import a SinusBot Library (Tracks and folders; URL entries and Playlists follow) from a **copy** of SinusBot's data directory. It never writes to that copy, and it reads only SinusBot's SQLite backend.
 
 ### Make a copy
 
@@ -70,6 +70,29 @@ docker compose run --rm -v /srv/sinusbot-copy:/sinusbot:ro acoustic-bot \
 ```
 
 It prints the backend, the database's `user_version`, every table with its row count, and any drift from the observed schema: missing or extra tables and columns, changed column types, another `user_version`, rows in the legacy `files` table, or database settings in `config.ini` that suggest a MySQL backend. It exits with status 1 when it found drift. If it reports drift, please open an issue with its output before importing.
+
+### Import
+
+Set up the Host's first Owner in the web UI first: everything the import adds belongs to the Owner who runs it. Then stop the Host, import, and start it again (the running Host would not see the new Tracks in search until it restarts):
+
+```sh
+docker compose stop acoustic-bot
+docker compose run --rm -v /srv/sinusbot-copy:/sinusbot:ro acoustic-bot \
+  import sinusbot --data /sinusbot/data --config /sinusbot/config.ini --dry-run
+docker compose run --rm -v /srv/sinusbot-copy:/sinusbot:ro acoustic-bot \
+  import sinusbot --data /sinusbot/data --config /sinusbot/config.ini
+docker compose start acoustic-bot
+```
+
+- `--dry-run` reports everything the import would do and changes nothing.
+- `--owner <username>` names the Owner who imports, if the Host has several.
+- It imports the folders and Tracks. Each field of a Track's metadata comes from SinusBot's database when it has a value there, else from the file's own tags (this recovers the tags of Ogg Vorbis and Opus files, which SinusBot never read). Play counts carry over. Two SinusBot Tracks on the same file stay two Tracks sharing one stored file.
+- Every file is re-hashed: a file whose SHA-256 isn't its name in SinusBot's `store/` is reported and its Track skipped.
+- URL entries, Playlists, SFX Tracks and the external music folder aren't imported yet; the report lists them as skipped.
+
+**Re-run it right before you switch over** to catch up with what was added to SinusBot meanwhile. A re-run adds what is new and updates what changed in SinusBot, unless someone edited it in acoustic-bot since the last import. It never deletes anything, and it doesn't bring back what was deleted in acoustic-bot.
+
+Every run, dry runs included, prints a summary and saves a full report as Markdown and JSON in `import-reports/` on the data volume. Owners can see the last one in the web UI under *Administration → SinusBot import*.
 
 ### The new bot has a new TeamSpeak identity
 

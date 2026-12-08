@@ -124,6 +124,9 @@ type Options struct {
 	Version string
 	// SourceURL is the source-code link (AGPL-3.0 §13).
 	SourceURL string
+	// ImportReports is the directory the SinusBot importer saves its
+	// reports in; empty means there are none.
+	ImportReports string
 }
 
 // New returns the root handler.
@@ -228,6 +231,8 @@ func (a *api) routes() []route {
 		{"GET /api/v1/grants", requires(access.ManageRoles), a.listGrants},
 		{"POST /api/v1/grants", requires(access.ManageRoles), a.createGrant},
 		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
+
+		{"GET /api/v1/imports/sinusbot/last", signedIn, a.lastImportReport},
 	}
 }
 

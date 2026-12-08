@@ -10,6 +10,7 @@
   import Roles from "$lib/components/roles.svelte";
   import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
+  import ImportReport from "$lib/components/import-report.svelte";
   import AppSidebar from "$lib/components/app-sidebar.svelte";
   import PlayerBar from "$lib/components/player-bar.svelte";
   import { Toaster } from "$lib/components/ui/sonner/index.js";
@@ -17,7 +18,7 @@
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import { Separator } from "$lib/components/ui/separator/index.js";
   import { Instances as InstanceStore } from "$lib/instances.svelte";
-  import { pageInfo, type Page } from "$lib/pages";
+  import { mayOpen, pageInfo, type Page } from "$lib/pages";
   import { Navigation, follow, pageView } from "$lib/navigation.svelte";
   import { defaultSort, type Sort } from "$lib/router";
   import { toast } from "svelte-sonner";
@@ -53,10 +54,6 @@
   const view = $derived(nav.route.view);
   /** The page shown; null for an unknown path. */
   const page = $derived<Page | null>(view.page === "notFound" ? null : view.page);
-  const may = (s: Session, p: Page) => {
-    const needs = pageInfo(p).needs;
-    return !needs || s.permissions.includes(needs);
-  };
   const info = $derived(page && pageInfo(page));
   const open = (p: Page) => nav.visit(pageView(p));
 
@@ -199,7 +196,7 @@
                 onclick={(e) => follow(e, () => open("library"))}>Go to the Library</a
               >
             </section>
-          {:else if !may(session, page)}
+          {:else if !mayOpen(session, page)}
             <p class="text-muted-foreground" role="status">
               You don't have the Permission to open {info.title}.
             </p>
@@ -207,6 +204,8 @@
             <Users {session} />
           {:else if view.page === "roles"}
             <Roles {session} onChanged={reloadSession} />
+          {:else if view.page === "import"}
+            <ImportReport />
           {:else if view.page === "account"}
             <Account {session} onSignOut={doSignOut} />
           {:else if view.page === "voice"}
