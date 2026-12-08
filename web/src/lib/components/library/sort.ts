@@ -1,10 +1,18 @@
 // The Library table's rows in order: folders above Tracks whatever the
 // sort, each sorted by the column picked, names in natural order ("Track 2"
 // before "Track 10"), ignoring case.
-import type { Subfolder, Track } from "$lib/api";
+import type { Folder, Track } from "$lib/api";
 import type { Sort, SortColumn } from "$lib/router";
 
-export type Row = { kind: "folder"; folder: Subfolder } | { kind: "track"; track: Track };
+/**
+ * A folder row: a subfolder of the open folder, with its length, or a
+ * search hit, with the letters of its name the Host matched.
+ */
+export type FolderItem = Folder & { durationMs?: number; matches?: { name: number[] } };
+/** A Track row, with the letters the Host matched when it is a search hit. */
+export type TrackItem = Track & { matches?: { title: number[]; artist: number[]; album: number[] } };
+
+export type Row = { kind: "folder"; folder: FolderItem } | { kind: "track"; track: TrackItem };
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
@@ -13,19 +21,19 @@ export const naturalCompare = (a: string, b: string) => collator.compare(a, b);
 
 type Compare<T> = (a: T, b: T) => number;
 
-const byName: Compare<Subfolder> = (a, b) => naturalCompare(a.name, b.name);
+const byName: Compare<FolderItem> = (a, b) => naturalCompare(a.name, b.name);
 const byTitle: Compare<Track> = (a, b) => naturalCompare(a.title, b.title);
 const byNumber = <T>(f: (x: T) => number): Compare<T> => (a, b) => f(a) - f(b);
 const byText = <T>(f: (x: T) => string): Compare<T> => (a, b) => naturalCompare(f(a), f(b));
 
 // How each column orders folders and Tracks; a folder has no artist, album
 // or plays, so those leave folders A–Z.
-const folderOrder: Record<SortColumn, Compare<Subfolder> | null> = {
+const folderOrder: Record<SortColumn, Compare<FolderItem> | null> = {
   name: byName,
   artist: null,
   album: null,
   added: byText((f) => f.createdBy?.username ?? ""),
-  length: byNumber((f) => f.durationMs),
+  length: byNumber((f) => f.durationMs ?? 0),
   plays: null,
 };
 const trackOrder: Record<SortColumn, Compare<Track>> = {
@@ -45,13 +53,16 @@ function sorted<T>(items: T[], compare: Compare<T> | null, desc: boolean, tie: C
 
 /**
  * The rows of a folder: its folders, then its Tracks, each sorted by sort.
- * ranked keeps the Tracks in the order given (a search's best first) while
- * the sort is A–Z by name.
+ * ranked keeps both in the order given (a search's best first) while the
+ * sort is A–Z by name.
  */
-export function sortRows(folders: Subfolder[], tracks: Track[], sort: Sort, ranked = false): Row[] {
+export function sortRows(folders: FolderItem[], tracks: TrackItem[], sort: Sort, ranked = false): Row[] {
   const keep = ranked && sort.column === "name" && !sort.desc;
   return [
-    ...sorted(folders, folderOrder[sort.column], sort.desc, byName).map((folder) => ({ kind: "folder" as const, folder })),
+    ...(keep ? folders : sorted(folders, folderOrder[sort.column], sort.desc, byName)).map((folder) => ({
+      kind: "folder" as const,
+      folder,
+    })),
     ...(keep ? tracks : sorted(tracks, trackOrder[sort.column], sort.desc, byTitle)).map((track) => ({
       kind: "track" as const,
       track,

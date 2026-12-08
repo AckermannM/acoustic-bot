@@ -29,7 +29,7 @@
     type FolderContents,
     type Instance,
     type Playlist,
-    type Subfolder,
+    type SearchResult,
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
@@ -40,6 +40,7 @@
   import FolderNameDialog from "./library/folder-name-dialog.svelte";
   import FolderPath from "./library/folder-path.svelte";
   import MoveDialog from "./library/move-dialog.svelte";
+  import type { FolderItem, TrackItem } from "./library/sort";
   import Table from "./library/table.svelte";
   import UploadCard from "./library/upload-card.svelte";
 
@@ -140,10 +141,8 @@
 
   // --- Search --------------------------------------------------------
 
-  /** The Tracks found for the query, or null while not searching. */
-  let results = $state<Track[] | null>(null);
-  /** Whether more Tracks matched than results holds. */
-  let more = $state(false);
+  /** What the query found in the whole Library, or null while not searching. */
+  let results = $state<SearchResult | null>(null);
   let searchRun = 0;
 
   async function search() {
@@ -155,7 +154,7 @@
     }
     try {
       const found = await searchLibrary(q);
-      if (run === searchRun) [results, more] = [found.tracks, found.more];
+      if (run === searchRun) results = found;
     } catch (e) {
       if (run === searchRun) show(e);
     }
@@ -164,7 +163,7 @@
   // Search as the User types, once they pause.
   $effect(() => {
     void query;
-    const timer = setTimeout(search, 250);
+    const timer = setTimeout(search, 150);
     return () => clearTimeout(timer);
   });
 
@@ -179,8 +178,17 @@
   });
 
   const searching = $derived(results !== null);
-  const shownFolders = $derived(searching ? [] : (current?.folders ?? []));
-  const shownTracks = $derived(results ?? current?.tracks ?? []);
+  const shownFolders = $derived<FolderItem[]>(results?.folders ?? current?.folders ?? []);
+  const shownTracks = $derived<TrackItem[]>(results?.tracks ?? current?.tracks ?? []);
+  /** How many folders and Tracks a search found, as words. */
+  const found = $derived(
+    [
+      shownFolders.length > 0 && (shownFolders.length === 1 ? "1 folder" : `${shownFolders.length} folders`),
+      shownTracks.length > 0 && (shownTracks.length === 1 ? "1 Track" : `${shownTracks.length} Tracks`),
+    ]
+      .filter(Boolean)
+      .join(" and "),
+  );
 
   // --- Live changes --------------------------------------------------
 
@@ -413,7 +421,7 @@
   {/if}
 {/snippet}
 
-{#snippet folderItems(f: Subfolder, Item: typeof DropdownMenu.Item, Separator: typeof DropdownMenu.Separator)}
+{#snippet folderItems(f: Folder, Item: typeof DropdownMenu.Item, Separator: typeof DropdownMenu.Separator)}
   {#each offered as a (a.label)}
     <Item disabled={!connected} onSelect={() => runFolder(a, f)}>{a.label}</Item>
   {/each}
@@ -466,10 +474,10 @@
 
   {#if searching}
     <p class="text-sm text-muted-foreground" role="status">
-      {#if more}
-        The best {shownTracks.length} Tracks in the whole Library. Type more to narrow it down.
-      {:else}
-        {shownTracks.length === 1 ? "1 Track" : `${shownTracks.length} Tracks`} found in the whole Library.
+      {#if results?.more}
+        Showing the best {shownTracks.length} — type more to narrow it down.
+      {:else if found}
+        {found} found in the whole Library.
       {/if}
     </p>
   {:else}
@@ -496,7 +504,7 @@
   {#if shownFolders.length === 0 && shownTracks.length === 0}
     {#if searching || current}
       <p class="text-muted-foreground">
-        {searching ? "No Track matches." : folderId === null ? "No Tracks yet." : "This folder is empty."}
+        {searching ? "Nothing in the Library matches." : folderId === null ? "No Tracks yet." : "This folder is empty."}
       </p>
     {/if}
   {:else}
