@@ -545,7 +545,7 @@ func (m *Manager) seek(id int64, target func(now time.Duration) time.Duration) e
 		return nil
 	}
 	defer r.mu.Unlock()
-	if err := r.decodeLocked(p, pos); err != nil {
+	if err := r.decodeLocked(p, pos, true); err != nil {
 		return err
 	}
 	m.Changed(id)
@@ -1081,7 +1081,7 @@ func (r *run) loopLocked(p playing) error {
 // playLocked starts the audio pipeline if need be and plays p on it,
 // announcing it if announce. r.mu is held.
 func (r *run) playLocked(p playing, announce bool) error {
-	if err := r.decodeLocked(p, 0); err != nil {
+	if err := r.decodeLocked(p, 0, false); err != nil {
 		return err
 	}
 	if !announce {
@@ -1093,8 +1093,9 @@ func (r *run) playLocked(p playing, announce bool) error {
 }
 
 // decodeLocked starts the audio pipeline if need be and plays p on it from
-// the position from on, in place of what plays. r.mu is held.
-func (r *run) decodeLocked(p playing, from time.Duration) error {
+// the position from on, in place of what plays. A seek keeps a pause: p
+// then waits, paused, for Resume. r.mu is held.
+func (r *run) decodeLocked(p playing, from time.Duration, seek bool) error {
 	if r.player == nil {
 		enc, err := r.m.o.NewEncoder()
 		if err != nil {
@@ -1116,7 +1117,11 @@ func (r *run) decodeLocked(p playing, from time.Duration) error {
 	}
 	r.plays++
 	p.play, p.from = r.plays, from
-	r.player.Play(src, p)
+	if seek {
+		r.player.Seek(src, p)
+	} else {
+		r.player.Play(src, p)
+	}
 	return nil
 }
 

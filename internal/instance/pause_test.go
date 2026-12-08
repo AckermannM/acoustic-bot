@@ -191,6 +191,13 @@ func TestTheDescriptionShowsAPausedTrack(t *testing.T) {
 		if d := s.Description(); d != "⏸ New Order – Blue Monday" {
 			t.Errorf("description while paused = %q, want the Track marked paused", d)
 		}
+		if err := m.SeekTo(l.in.ID, 500*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if d := s.Description(); d != "⏸ New Order – Blue Monday" {
+			t.Errorf("description after seeking while paused = %q, want the Track still marked paused", d)
+		}
 		if err := m.Resume(l.in.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -203,6 +210,72 @@ func TestTheDescriptionShowsAPausedTrack(t *testing.T) {
 		}
 		if n := l.playCount(t, 0); n != 1 {
 			t.Errorf("play count = %d, want 1: resuming isn't a play", n)
+		}
+	})
+}
+
+func TestTheDescriptionNoLongerShowsAPauseAfterNextPlayNowOrStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLibrary(t, store.InstanceSettings{NowPlayingInDescription: true})
+		m, p := newManagerWithLibrary(t, l)
+		id := l.in.ID
+		m.Connect(id, cfg)
+		synctest.Wait()
+		s := p.Live()[0]
+		// paused pauses what plays and checks the description says so.
+		paused := func(want string) {
+			t.Helper()
+			if err := m.Pause(id); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if d := s.Description(); d != want {
+				t.Fatalf("description while paused = %q, want %q", d, want)
+			}
+		}
+
+		mustEnqueue(t, m, id, item(l.tracks[0], 0), false)
+		mustEnqueue(t, m, id, item(l.tracks[1], 0), false)
+		synctest.Wait()
+		paused("⏸ New Order – Blue Monday")
+		if err := m.Next(id); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if d := s.Description(); d != "♪ Untitled" {
+			t.Errorf("description after next = %q, want the next Track playing", d)
+		}
+
+		paused("⏸ Untitled")
+		if err := m.Play(id, l.tracks[0]); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if d := s.Description(); d != "♪ New Order – Blue Monday" {
+			t.Errorf("description after play now = %q, want that Track playing", d)
+		}
+
+		paused("⏸ New Order – Blue Monday")
+		if err := m.Stop(id); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if d := s.Description(); d != "" {
+			t.Errorf("description after stop = %q, want it cleared", d)
+		}
+
+		// Next with nothing left ends the pause too, and clears it.
+		if err := m.Play(id, l.tracks[1]); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		paused("⏸ Untitled")
+		if err := m.Next(id); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st, d := m.Status(id), s.Description(); st.Paused || st.Playing != nil || d != "" {
+			t.Errorf("after next with an empty Queue: status = %+v, description %q; want nothing playing and it cleared", st, d)
 		}
 	})
 }

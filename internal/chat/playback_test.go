@@ -33,7 +33,7 @@ func (p *player) Previous(_ int64, addedBy int64, by string) error {
 	if p.playing == nil && len(p.history) == 0 {
 		return instance.ErrNothingBefore
 	}
-	p.previousAddedBy, p.previousBy = addedBy, by
+	p.previousAddedBy, p.previousBy, p.paused = addedBy, by, false
 	if n := len(p.history); n > 0 {
 		if p.playing != nil {
 			p.queue = append([]instance.QueueItem{{Track: *p.playing, AddedBy: addedBy, By: by}}, p.queue...)
@@ -526,6 +526,23 @@ func TestSeekTakesAPositionOrAnOffsetAndRepliesWithTheNewPosition(t *testing.T) 
 	p.playing = &instance.Track{Title: "Radio", Live: true}
 	if got := b.say(stranger, "!seek 10"); !strings.Contains(got, "live") {
 		t.Errorf("!seek in live audio = %q, want it refused as live", got)
+	}
+}
+
+func TestSeekWhilePausedRepliesThatItStaysPausedAtTheNewPosition(t *testing.T) {
+	b, p := newDJ(t, access.PlaybackControl)
+	b.say(stranger, "!play blue monday")
+	b.say(stranger, "!pause")
+
+	got := b.say(stranger, "!seek 1:23")
+	if p.position != 83*time.Second || !p.paused {
+		t.Fatalf("after !seek while paused: position %v, paused %v; want 83s, paused", p.position, p.paused)
+	}
+	if !strings.Contains(got, "Paused") || !strings.Contains(got, "Blue Monday") || !strings.Contains(got, "1:23") || !strings.Contains(got, "!resume") {
+		t.Errorf("!seek while paused = %q, want it paused at 1:23 and how to resume", got)
+	}
+	if strings.Contains(got, "Playing") {
+		t.Errorf("!seek while paused = %q, want it not to claim the Track plays", got)
 	}
 }
 
