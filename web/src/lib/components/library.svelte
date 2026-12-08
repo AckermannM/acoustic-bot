@@ -14,8 +14,10 @@
   import {
     ApiError,
     connectInstance,
+    createFolder,
     deleteFolder,
     deleteTrack,
+    editFolder,
     enqueue,
     enqueueFolder,
     enqueueFront,
@@ -36,11 +38,11 @@
   import type { Sort } from "$lib/router";
   import AddToPlaylistDialog from "./library/add-to-playlist-dialog.svelte";
   import EditTrackDialog from "./library/edit-track-dialog.svelte";
-  import FolderNameDialog from "./library/folder-name-dialog.svelte";
   import FolderPath from "./library/folder-path.svelte";
   import MoveDialog from "./library/move-dialog.svelte";
+  import { freeName } from "./library/naming";
   import type { FolderItem, TrackItem } from "./library/sort";
-  import Table from "./library/table.svelte";
+  import Table, { type Naming } from "./library/table.svelte";
   import UploadCard from "./library/upload-card.svelte";
 
   let {
@@ -211,7 +213,6 @@
   }
 
   let editDialog = $state<EditTrackDialog>();
-  let nameDialog = $state<FolderNameDialog>();
   let moveDialog = $state<MoveDialog>();
   let playlistDialog = $state<AddToPlaylistDialog>();
 
@@ -231,6 +232,34 @@
     }
     if (!window.confirm(question)) return;
     await change(() => deleteTrack(t.id), "Track deleted");
+  }
+
+  // --- Naming folders in place --------------------------------------
+
+  /** The folder being named on its row, if any. */
+  let naming = $state<Naming | null>(null);
+
+  /** Starts naming a new folder in the open one. */
+  function newFolder() {
+    naming = { folder: null, initial: freeName("New folder", (current?.folders ?? []).map((f) => f.name)) };
+  }
+
+  // Naming ends on opening another folder or searching.
+  $effect(() => {
+    void [folderId, searching];
+    naming = null;
+  });
+
+  /** Renames f, or creates a folder in the open one for null. */
+  async function name(f: Folder | null, to: string): Promise<{ id: number } | { error: string }> {
+    if (f && to === f.name) return { id: f.id };
+    try {
+      const saved = f ? await editFolder(f.id, { name: to }) : await createFolder(to, folderId);
+      await refresh();
+      return { id: saved.id };
+    } catch (e) {
+      return { error: message(e) };
+    }
   }
 
   async function removeFolder(f: Folder) {
@@ -401,7 +430,7 @@
     {#if offered.length > 0 || playlistsEditable}
       <Separator />
     {/if}
-    <Item onSelect={() => nameDialog?.start(f)}>Rename…</Item>
+    <Item onSelect={() => (naming = { folder: f, initial: f.name })}>Rename…</Item>
     <Item onSelect={() => moveDialog?.start({ folder: f })}>Move to…</Item>
     <Item variant="destructive" onSelect={() => removeFolder(f)}>Delete</Item>
   {/if}
@@ -458,7 +487,7 @@
         {onOpenFolder}
       />
       {#if organise}
-        <Button size="sm" variant="outline" onclick={() => nameDialog?.start(null)}>
+        <Button size="sm" variant="outline" onclick={newFolder}>
           <FolderPlusIcon />
           New folder
         </Button>
@@ -470,7 +499,7 @@
     {/if}
   {/if}
 
-  {#if shownFolders.length === 0 && shownTracks.length === 0}
+  {#if shownFolders.length === 0 && shownTracks.length === 0 && !naming}
     {#if searching || current}
       <p class="text-muted-foreground">
         {searching ? "Nothing in the Library matches." : folderId === null ? "No Tracks yet." : "This folder is empty."}
@@ -492,11 +521,12 @@
       trackMenu={trackActionable ? trackItems : null}
       folderMenu={folderActionable ? folderItems : null}
       onCopyTitle={copyTitle}
+      bind:naming
+      onName={organise ? name : null}
     />
   {/if}
 </section>
 
 <EditTrackDialog bind:this={editDialog} {change} />
-<FolderNameDialog bind:this={nameDialog} {folderId} pathName={openPath} {change} />
 <MoveDialog bind:this={moveDialog} folders={allFolders} {pathName} {change} />
 <AddToPlaylistDialog bind:this={playlistDialog} {permissions} {userId} />
