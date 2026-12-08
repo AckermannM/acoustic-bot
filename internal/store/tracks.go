@@ -84,22 +84,20 @@ func (s *Store) MoveTrack(ctx context.Context, id, folder int64) error {
 // DeleteTrack removes a Track and returns its blob, and whether another
 // Track still uses that blob.
 func (s *Store) DeleteTrack(ctx context.Context, id int64) (blob string, used bool, err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `DELETE FROM tracks WHERE id = ? RETURNING blob`, id).Scan(&blob)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tracks WHERE blob = ?)`, blob).Scan(&used)
+	})
 	if err != nil {
 		return "", false, err
 	}
-	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
-	err = tx.QueryRowContext(ctx, `DELETE FROM tracks WHERE id = ? RETURNING blob`, id).Scan(&blob)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, ErrNotFound
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tracks WHERE blob = ?)`, blob).Scan(&used); err != nil {
-		return "", false, err
-	}
-	return blob, used, tx.Commit()
+	return blob, used, nil
 }
 
 // Tracks returns every Track, oldest first.

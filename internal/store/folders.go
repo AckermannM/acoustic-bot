@@ -84,28 +84,22 @@ func (s *Store) RenameFolder(ctx context.Context, id int64, name string) error {
 // MoveFolder moves a folder into parent, or to the top for 0. Moving it
 // into itself or one of its subfolders is ErrFolderCycle.
 func (s *Store) MoveFolder(ctx context.Context, id, parent int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
-	// Walk up from the new parent: the folder mustn't be on the way.
-	for p := parent; p != 0; {
-		if p == id {
-			return ErrFolderCycle
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		// Walk up from the new parent: the folder mustn't be on the way.
+		for p := parent; p != 0; {
+			if p == id {
+				return ErrFolderCycle
+			}
+			err := tx.QueryRowContext(ctx, `SELECT ifnull(parent_id, 0) FROM folders WHERE id = ?`, p).Scan(&p)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
 		}
-		err := tx.QueryRowContext(ctx, `SELECT ifnull(parent_id, 0) FROM folders WHERE id = ?`, p).Scan(&p)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if err := folderErr(one(tx.ExecContext(ctx, `UPDATE folders SET parent_id = ? WHERE id = ?`, nullID(parent), id))); err != nil {
-		return err
-	}
-	return tx.Commit()
+		return folderErr(one(tx.ExecContext(ctx, `UPDATE folders SET parent_id = ? WHERE id = ?`, nullID(parent), id)))
+	})
 }
 
 // DeleteFolder deletes an empty folder; one with Tracks or folders in it
