@@ -106,24 +106,31 @@ func TestFoldersRefuseNonsense(t *testing.T) {
 	h.owner.folder("Jazz", rock.ID)
 }
 
-func TestOnlyAnEmptyFolderIsDeleted(t *testing.T) {
+func TestAFolderIsDeletedWithEverythingInIt(t *testing.T) {
 	h := newHost(t)
 	rock := h.owner.folder("Rock", 0)
 	indie := h.owner.folder("Indie", rock.ID)
-	if res := h.owner.do(http.MethodDelete, fmt.Sprintf("/api/v1/folders/%d", rock.ID), ""); res.Code != http.StatusConflict {
-		t.Errorf("delete a folder with a subfolder: status = %d, want 409", res.Code)
-	}
+	h.owner.folder("Jazz", 0)
 	h.owner.uploadTo(indie.ID, upload{"a.mp3", "music"})
-	if res := h.owner.do(http.MethodDelete, fmt.Sprintf("/api/v1/folders/%d", indie.ID), ""); res.Code != http.StatusConflict {
-		t.Errorf("delete a folder with a Track: status = %d, want 409", res.Code)
-	}
+	_, top, _ := h.owner.upload(upload{"b.mp3", "other"})
 
-	jazz := h.owner.folder("Jazz", 0)
-	if res := h.owner.do(http.MethodDelete, fmt.Sprintf("/api/v1/folders/%d", jazz.ID), ""); res.Code != http.StatusNoContent {
-		t.Fatalf("delete an empty folder: status = %d, body %s", res.Code, res.Body)
+	if res := h.owner.do(http.MethodDelete, fmt.Sprintf("/api/v1/folders/%d", rock.ID), ""); res.Code != http.StatusNoContent {
+		t.Fatalf("delete a folder: status = %d, body %s", res.Code, res.Body)
 	}
-	if _, ok := h.folders()["Jazz"]; ok {
-		t.Error("the deleted folder is still listed")
+	if got := h.folders(); len(got) != 1 {
+		t.Errorf("folders = %+v, want only Jazz", got)
+	}
+	if got := h.tracks(); len(got) != 1 || got[0].ID != top[0].ID {
+		t.Errorf("tracks = %+v, want only the one at the top", got)
+	}
+	res := h.owner.do(http.MethodGet, "/api/v1/search?q=indie", "")
+	if got := decodeAs[struct {
+		Folders []folderBody `json:"folders"`
+	}](t, res); len(got.Folders) != 0 {
+		t.Errorf("search finds %+v, want the deleted folder gone", got.Folders)
+	}
+	if res := h.owner.do(http.MethodDelete, fmt.Sprintf("/api/v1/folders/%d", rock.ID), ""); res.Code != http.StatusNotFound {
+		t.Errorf("delete a deleted folder: status = %d, want 404", res.Code)
 	}
 }
 

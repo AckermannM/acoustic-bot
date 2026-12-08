@@ -183,16 +183,14 @@ func (a *api) folder(w http.ResponseWriter, r *http.Request, id int64) (store.Fo
 	return f, true
 }
 
+// deleteFolder deletes a folder with everything inside it, as a bulk
+// delete of that folder alone does.
 func (a *api) deleteFolder(w http.ResponseWriter, r *http.Request, c *caller) {
 	id, ok := pathID(w, r, "No such folder.")
 	if !ok {
 		return
 	}
-	if !folderError(w, r, "delete folder", a.o.Store.DeleteFolder(r.Context(), id)) {
-		return
-	}
-	slog.InfoContext(r.Context(), "folder deleted", "folder_id", id, "by", c.user.ID)
-	w.WriteHeader(http.StatusNoContent)
+	a.deleteLibraryItems(w, r, c, itemList{FolderIDs: []int64{id}}, false, "No such folder.")
 }
 
 // subfolderInfo is a folder as its parent lists it, with the total length
@@ -266,8 +264,6 @@ func folderError(w http.ResponseWriter, r *http.Request, what string, err error)
 		writeError(w, http.StatusConflict, "A folder beside it already has that name.")
 	case errors.Is(err, store.ErrFolderCycle):
 		writeError(w, http.StatusConflict, "A folder can't be moved into itself or its own subfolders.")
-	case errors.Is(err, store.ErrFolderNotEmpty):
-		writeError(w, http.StatusConflict, "Only an empty folder can be deleted. Move or delete what is in it first.")
 	default:
 		internalError(w, r, what, err)
 	}

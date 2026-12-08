@@ -134,6 +134,26 @@ func TestEveryLibraryChangeNamesTheFoldersItChanged(t *testing.T) {
 	ev.expectLibrary("a failed change names nothing; the next one", 0)
 }
 
+func TestBulkMovesAndDeletesNameEveryFolderTheyChanged(t *testing.T) {
+	h := newHost(t)
+	rock := h.owner.folder("Rock", 0)
+	indie := h.owner.folder("Indie", rock.ID)
+	jazz := h.owner.folder("Jazz", 0)
+	h.owner.uploadTo(indie.ID, upload{"a.mp3", "a"})
+	_, inJazz, _ := h.owner.uploadTo(jazz.ID, upload{"b.mp3", "b"})
+	ev := h.events(h.owner)
+
+	h.mustDo(http.MethodPost, "/api/v1/library/move", items([]int64{indie.ID}, []int64{inJazz[0].ID}, map[string]any{"target": nil}))
+	ev.expectLibrary("move a folder and a Track to the top", 0, rock.ID, jazz.ID, indie.ID)
+
+	res := h.owner.do(http.MethodPost, "/api/v1/library/delete", dryRun([]int64{indie.ID}, nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("dry run: status = %d, body %s", res.Code, res.Body)
+	}
+	h.mustDo(http.MethodPost, "/api/v1/library/delete", items([]int64{indie.ID}, []int64{inJazz[0].ID}, nil))
+	ev.expectLibrary("delete a folder with a Track and a Track (the dry run named nothing)", 0, indie.ID)
+}
+
 func TestOnlyUsersWhoMayViewTheLibraryHearOfItsChanges(t *testing.T) {
 	h := newHost(t)
 	stranger, _ := h.addUser("sam")

@@ -384,8 +384,6 @@ export const editTrack = (
   edit: Partial<{ title: string; artist: string; album: string; folderId: number | null }>,
 ) => call<Track>("PATCH", `/tracks/${id}`, edit);
 
-export const deleteTrack = (id: number) => call<void>("DELETE", `/tracks/${id}`);
-
 /** Where a Track's cover art is, when it has any. */
 export const trackCoverUrl = (id: number) => `/api/v1/tracks/${id}/cover`;
 
@@ -447,8 +445,37 @@ export const createFolder = (name: string, parentId: number | null, reuse = fals
 export const editFolder = (id: number, edit: Partial<{ name: string; parentId: number | null }>) =>
   call<Folder>("PATCH", `/folders/${id}`, edit);
 
-/** Deletes an empty folder. */
-export const deleteFolder = (id: number) => call<void>("DELETE", `/folders/${id}`);
+/** Folders and Tracks a bulk move moved, each with the folder it was in (null: the top). */
+export type MovedItems = {
+  folders: { id: number; from: number | null }[];
+  tracks: { id: number; from: number | null }[];
+};
+
+/**
+ * Moves folders and Tracks into target (null: the top), all or nothing.
+ * Items inside a listed folder stay inside it.
+ */
+export const moveItems = (folderIds: number[], trackIds: number[], target: number | null) =>
+  call<MovedItems>("POST", "/library/move", { folderIds, trackIds, target });
+
+/** What a delete would take away, and the Tracks that stop it. */
+export type DeletionSummary = {
+  /** How many folders and Tracks would go, everything inside the folders included. */
+  folders: number;
+  tracks: number;
+  /** The first 10 names listed, without those inside a listed folder. */
+  names: string[];
+  /** Tracks the User may not delete: while there are any, nothing is deleted. */
+  blockers: { id: number; title: string }[];
+};
+
+/** What deleting folders, with everything inside them, and Tracks would take away. */
+export const previewDelete = (folderIds: number[], trackIds: number[]) =>
+  call<DeletionSummary>("POST", "/library/delete", { folderIds, trackIds, dryRun: true });
+
+/** Deletes folders, with everything inside them, and Tracks, all or nothing. */
+export const deleteItems = (folderIds: number[], trackIds: number[]) =>
+  call<void>("POST", "/library/delete", { folderIds, trackIds });
 
 /** A Playlist in the Library. */
 export type Playlist = {

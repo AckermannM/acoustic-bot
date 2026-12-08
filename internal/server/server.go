@@ -84,10 +84,15 @@ type Store interface {
 	CreateFolder(ctx context.Context, name string, parent, by int64, now time.Time) (store.Folder, error)
 	RenameFolder(ctx context.Context, id int64, name string) error
 	MoveFolder(ctx context.Context, id, parent int64) error
-	DeleteFolder(ctx context.Context, id int64) error
 	// FolderContents returns a folder, the folders it is in and what it
 	// holds, or the top of the Library's for 0.
 	FolderContents(ctx context.Context, id int64) (store.FolderContents, error)
+	// MoveItems moves folders and Tracks into a folder, all or nothing,
+	// and returns what moved and where from.
+	MoveItems(ctx context.Context, folders, tracks []int64, target int64) (store.MovedItems, error)
+	// DeleteItems deletes folders, with everything inside them, and
+	// Tracks, all or nothing, once allow agrees to what would go.
+	DeleteItems(ctx context.Context, folders, tracks []int64, allow func(store.Deletion) error) (store.Deletion, error)
 	// WatchLibrary hears which folders' contents change.
 	WatchLibrary() *store.LibraryWatcher
 
@@ -202,6 +207,8 @@ func (a *api) routes() []route {
 		{"POST /api/v1/folders", requires(access.LibraryFolders), a.createFolder},
 		{"PATCH /api/v1/folders/{id}", requires(access.LibraryFolders), a.editFolder},
 		{"DELETE /api/v1/folders/{id}", requires(access.LibraryFolders), a.deleteFolder},
+		{"POST /api/v1/library/move", requires(access.LibraryFolders), a.moveItems},
+		{"POST /api/v1/library/delete", requires(access.LibraryDeleteOwn, access.LibraryDeleteAny, access.LibraryFolders), a.deleteItems},
 		{"GET /api/v1/playlists", requires(access.LibraryView), a.listPlaylists},
 		{"POST /api/v1/playlists", requires(access.PlaylistsCreate), a.createPlaylist},
 		{"GET /api/v1/playlists/{id}", requires(access.LibraryView), a.getPlaylist},

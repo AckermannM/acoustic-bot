@@ -16,9 +16,6 @@ var ErrFolderNameTaken = errors.New("store: a folder beside it has that name")
 // subfolders.
 var ErrFolderCycle = errors.New("store: a folder can't be moved into itself")
 
-// ErrFolderNotEmpty is a delete of a folder that holds Tracks or folders.
-var ErrFolderNotEmpty = errors.New("store: the folder isn't empty")
-
 // Folder organises the Library into a tree.
 type Folder struct {
 	ID   int64
@@ -176,27 +173,6 @@ func (s *Store) MoveFolder(ctx context.Context, id, parent int64) error {
 		return err
 	}
 	s.libraryChanged(from, parent, id)
-	return nil
-}
-
-// DeleteFolder deletes an empty folder; one with Tracks or folders in it
-// is ErrFolderNotEmpty.
-func (s *Store) DeleteFolder(ctx context.Context, id int64) error {
-	var parent int64
-	err := s.db.QueryRowContext(ctx, `DELETE FROM folders WHERE id = ? RETURNING ifnull(parent_id, 0)`, id).Scan(&parent)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if isForeignKey(err) {
-		return ErrFolderNotEmpty
-	}
-	if err != nil {
-		return err
-	}
-	if err := s.reindexFolder(ctx, id); err != nil {
-		return err
-	}
-	s.libraryChanged(parent, id)
 	return nil
 }
 
