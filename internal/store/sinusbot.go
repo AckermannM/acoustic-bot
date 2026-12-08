@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 )
 
 // SinusBotFolder is a SinusBot folder to import.
@@ -98,8 +100,14 @@ func (s *Store) ImportSinusBot(ctx context.Context, in SinusBotImport) ([]SinusB
 	var out []SinusBotOutcome
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		im := &importer{tx: tx, in: in, folders: map[string]int64{}}
+		if err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, in.Owner).Scan(&im.owner); err != nil {
+			return fmt.Errorf("the importing Owner: %w", err)
+		}
 		for _, f := range in.Folders {
 			o, err := im.folder(ctx, f)
+			if err == nil {
+				err = im.log(ctx, o, activity.FolderImported, activity.FolderReimported, o.Name)
+			}
 			if err != nil {
 				return fmt.Errorf("folder %s: %w", f.ID, err)
 			}
@@ -107,6 +115,13 @@ func (s *Store) ImportSinusBot(ctx context.Context, in SinusBotImport) ([]SinusB
 		}
 		for _, t := range in.Tracks {
 			o, err := im.track(ctx, t)
+			if err == nil {
+				name := o.Name
+				if t.Meta.Artist != "" {
+					name = t.Meta.Artist + " – " + name
+				}
+				err = im.log(ctx, o, activity.TrackImported, activity.TrackReimported, name)
+			}
 			if err != nil {
 				return fmt.Errorf("Track %s: %w", t.ID, err)
 			}
@@ -140,6 +155,24 @@ type importer struct {
 	// folders maps the SinusBot ids of the folders seen so far to
 	// acoustic-bot's, 0 for one that is gone.
 	folders map[string]int64
+	// owner is the importing Owner's username, for the activity log.
+	owner string
+}
+
+// log notes an added or updated item in the activity log, as the
+// importing Owner's doing: the item's "imported from SinusBot" history.
+func (im *importer) log(ctx context.Context, o SinusBotOutcome, added, updated activity.Action, subject string) error {
+	action := added
+	switch o.Action {
+	case ImportAdded:
+	case ImportUpdated:
+		action = updated
+	default:
+		return nil
+	}
+	_, err := im.tx.ExecContext(ctx, `INSERT INTO activity (at, user_id, actor, action, subject, instance)
+		VALUES (?, ?, ?, ?, ?, '')`, im.in.Now.Unix(), nullID(im.in.Owner), im.owner, string(action), subject)
+	return err
 }
 
 // mapping is an item's row in sinusbot_imports.

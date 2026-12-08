@@ -15,6 +15,15 @@ describe("whatHappened", () => {
     expect(whatHappened(entry("user.made_owner", "bob"))).toBe("made bob an Owner");
   });
 
+  it("says what came from SinusBot", () => {
+    expect(whatHappened(entry("track.imported", "Band – Song"))).toBe("imported the Track Band – Song from SinusBot");
+    expect(whatHappened(entry("track.reimported", "Band – Song"))).toBe(
+      "updated the Track Band – Song from SinusBot",
+    );
+    expect(whatHappened(entry("folder.imported", "Rock"))).toBe("imported the folder Rock from SinusBot");
+    expect(whatHappened(entry("folder.reimported", "Rock"))).toBe("updated the folder Rock from SinusBot");
+  });
+
   it("names the Instance it was done on", () => {
     expect(whatHappened(entry("queue.skipped", "Band – Song", "Lounge"))).toBe("skipped Band – Song on Lounge");
     expect(whatHappened(entry("queue.cleared", "3 items", "Lounge"))).toBe("cleared 3 items from the Queue on Lounge");

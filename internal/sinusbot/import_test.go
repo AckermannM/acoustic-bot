@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/sinusbot"
@@ -241,6 +242,38 @@ func TestImportCarriesPlayCountsAndGivesEverythingToTheOwner(t *testing.T) {
 			t.Errorf("folder %q: %v, want it marked as imported from SinusBot", f.Name, err)
 		}
 	}
+	// The activity log says who imported what.
+	logged := tg.activity(t)
+	if logged[activity.TrackImported] != 10 || logged[activity.FolderImported] != 4 {
+		t.Errorf("activity log = %v, want 10 Tracks and 4 folders imported", logged)
+	}
+	entries, err := tg.db.Activity(t.Context(), 0, 1)
+	if err != nil || len(entries) != 1 || entries[0].Actor != "alice" || entries[0].UserID != tg.owner.ID || entries[0].Subject == "" {
+		t.Errorf("latest activity = %+v, %v; want one by alice naming what she imported", entries, err)
+	}
+
+	// A re-run logs what it updated, and nothing for what it left alone.
+	f := sinusbottest.Sample()
+	f.Tracks[0].Title = "MP3, renamed in SinusBot"
+	tg.run(t, write(t, f), false)
+	logged = tg.activity(t)
+	if logged[activity.TrackImported] != 10 || logged[activity.TrackReimported] != 1 || logged[activity.FolderReimported] != 0 {
+		t.Errorf("activity log after the re-run = %v, want 1 Track updated", logged)
+	}
+}
+
+// activity counts the activity log's entries by action.
+func (tg *target) activity(t *testing.T) map[activity.Action]int {
+	t.Helper()
+	entries, err := tg.db.Activity(t.Context(), 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[activity.Action]int{}
+	for _, e := range entries {
+		out[e.Action]++
+	}
+	return out
 }
 
 func TestTwoTracksOnOneBlobShareOneStoredBlob(t *testing.T) {
@@ -408,6 +441,9 @@ func TestADryRunReportsEverythingAndChangesNothing(t *testing.T) {
 	}
 	if lib := dry.library(t); len(lib) != 0 {
 		t.Errorf("Library after a dry run = %q, want empty", lib)
+	}
+	if logged := dry.activity(t); len(logged) != 0 {
+		t.Errorf("activity log after a dry run = %v, want empty", logged)
 	}
 	if stored, _ := os.ReadDir(dry.blobs.Dir()); len(stored) != 0 {
 		t.Errorf("%d blobs stored by a dry run, want none", len(stored))

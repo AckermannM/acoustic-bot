@@ -105,7 +105,7 @@ docker compose start acoustic-bot
 
 **Re-run it right before you switch over** to catch up with what was added to SinusBot meanwhile. A re-run adds what is new and updates what changed in SinusBot, unless someone edited it in acoustic-bot since the last import. It never deletes anything, and it doesn't bring back what was deleted in acoustic-bot.
 
-Every run, dry runs included, prints a summary and saves a full report as Markdown and JSON in `import-reports/` on the data volume. Owners can see the last one in the web UI under *Administration → SinusBot import*.
+Every run, dry runs included, prints a summary and saves a full report as Markdown and JSON in `import-reports/` on the data volume. Owners can see the last one in the web UI under *Administration → SinusBot import*. The activity log lists every folder and Track an import added or updated, as imported from SinusBot by the importing Owner.
 
 ### The new bot has a new TeamSpeak identity
 
