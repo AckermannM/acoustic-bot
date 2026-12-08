@@ -555,9 +555,16 @@ func (m *Manager) seek(id int64, target func(now time.Duration) time.Duration) e
 		return nil
 	}
 	defer r.mu.Unlock()
-	if err := r.decodeLocked(p, pos, true); err != nil {
+	src, p, err := r.decodeLocked(p, pos)
+	if err != nil {
 		return err
 	}
+	// Past the end of a Track whose length is unknown, the audio ends
+	// before any of it is heard: ended then moves on like next.
+	h := heard{ReadCloser: src, heard: new(atomic.Bool)}
+	p.heard = h.heard
+	// A seek keeps a pause: the audio then waits, paused, for Resume.
+	r.player.Seek(h, p)
 	m.Changed(id)
 	return nil
 }
@@ -1119,9 +1126,11 @@ func (r *run) loopLocked(p playing) error {
 // playLocked starts the audio pipeline if need be and plays p on it,
 // announcing it if announce. r.mu is held.
 func (r *run) playLocked(p playing, announce bool) error {
-	if err := r.decodeLocked(p, 0, false); err != nil {
+	src, p, err := r.decodeLocked(p, 0)
+	if err != nil {
 		return err
 	}
+	r.player.Play(src, p)
 	if !announce {
 		r.countLocked(p.Track)
 		return nil
@@ -1130,14 +1139,14 @@ func (r *run) playLocked(p playing, announce bool) error {
 	return nil
 }
 
-// decodeLocked starts the audio pipeline if need be and plays p on it from
-// the position from on, in place of what plays. A seek keeps a pause: p
-// then waits, paused, for Resume. r.mu is held.
-func (r *run) decodeLocked(p playing, from time.Duration, seek bool) error {
+// decodeLocked starts the audio pipeline if need be and starts decoding p
+// from the position from on. It returns the audio, and p as a new start
+// to tag it with on the Player. r.mu is held.
+func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playing, error) {
 	if r.player == nil {
 		enc, err := r.m.o.NewEncoder()
 		if err != nil {
-			return fmt.Errorf("start the audio encoder: %w", err)
+			return nil, p, fmt.Errorf("start the audio encoder: %w", err)
 		}
 		r.player = audio.NewPlayer(audio.PlayerOptions{
 			Encoder: enc,
@@ -1151,18 +1160,11 @@ func (r *run) decodeLocked(p playing, from time.Duration, seek bool) error {
 	}
 	src, err := r.m.o.Decode(p.Path, from)
 	if err != nil {
-		return fmt.Errorf("decode the Track: %w", err)
+		return nil, p, fmt.Errorf("decode the Track: %w", err)
 	}
 	r.plays++
 	p.play, p.from, p.heard = r.plays, from, nil
-	if seek {
-		h := heard{ReadCloser: src, heard: new(atomic.Bool)}
-		p.heard = h.heard
-		r.player.Seek(h, p)
-	} else {
-		r.player.Play(src, p)
-	}
-	return nil
+	return src, p, nil
 }
 
 // nowPlayingTimeout bounds counting a play and announcing it.
