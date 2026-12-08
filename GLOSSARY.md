@@ -36,6 +36,14 @@ _Avoid_: Store, collection, media folder
 One playable piece of music in the **Library**, with its metadata.
 _Avoid_: Song, file, entry
 
+**Folder**:
+A named place in the **Library** that holds **Tracks** and other Folders, nested to any depth, each Track and Folder sitting in exactly one Folder or at the top of the **Library**. The top of the **Library** is not itself a Folder: it has no name, can't be renamed, moved or deleted, and the API names it with null instead of a Folder ID.
+_Avoid_: Directory, media folder, album (an album is a **Track**'s metadata), root folder
+
+**Up**:
+Going from the open **Folder** to the Folder it sits in, or to the top of the **Library**.
+_Avoid_: Back (Back retraces the browser's history), parent
+
 **Playlist**:
 A named, ordered list of **Tracks** kept in the **Library** that any **Instance** can play.
 

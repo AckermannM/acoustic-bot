@@ -72,9 +72,6 @@ type Store interface {
 	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
 	SetTrackTags(ctx context.Context, id int64, tags store.TrackTags) error
 	MoveTrack(ctx context.Context, id, folder int64) error
-	// DeleteTrack removes a Track and returns its blob, and whether
-	// another Track still uses it.
-	DeleteTrack(ctx context.Context, id int64) (blob string, used bool, err error)
 
 	Folders(ctx context.Context) ([]store.Folder, error)
 	Folder(ctx context.Context, id int64) (store.Folder, error)
@@ -89,10 +86,10 @@ type Store interface {
 	FolderContents(ctx context.Context, id int64) (store.FolderContents, error)
 	// MoveItems moves folders and Tracks into a folder, all or nothing,
 	// and returns what moved and where from.
-	MoveItems(ctx context.Context, folders, tracks []int64, target int64) (store.MovedItems, error)
+	MoveItems(ctx context.Context, items store.Items, target int64) (store.MovedItems, error)
 	// DeleteItems deletes folders, with everything inside them, and
 	// Tracks, all or nothing, once allow agrees to what would go.
-	DeleteItems(ctx context.Context, folders, tracks []int64, allow func(store.Deletion) error) (store.Deletion, error)
+	DeleteItems(ctx context.Context, items store.Items, allow func(store.Deletion) error) (store.Deletion, error)
 	// WatchLibrary hears which folders' contents change.
 	WatchLibrary() *store.LibraryWatcher
 

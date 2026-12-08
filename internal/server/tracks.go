@@ -346,8 +346,8 @@ func (a *api) editTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, http.StatusOK, newTrackInfo(t))
 }
 
-// deleteTrack removes a Track (delete own or any), and its blob once no
-// Track uses it.
+// deleteTrack removes a Track (delete own or any), as a bulk delete of
+// that Track alone does.
 func (a *api) deleteTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 	t, ok := a.trackFromPath(w, r)
 	if !ok {
@@ -357,22 +357,7 @@ func (a *api) deleteTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusForbidden, "You may delete only Tracks you added.")
 		return
 	}
-	a.blobMu.Lock()
-	defer a.blobMu.Unlock()
-	blob, used, err := a.o.Store.DeleteTrack(r.Context(), t.ID)
-	if err != nil {
-		trackGone(w, r, err)
-		return
-	}
-	a.o.Instances.ForgetTrack(t.ID)
-	if !used {
-		if err := a.o.Blobs.Remove(blob); err != nil {
-			// The Track is gone either way; the blob is only wasted space.
-			slog.ErrorContext(r.Context(), "remove a blob no Track uses", "blob", blob, "err", err)
-		}
-	}
-	slog.InfoContext(r.Context(), "Track deleted", "track_id", t.ID, "by", c.user.ID)
-	w.WriteHeader(http.StatusNoContent)
+	a.deleteLibraryItems(w, r, c, store.Items{Tracks: []int64{t.ID}}, false, "No such Track.")
 }
 
 // trackGone answers for an error changing a Track: 404 when it is gone.

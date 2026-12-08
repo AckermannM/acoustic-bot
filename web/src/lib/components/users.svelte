@@ -3,6 +3,7 @@
   // User may do comes from Grants, on the Roles & Grants page.
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
+  import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import {
@@ -65,10 +66,17 @@
     });
   }
 
-  function remove(u: User) {
-    if (!window.confirm(`Delete the User "${u.username}"? Their Grants go with them.`)) return;
+  async function remove(u: User) {
+    const yes = await confirmDialog?.ask({
+      title: `Delete the User "${u.username}"?`,
+      description: "Their Grants go with them.",
+      action: "Delete",
+    });
+    if (!yes) return;
     act(() => deleteUser(u.id));
   }
+
+  let confirmDialog = $state<ConfirmDialog>();
 </script>
 
 <section class="grid gap-4">
@@ -174,3 +182,5 @@
     </table>
   </div>
 </section>
+
+<ConfirmDialog bind:this={confirmDialog} />

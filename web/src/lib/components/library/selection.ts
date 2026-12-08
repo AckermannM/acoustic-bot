@@ -1,7 +1,7 @@
 // Selecting folders and Tracks in the Library table. The selection
 // outlives the rows on screen (it survives opening folders and searching),
 // so each item remembers the folder it is in, to tell when it is gone.
-import type { Folder, MovedItems, Track } from "$lib/api";
+import type { Folder, LibraryItems, MovedItems, Track } from "$lib/api";
 import type { Row } from "./sort";
 
 /** A selected folder, with its parent, or Track, with its folder; null is the top. */
@@ -17,8 +17,8 @@ export const rowItem = (row: Row): Item =>
     : { kind: "track", id: row.track.id, folder: row.track.folderId };
 
 /** The folder and Track IDs of items, as the Host's bulk endpoints take them. */
-export function split(items: Iterable<Item>) {
-  const out = { folderIds: [] as number[], trackIds: [] as number[] };
+export function split(items: Iterable<Item>): LibraryItems {
+  const out: LibraryItems = { folderIds: [], trackIds: [] };
   for (const it of items) (it.kind === "folder" ? out.folderIds : out.trackIds).push(it.id);
   return out;
 }
@@ -58,7 +58,7 @@ export function prune(items: Item[], known: Known): Item[] {
 }
 
 /** A bulk move: what goes where. */
-export type Move = { target: number | null; folderIds: number[]; trackIds: number[] };
+export type Move = LibraryItems & { target: number | null };
 
 /** The moves that put every moved item back in its own former folder. */
 export function undoMoves(moved: MovedItems): Move[] {

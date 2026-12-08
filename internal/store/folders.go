@@ -145,35 +145,8 @@ func (s *Store) RenameFolder(ctx context.Context, id int64, name string) error {
 // MoveFolder moves a folder into parent, or to the top for 0. Moving it
 // into itself or one of its subfolders is ErrFolderCycle.
 func (s *Store) MoveFolder(ctx context.Context, id, parent int64) error {
-	var from int64
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT ifnull(parent_id, 0) FROM folders WHERE id = ?`, id).Scan(&from)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		// Walk up from the new parent: the folder mustn't be on the way.
-		for p := parent; p != 0; {
-			if p == id {
-				return ErrFolderCycle
-			}
-			err := tx.QueryRowContext(ctx, `SELECT ifnull(parent_id, 0) FROM folders WHERE id = ?`, p).Scan(&p)
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			if err != nil {
-				return err
-			}
-		}
-		return folderErr(one(tx.ExecContext(ctx, `UPDATE folders SET parent_id = ? WHERE id = ?`, nullID(parent), id)))
-	})
-	if err != nil {
-		return err
-	}
-	s.libraryChanged(from, parent, id)
-	return nil
+	_, err := s.MoveItems(ctx, Items{Folders: []int64{id}}, parent)
+	return err
 }
 
 // folderErr turns constraint violations into the store's errors: a name

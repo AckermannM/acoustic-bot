@@ -9,7 +9,8 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
-// itemList names folders and Tracks for a bulk operation.
+// itemList names folders and Tracks for a bulk operation, as a request
+// sends them.
 type itemList struct {
 	FolderIDs []int64 `json:"folderIds"`
 	TrackIDs  []int64 `json:"trackIds"`
@@ -17,6 +18,9 @@ type itemList struct {
 
 // empty reports whether it names nothing.
 func (l itemList) empty() bool { return len(l.FolderIDs) == 0 && len(l.TrackIDs) == 0 }
+
+// items is what it names, as the store takes it.
+func (l itemList) items() store.Items { return store.Items{Folders: l.FolderIDs, Tracks: l.TrackIDs} }
 
 // movedInfo is an item a bulk move moved, with the folder it was in, null
 // at the top of the Library, so that it can be put back.
@@ -48,7 +52,7 @@ func (a *api) moveItems(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, usage)
 		return
 	}
-	moved, err := a.o.Store.MoveItems(r.Context(), body.FolderIDs, body.TrackIDs, body.Target.id)
+	moved, err := a.o.Store.MoveItems(r.Context(), body.items(), body.Target.id)
 	if !itemsError(w, r, "move folders and Tracks", err) {
 		return
 	}
@@ -107,7 +111,7 @@ func (a *api) deleteItems(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, usage)
 		return
 	}
-	a.deleteLibraryItems(w, r, c, body.itemList, body.DryRun, "No such folder or Track.")
+	a.deleteLibraryItems(w, r, c, body.items(), body.DryRun, "No such folder or Track.")
 }
 
 // deleteLibraryItems deletes what items lists (or with dryRun answers what
@@ -115,8 +119,8 @@ func (a *api) deleteItems(w http.ResponseWriter, r *http.Request, c *caller) {
 // those inside folders included, delete own or any. On a shortfall it
 // answers 403 naming the Tracks the caller may not delete. Deleted Tracks
 // leave every Queue, and then blobs no Track uses any more are removed.
-func (a *api) deleteLibraryItems(w http.ResponseWriter, r *http.Request, c *caller, items itemList, dryRun bool, notFound string) {
-	if len(items.FolderIDs) > 0 && !c.perms.Has(access.LibraryFolders) {
+func (a *api) deleteLibraryItems(w http.ResponseWriter, r *http.Request, c *caller, items store.Items, dryRun bool, notFound string) {
+	if len(items.Folders) > 0 && !c.perms.Has(access.LibraryFolders) {
 		writeError(w, http.StatusForbidden, "You lack the Permission "+string(access.LibraryFolders)+".")
 		return
 	}
@@ -126,7 +130,7 @@ func (a *api) deleteLibraryItems(w http.ResponseWriter, r *http.Request, c *call
 		defer a.blobMu.Unlock()
 	}
 	var info deletionInfo
-	d, err := a.o.Store.DeleteItems(r.Context(), items.FolderIDs, items.TrackIDs, func(d store.Deletion) error {
+	d, err := a.o.Store.DeleteItems(r.Context(), items, func(d store.Deletion) error {
 		info = newDeletionInfo(c, d)
 		switch {
 		case dryRun:

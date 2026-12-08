@@ -1,7 +1,7 @@
 <script lang="ts">
   // Moving Tracks and folders, one or a selection, to another folder,
   // picked from every folder in the Library.
-  import type { Folder } from "$lib/api";
+  import type { Folder, LibraryItems } from "$lib/api";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
@@ -22,13 +22,13 @@
 
   // What is being moved, how the dialog names it, and the folder it goes
   // to ("" for the top).
-  let moving = $state<{ folderIds: number[]; trackIds: number[]; title: string; to: string } | null>(null);
+  let moving = $state<(LibraryItems & { title: string; to: string }) | null>(null);
 
   /**
    * Opens the dialog to move folders and Tracks, called title; from is the
    * folder they are in, offered first.
    */
-  export function start(items: { folderIds: number[]; trackIds: number[] }, title: string, from: number | null = null) {
+  export function start(items: LibraryItems, title: string, from: number | null = null) {
     moving = { ...items, title, to: from === null ? "" : String(from) };
   }
 
