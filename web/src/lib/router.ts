@@ -1,0 +1,116 @@
+// The web UI's URLs: which view a URL shows, the URL of a view, and whether
+// moving to a view adds a history entry or replaces the current one. Pure,
+// so it is tested on its own; navigation.svelte.ts ties it to the History
+// API.
+//
+// Paths: / (the remembered Instance) and /instances/{id}; /library and
+// /library/folders/{id}, with ?q= for a search; /playlists and
+// /playlists/{id} for an open Playlist; /users, /roles, /account and
+// /voice. ?instance= names the picked Instance
+// anywhere but on the Instance page, whose path names it. Dialogs, the
+// selection and selection mode are never in the URL.
+
+export type View =
+  | { page: "instance" }
+  /** folder null is the top of the Library; query "" means no search. */
+  | { page: "library"; folder: number | null; query: string }
+  /** playlist is the open Playlist, if any. */
+  | { page: "playlists"; playlist: number | null }
+  | { page: "users" | "roles" | "account" | "voice" }
+  /** A path the web UI doesn't know, kept as it was. */
+  | { page: "notFound"; path: string };
+
+export type Route = {
+  view: View;
+  /** The Instance the URL picks; null leaves it to the remembered one. */
+  instance: number | null;
+};
+
+/**
+ * Why the route changes: "visit" goes somewhere (a page, a folder, a
+ * committed search), "type" is a keystroke of a search, "pick" picks an
+ * Instance, "redirect" leaves a dead link (a deleted folder, a missing
+ * Instance) for the nearest place that exists.
+ */
+export type Change = "visit" | "type" | "pick" | "redirect";
+
+const simplePages = ["users", "roles", "account", "voice"] as const;
+
+/** A positive decimal ID as written in a URL, without leading zeros; else null. */
+function id(s: string | null): number | null {
+  if (s === null || !/^[1-9][0-9]*$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/** The route of a URL's path and query, such as "/library/folders/3?q=zep". */
+export function parse(url: string): Route {
+  const u = new URL(url, "http://x");
+  const params = u.searchParams;
+  const instance = id(params.get("instance"));
+  const path = u.pathname;
+  // "/library/folders/3/" → ["library", "folders", "3"]; "/" → [].
+  const trimmed = path.replace(/\/$/, "");
+  const parts = trimmed === "" ? [] : trimmed.slice(1).split("/");
+  const route = (view: View): Route => ({ view, instance });
+  const notFound = route({ page: "notFound", path });
+
+  const [first, second = "", third = "", ...rest] = parts;
+  if (parts.length === 0) return route({ page: "instance" });
+  if (first === "instances") {
+    if (parts.length !== 2) return notFound;
+    const i = id(second);
+    return i === null ? notFound : { view: { page: "instance" }, instance: i };
+  }
+  if (first === "library") {
+    const query = params.get("q") ?? "";
+    if (parts.length === 1) return route({ page: "library", folder: null, query });
+    const folder = id(third);
+    if (second !== "folders" || folder === null || rest.length > 0) return notFound;
+    return route({ page: "library", folder, query });
+  }
+  if (first === "playlists") {
+    if (parts.length === 1) return route({ page: "playlists", playlist: null });
+    const playlist = id(second);
+    return parts.length !== 2 || playlist === null ? notFound : route({ page: "playlists", playlist });
+  }
+  const page = simplePages.find((p) => p === first);
+  if (page && parts.length === 1) return route({ page });
+  return notFound;
+}
+
+/** The URL of a route: its path and query. */
+export function format(r: Route): string {
+  const params = new URLSearchParams();
+  let path: string;
+  const v = r.view;
+  switch (v.page) {
+    case "instance":
+      return r.instance === null ? "/" : `/instances/${r.instance}`;
+    case "library":
+      path = v.folder === null ? "/library" : `/library/folders/${v.folder}`;
+      if (v.query !== "") params.set("q", v.query);
+      break;
+    case "playlists":
+      path = v.playlist === null ? "/playlists" : `/playlists/${v.playlist}`;
+      break;
+    case "notFound":
+      path = v.path;
+      break;
+    default:
+      path = `/${v.page}`;
+  }
+  if (r.instance !== null) params.set("instance", String(r.instance));
+  const q = params.toString();
+  return q ? `${path}?${q}` : path;
+}
+
+/**
+ * Whether moving from the route of the current history entry to next adds
+ * an entry ("push") or replaces the current one's URL ("replace"). Only a
+ * visit somewhere else adds one, so Back means the previous place.
+ */
+export function historyMode(current: Route, next: Route, change: Change): "push" | "replace" {
+  if (change !== "visit") return "replace";
+  return format(current) === format(next) ? "replace" : "push";
+}

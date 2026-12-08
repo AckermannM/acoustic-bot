@@ -299,6 +299,7 @@ func (a *api) editTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 			trackGone(w, r, err)
 			return
 		}
+		a.o.Instances.RenameTrack(t.ID, tags.Title, tags.Artist)
 	}
 	if e.FolderID.set {
 		err := a.o.Store.MoveTrack(r.Context(), t.ID, e.FolderID.id)
@@ -337,6 +338,7 @@ func (a *api) deleteTrack(w http.ResponseWriter, r *http.Request, c *caller) {
 		trackGone(w, r, err)
 		return
 	}
+	a.o.Instances.ForgetTrack(t.ID)
 	if !used {
 		if err := a.o.Blobs.Remove(blob); err != nil {
 			// The Track is gone either way; the blob is only wasted space.

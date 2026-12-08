@@ -48,16 +48,40 @@
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import { follow } from "$lib/navigation.svelte";
 
   let {
     permissions,
     userId,
     instances,
-  }: { permissions: string[]; userId: number; instances: Instances } = $props();
+    folderId,
+    query,
+    onOpenFolder,
+    folderHref,
+    onSearch,
+    onFolderGone,
+  }: {
+    permissions: string[];
+    userId: number;
+    instances: Instances;
+    /** The folder being looked at, from the URL; null is the top of the Library. */
+    folderId: number | null;
+    /** The search typed, from the URL; "" for none. */
+    query: string;
+    onOpenFolder: (id: number | null) => void;
+    /** The URL of a folder, for its link. */
+    folderHref: (id: number | null) => string;
+    /** Puts a search in the URL; committed adds a history entry. */
+    onSearch: (query: string, committed: boolean) => void;
+    /** Called when the folder in the URL doesn't exist. */
+    onFolderGone: () => void;
+  } = $props();
   const can = (p: string) => permissions.includes(p);
 
   let tracks = $state<Track[]>([]);
   let folders = $state<Folder[]>([]);
+  /** Whether folders has been loaded. */
+  let loaded = $state(false);
   let error = $state<string | null>(null);
   let uploading = $state(false);
   let input = $state<HTMLInputElement | null>(null);
@@ -69,6 +93,7 @@
   async function refresh() {
     try {
       [tracks, folders] = await Promise.all([listTracks(), listFolders()]);
+      loaded = true;
     } catch (e) {
       show(e);
     }
@@ -77,9 +102,6 @@
   refresh();
 
   // --- Folders -------------------------------------------------------
-
-  /** The folder being looked at; null is the top of the Library. */
-  let folderId = $state<number | null>(null);
 
   const folderById = $derived(new Map(folders.map((f) => [f.id, f])));
 
@@ -95,9 +117,10 @@
   const pathName = (id: number | null) =>
     ["Library", ...ancestry(id).map((f) => f.name)].join(" / ");
 
-  // A folder deleted meanwhile drops back to the top.
+  // A link to a deleted folder, or the open folder deleted meanwhile,
+  // drops back to the top.
   $effect(() => {
-    if (folderId !== null && folders.length > 0 && !folderById.has(folderId)) folderId = null;
+    if (loaded && folderId !== null && !folderById.has(folderId)) onFolderGone();
   });
 
   const crumbs = $derived(ancestry(folderId));
@@ -110,7 +133,6 @@
 
   // --- Search --------------------------------------------------------
 
-  let query = $state("");
   /** The Tracks found for the query, or null while not searching. */
   let results = $state<Track[] | null>(null);
   /** Whether more Tracks matched than results holds. */
@@ -136,6 +158,16 @@
   $effect(() => {
     void query;
     const timer = setTimeout(search, 250);
+    return () => clearTimeout(timer);
+  });
+
+  // Each keystroke only replaces the URL; a search is committed, with a
+  // history entry, on Enter, on leaving the box, or after 1 s without
+  // typing.
+  const commitSearch = () => onSearch(query, true);
+  $effect(() => {
+    void query;
+    const timer = setTimeout(commitSearch, 1000);
     return () => clearTimeout(timer);
   });
 
@@ -485,7 +517,12 @@
     <label class="relative w-full sm:w-72">
       <span class="sr-only">Search the Library</span>
       <SearchIcon class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input class="pl-8" type="search" placeholder="Search title, artist, album" bind:value={query} />
+      <Input class="pl-8" type="search" placeholder="Search title, artist, album"
+        value={query}
+        oninput={(e) => onSearch(e.currentTarget.value, false)}
+        onkeydown={(e) => e.key === "Enter" && commitSearch()}
+        onblur={commitSearch}
+      />
     </label>
   </div>
 
@@ -524,7 +561,7 @@
             {#if folderId === null}
               <Breadcrumb.Page>Library</Breadcrumb.Page>
             {:else}
-              <Breadcrumb.Link href="#library" onclick={(e) => { e.preventDefault(); folderId = null; }}>Library</Breadcrumb.Link>
+              <Breadcrumb.Link href={folderHref(null)} onclick={(e) => follow(e, () => onOpenFolder(null))}>Library</Breadcrumb.Link>
             {/if}
           </Breadcrumb.Item>
           {#each crumbs as f, n (f.id)}
@@ -533,7 +570,7 @@
               {#if n === crumbs.length - 1}
                 <Breadcrumb.Page>{f.name}</Breadcrumb.Page>
               {:else}
-                <Breadcrumb.Link href="#library" onclick={(e) => { e.preventDefault(); folderId = f.id; }}>{f.name}</Breadcrumb.Link>
+                <Breadcrumb.Link href={folderHref(f.id)} onclick={(e) => follow(e, () => onOpenFolder(f.id))}>{f.name}</Breadcrumb.Link>
               {/if}
             </Breadcrumb.Item>
           {/each}
@@ -574,14 +611,14 @@
       <ul class="grid gap-1 sm:grid-cols-2 lg:grid-cols-3" aria-label="Folders">
         {#each subfolders as f (f.id)}
           <li class="group flex items-center gap-1 rounded-md border pr-1 hover:bg-muted/50">
-            <button
-              type="button"
+            <a
+              href={folderHref(f.id)}
               class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
-              onclick={() => (folderId = f.id)}
+              onclick={(e) => follow(e, () => onOpenFolder(f.id))}
             >
               <FolderIcon class="size-4 shrink-0 text-muted-foreground" />
               <span class="truncate">{f.name}</span>
-            </button>
+            </a>
             {#if organise || offered.length > 0 || playlistsEditable}
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger>
@@ -701,16 +738,13 @@
                     <td class="py-1 pr-4">{t.album}</td>
                     {#if searching}
                       <td class="py-1 pr-4">
-                        <button
-                          type="button"
+                        <a
+                          href={folderHref(t.folderId)}
                           class="text-left text-muted-foreground underline-offset-4 hover:underline"
-                          onclick={() => {
-                            folderId = t.folderId;
-                            query = "";
-                          }}
+                          onclick={(e) => follow(e, () => onOpenFolder(t.folderId))}
                         >
                           {t.folderId === null ? "Library" : (folderById.get(t.folderId)?.name ?? "")}
-                        </button>
+                        </a>
                       </td>
                     {/if}
                     <td class="py-1 pr-4 text-muted-foreground">{t.addedBy?.username ?? ""}</td>
