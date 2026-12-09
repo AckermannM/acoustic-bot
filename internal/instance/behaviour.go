@@ -15,6 +15,9 @@ type Behaviour struct {
 	// TalkDuck is the volume music plays at while others talk in the
 	// Instance's channel, in percent of its volume.
 	TalkDuck int
+	// SoundDuck is the volume music plays at while a Sound plays, in
+	// percent of its volume.
+	SoundDuck int
 	// Alone is what it does while alone in its channel.
 	Alone store.AloneMode
 	// Follow is the Voice identity of the client whose channel the
@@ -32,6 +35,7 @@ type Behaviour struct {
 func BehaviourOf(set store.InstanceSettings) Behaviour {
 	return Behaviour{
 		TalkDuck:        set.TalkDuckVolume,
+		SoundDuck:       set.SoundDuckVolume,
 		Alone:           set.AloneMode,
 		Follow:          set.FollowUID,
 		RememberChannel: set.RememberChannel,
@@ -46,6 +50,10 @@ func (m *Manager) SetBehaviour(id int64, b Behaviour) {
 	r := m.runs[id]
 	m.mu.Unlock()
 	if r != nil {
+		// A new duck volume applies to what ducks now.
+		r.mu.Lock()
+		r.applyGainLocked()
+		r.mu.Unlock()
 		if s := r.currentSession(); s != nil {
 			r.react(s)
 		}
@@ -81,7 +89,7 @@ func (m *Manager) behaviour(id int64) Behaviour {
 	if b, ok := m.behaviours[id]; ok {
 		return b
 	}
-	return Behaviour{TalkDuck: 100}
+	return Behaviour{TalkDuck: 100, SoundDuck: 100}
 }
 
 // watch reacts to what happens in the Session's channel until it ends.
@@ -222,23 +230,32 @@ func (r *run) aloneLocked(alone, hold bool) {
 	}
 }
 
-// gainLocked is the Player's gain for the Instance's volume, ducked while
-// others talk and silent while muted. r.mu is held.
+// gainLocked is the Player's gain for the music at the Instance's volume,
+// ducked while others talk and while a Sound plays, both if both, and
+// silent while muted. r.mu is held.
 func (r *run) gainLocked() float64 {
 	if r.muted {
 		return 0
 	}
 	v := r.m.volume(r.id)
+	b := r.m.behaviour(r.id)
 	if r.ducked {
-		v = v * r.m.behaviour(r.id).TalkDuck / 100
+		v = v * b.TalkDuck / 100
+	}
+	if r.player != nil && r.player.Sound() != nil {
+		v = v * b.SoundDuck / 100
 	}
 	return gain(v)
 }
 
-// applyGainLocked gives the Player the gain the Instance plays at now,
-// without restarting its encoder. r.mu is held.
+// applyGainLocked gives the Player the gains the Instance plays the music
+// and the Sound at now, without restarting its encoder. r.mu is held.
 func (r *run) applyGainLocked() {
-	if r.player != nil {
-		r.player.SetVolume(r.gainLocked())
+	if r.player == nil {
+		return
+	}
+	r.player.SetVolume(r.gainLocked())
+	if s, ok := r.player.Sound().(Sound); ok {
+		r.player.SetSoundVolume(r.soundGainLocked(s))
 	}
 }
