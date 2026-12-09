@@ -3,6 +3,7 @@ package server_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -42,7 +43,14 @@ func TestNoRouteReturnsAudio(t *testing.T) {
 	h.owner.upload(upload{"song.mp3", track})
 	const sound = "SOUND-AUDIO-BYTES"
 	addSound(t, db, o, sound)
-	h.create(loungeJSON)
+	lounge := h.create(loungeJSON)
+	h.mustDo(http.MethodPost, fmt.Sprintf("/api/v1/instances/%d/connect", lounge.ID), "")
+	h.waitFor(lounge.ID, "connected")
+	// The soundboard's routes name the Instance in the body.
+	bodies := map[string]string{
+		"POST /api/v1/sounds/{id}/play": fmt.Sprintf(`{"instance":%d}`, lounge.ID),
+		"POST /api/v1/sounds/stop":      fmt.Sprintf(`{"instance":%d}`, lounge.ID),
+	}
 
 	audio := map[string]string{"a Track": track, "a Sound": sound, "a Stream": stream}
 	for pattern, need := range server.RouteNeeds(o) {
@@ -50,7 +58,7 @@ func TestNoRouteReturnsAudio(t *testing.T) {
 			continue
 		}
 		method, target := routeRequest(pattern)
-		res := h.owner.do(method, target, "")
+		res := h.owner.do(method, target, bodies[pattern])
 		body, _ := io.ReadAll(res.Body)
 		ct := res.Header().Get("Content-Type")
 		if strings.HasPrefix(ct, "audio/") || strings.HasPrefix(ct, "video/") || ct == "application/octet-stream" {
