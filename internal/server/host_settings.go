@@ -10,6 +10,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -23,6 +24,13 @@ type linkSettings struct {
 type activitySettings struct {
 	// RetentionDays is how many days entries are kept.
 	RetentionDays int `json:"retentionDays"`
+}
+
+// soundboardSettings are the soundboard's Host settings.
+type soundboardSettings struct {
+	// MaxLengthSeconds is the longest Sound an upload may add. Sounds
+	// already there play whatever their length.
+	MaxLengthSeconds int `json:"maxLengthSeconds"`
 }
 
 // hostSettings are the Host settings with nothing to them but a value:
@@ -68,6 +76,20 @@ func (a *api) hostSettings() []route {
 		// Entries older than the new retention go at once.
 		saved: func(ctx context.Context) error { return a.o.Store.PruneActivity(ctx, time.Now()) },
 	}.routes("activity", need)...)
+	out = append(out, hostSetting[soundboardSettings]{
+		name:  "the soundboard's settings",
+		shape: "a JSON object with maxLengthSeconds",
+		get: func(ctx context.Context) (soundboardSettings, error) {
+			d, err := a.o.Store.SoundMaxLength(ctx)
+			return soundboardSettings{MaxLengthSeconds: int(d / time.Second)}, err
+		},
+		set: func(ctx context.Context, s soundboardSettings) error {
+			return a.o.Store.SetSoundMaxLength(ctx, time.Duration(s.MaxLengthSeconds)*time.Second)
+		},
+		invalid: store.ErrBadSoundMaxLength,
+		why: fmt.Sprintf("A Sound is at most %d to %d seconds long.",
+			store.MinSoundMaxLength/time.Second, store.MaxSoundMaxLength/time.Second),
+	}.routes("soundboard", need.when(feature.Soundboard))...)
 	return out
 }
 

@@ -87,8 +87,8 @@ func options(t *testing.T, db server.Store) server.Options {
 }
 
 // fakeProbe stands in for ffprobe. A file is audio unless it starts with
-// "not audio"; "tags:title|artist|album" gives it tags, and "cover:"
-// cover art.
+// "not audio"; "tags:title|artist|album" gives it tags, "cover:" cover
+// art, and "length:20s" a length other than 3 s.
 func fakeProbe(_ context.Context, path string) (audio.Info, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -102,6 +102,13 @@ func fakeProbe(_ context.Context, path string) (audio.Info, error) {
 	if tags, ok := strings.CutPrefix(s, "tags:"); ok {
 		f := strings.Split(tags, "|")
 		info.Title, info.Artist, info.Album = f[0], f[1], f[2]
+	}
+	if l, ok := strings.CutPrefix(s, "length:"); ok {
+		d, err := time.ParseDuration(strings.Fields(l)[0])
+		if err != nil {
+			return audio.Info{}, err
+		}
+		info.Duration = d
 	}
 	return info, nil
 }

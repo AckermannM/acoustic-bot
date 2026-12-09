@@ -241,7 +241,7 @@
           {:else if view.page === "egresses"}
             <Egresses {session} />
           {:else if view.page === "sounds"}
-            <Sounds {instances} />
+            <Sounds {instances} manage={session.permissions.includes("sounds.manage")} />
           {:else if view.page === "voice"}
             <VoiceIdentities />
           {:else if view.page === "about"}
