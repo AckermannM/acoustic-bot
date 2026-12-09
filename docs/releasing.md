@@ -39,3 +39,27 @@ Between releases, running the workflow by hand on `main` still publishes `:main`
    ```
 
 If the workflow refuses the tag, nothing was published: delete the tag (`git push origin :refs/tags/vX.Y.Z-beta.N` and `git tag -d vX.Y.Z-beta.N`), fix the cause on `main` and tag again.
+
+## Dependency updates
+
+[Renovate](https://docs.renovatebot.com/) opens a pull request for every dependency update, configured in [`.github/renovate.json5`](../.github/renovate.json5): Go modules and the Go toolchain, both pnpm packages, Node, the Docker base images, yt-dlp, the GitHub Actions, golangci-lint and go-licenses. It runs early on Monday mornings, opens at most 2 pull requests an hour and keeps at most 5 open; npm packages and Go modules wait 3 days after their release first. Its **Dependency Dashboard** issue lists everything pending. Dependabot only raises vulnerability alerts, and Renovate turns each into a security pull request straight away, whatever the schedule and limits.
+
+Not updated by Renovate: the Stream Deck plugin's Node beyond major 20 (`stream-deck/.nvmrc`, the oldest Node OpenDeck runs plugins with), the image pins in `deploy/`, which release prep sets, and FFmpeg, [below](#updating-ffmpeg).
+
+### Reviewing a Renovate pull request
+
+Nothing merges by itself. For each pull request:
+
+1. **Read the release notes** Renovate links, for breaking changes and anything that changes what acoustic-bot does.
+2. **Wait for CI and the image builds to go green.** The image workflow builds both images for amd64 and arm64 and smoke-tests them, which catches a base image, FFmpeg or yt-dlp that no longer fits.
+3. **Squash-merge it.**
+
+At release prep, give the changelog a line for security fixes and for bumps people can notice at runtime: yt-dlp, FFmpeg, or a base image that fixes a CVE. Routine bumps get none.
+
+### Updating FFmpeg
+
+The image builds FFmpeg from its source tarball, pinned by version and SHA-256 in the `Dockerfile`, and updated by hand. A new release shows up on the Dependency Dashboard as a reminder; Renovate opens no pull request for it unless asked from there, and that one still needs the hash.
+
+1. Pick the release from [ffmpeg.org/releases](https://ffmpeg.org/releases/) and download `ffmpeg-X.Y.tar.xz` with its `.asc` signature. Check the signature against FFmpeg's release key.
+2. Set `ARG FFMPEG_VERSION` and `ARG FFMPEG_SHA256` (`sha256sum ffmpeg-X.Y.tar.xz`) in the `Dockerfile`. `scripts/image-smoke-test.sh` reads the version from there.
+3. Open a pull request. The image workflow's smoke test checks that FFmpeg is still an LGPL build that encodes Opus and ships its source and notices.

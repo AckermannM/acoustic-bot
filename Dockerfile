@@ -3,15 +3,15 @@
 # The acoustic-bot image: the Go binary with the web UI embedded, an LGPL
 # build of FFmpeg and yt-dlp from PyPI (PRD 3.4). Built natively per
 # architecture (linux/amd64, linux/arm64); see .github/workflows/image.yml.
+#
+# Base images are pinned by tag and digest, which Renovate keeps current
+# (.github/renovate.json5). FFmpeg is updated by hand: docs/releasing.md.
 
-ARG ALPINE_VERSION=3.24
-ARG GO_VERSION=1.27.4
-ARG NODE_VERSION=24.23.0
 ARG FFMPEG_VERSION=9.1
 ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 
 # --- Web UI -----------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS web
+FROM --platform=$BUILDPLATFORM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS web
 WORKDIR /src/web
 # corepack runs the pnpm version pinned in package.json's packageManager.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -25,7 +25,7 @@ RUN pnpm run build \
     && cp -L node_modules/@fontsource-variable/inter/LICENSE /out/notice/Inter-OFL.txt
 
 # --- Go binary --------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS go
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go
 ARG TARGETOS TARGETARCH
 # The release version without its v (docs/releasing.md), or sha-<commit>.
 ARG VERSION=dev
@@ -41,7 +41,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 # --- FFmpeg, LGPL build -----------------------------------------------------
 # Built from the release tarball so the licence is ours to control: Alpine's
 # and Debian's packages are built with --enable-gpl.
-FROM alpine:${ALPINE_VERSION} AS ffmpeg
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS ffmpeg
 ARG FFMPEG_VERSION FFMPEG_SHA256
 RUN apk add --no-cache build-base nasm pkgconf opus-dev gnutls-dev zlib-dev
 WORKDIR /build
@@ -74,7 +74,7 @@ RUN ./configure \
        } > /opt/notice/SOURCE
 
 # --- yt-dlp from PyPI -------------------------------------------------------
-FROM alpine:${ALPINE_VERSION} AS ytdlp
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS ytdlp
 RUN apk add --no-cache python3
 COPY docker/yt-dlp-requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/yt-dlp \
@@ -84,7 +84,7 @@ RUN python3 -m venv /opt/yt-dlp \
     && cp /opt/yt-dlp/lib/python3*/site-packages/yt_dlp-*.dist-info/licenses/LICENSE /opt/notice/LICENSE
 
 # --- Runtime ----------------------------------------------------------------
-FROM alpine:${ALPINE_VERSION}
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache ca-certificates tzdata python3 opus gnutls zlib \
     && addgroup -S -g 10001 acoustic \
     && adduser -S -D -H -u 10001 -G acoustic acoustic \
