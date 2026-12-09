@@ -45,7 +45,7 @@ func (a *api) soundInstance(w http.ResponseWriter, r *http.Request, c *caller) (
 		return store.Instance{}, false
 	}
 	if req.Instance == nil {
-		return a.whereIAm(w, r, c)
+		return a.whereIAm(w, r, c, func(in store.Instance) bool { return maySound(c, in) })
 	}
 	in, err := a.o.Store.Instance(r.Context(), *req.Instance)
 	found := err == nil
@@ -70,8 +70,8 @@ func (a *api) soundInstance(w http.ResponseWriter, r *http.Request, c *caller) (
 
 // whereIAm returns the Instance "where I am": of the connected Instances
 // in a channel with one of c's linked Voice identities, the one with the
-// lowest ID that c may play a Sound on. With none it answers 409.
-func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller) (store.Instance, bool) {
+// lowest ID that admits lets through. With none it answers 409.
+func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller, admits func(store.Instance) bool) (store.Instance, bool) {
 	vis, err := a.o.Store.UserVoiceIdentities(r.Context(), c.user.ID)
 	if err != nil {
 		internalError(w, r, "list Voice identities", err)
@@ -90,7 +90,7 @@ func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller) (store
 			internalError(w, r, "look up Instance", err)
 			return store.Instance{}, false
 		}
-		if maySound(c, in) {
+		if admits(in) {
 			return in, true
 		}
 	}

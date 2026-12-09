@@ -1,13 +1,11 @@
 // The Play Sound key: plays one of the Host's Sounds where the User is, or on
 // a pinned Instance. Its title is the Sound's name; its image is whatever the
 // User set in the app.
-import type { ApiClient } from "../api";
-import type { Choices } from "../inspector-protocol";
 import type { KeyAction, KeyContext } from "../key-action";
 import { pluginUuid } from "../plugin-uuid";
 import { KeyRefusal } from "../refusal";
-import type { Session } from "../session";
 import type { JsonObject } from "../streamdeck";
+import { choices } from "./target";
 
 export const playSoundAction = `${pluginUuid}.play-sound`;
 
@@ -53,15 +51,3 @@ export const playSound: KeyAction<PlaySoundSettings> = {
     return { sounds, instances };
   },
 };
-
-/** A list from the Host, or the reason it couldn't be had. */
-async function choices(
-  session: Session,
-  list: (api: ApiClient) => Promise<{ id: number; name: string }[]>,
-): Promise<Choices> {
-  try {
-    return { items: await session.call(list), error: null };
-  } catch (e) {
-    return { items: [], error: e instanceof Error ? e.message : String(e) };
-  }
-}

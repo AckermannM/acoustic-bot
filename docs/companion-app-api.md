@@ -70,7 +70,7 @@ What the token may do is, at the time of each request:
 |-------|--------|
 | `sounds:read` | `GET /api/v1/sounds`; `sounds` events on the [WebSocket](#live-updates-websocket) |
 | `sounds:play` | `POST /api/v1/sounds/{id}/play`, `POST /api/v1/sounds/stop` |
-| `playback:read` | `GET /api/v1/instances`, `GET /api/v1/instances/{id}` (its status, with the Queue); Instance events on the [WebSocket](#live-updates-websocket) |
+| `playback:read` | `GET /api/v1/instances`, `GET /api/v1/instances/{id}` (its status, with the Queue), `GET /api/v1/instances/where-i-am`; Instance events on the [WebSocket](#live-updates-websocket) |
 | `playback:control` | `POST /api/v1/instances/{id}/pause`, `/resume`, `/next`, `/previous`, `/seek`, `/volume`, `PUT /api/v1/instances/{id}/repeat`, `POST /api/v1/instances/{id}/queue` and `/queue/front` |
 
 Every other route refuses every token with `403`: Streams, downloads, Playlists, removing from the Queue, Library and Sound changes, settings, administration, and My apps itself (an app can't list or revoke apps).
@@ -105,6 +105,12 @@ List the Instances and what they play (`playback:read`); one Instance, with its 
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances"
+```
+
+Find the Instance "where I am" (`playback:read`), as `GET /api/v1/instances/{id}` shows it. Of the connected Instances in a channel with one of your linked Voice identities, and that the token may use, the one with the lowest ID; with none, `409`. The playback calls below name their Instance, so an app that controls playback "where I am" looks it up first:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances/where-i-am"
 ```
 
 Control playback (`playback:control`):

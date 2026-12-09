@@ -50,6 +50,12 @@ export class Session {
     return this.view;
   }
 
+  /** The Host and token while paired, for the events WebSocket; else null. */
+  get credentials(): { host: string; token: string } | null {
+    const { host, token } = this.stored;
+    return token ? { host, token } : null;
+  }
+
   /** Calls listener whenever the pairing view changes. Returns an unsubscribe. */
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);

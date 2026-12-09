@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { playSoundAction } from "../src/actions/play-sound";
 import type { InspectorState } from "../src/inspector-protocol";
-import { startPlugin } from "../src/plugin";
+import { startPlugin, type Plugin } from "../src/plugin";
 import { FakeClock } from "./fake-clock";
 import { FakeHost } from "./fake-host";
 import { FakeStreamDeck, type FakeKey } from "./fake-stream-deck";
@@ -9,6 +9,7 @@ import { FakeStreamDeck, type FakeKey } from "./fake-stream-deck";
 let host: FakeHost;
 let deck: FakeStreamDeck;
 let clock: FakeClock;
+let plugin: Plugin | undefined;
 
 beforeEach(async () => {
   host = await FakeHost.start();
@@ -16,7 +17,10 @@ beforeEach(async () => {
   clock = new FakeClock();
 });
 
-afterEach(() => host.close());
+afterEach(async () => {
+  plugin?.stop();
+  await host.close();
+});
 
 /** What the key's open property inspector was last told. */
 function shown(key: FakeKey): InspectorState {
@@ -25,7 +29,7 @@ function shown(key: FakeKey): InspectorState {
 
 /** The plugin, started, with a Play Sound key whose inspector is open. */
 async function openInspector(): Promise<FakeKey> {
-  await startPlugin(deck, { clock });
+  plugin = await startPlugin(deck, { clock });
   const key = await deck.addKey(playSoundAction);
   await deck.openInspector(key);
   return key;
@@ -97,7 +101,7 @@ describe("pairing", () => {
   });
 
   it("is asked for by a key pressed before it", async () => {
-    await startPlugin(deck, { clock });
+    plugin = await startPlugin(deck, { clock });
     const key = await deck.addKey(playSoundAction, { sound: { id: 1, name: "Airhorn" }, instance: null });
     await deck.openInspector(key);
 

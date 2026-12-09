@@ -23,6 +23,37 @@ export type DevicePoll =
 export type Sound = { id: number; name: string };
 export type Instance = { id: number; name: string };
 
+/** What an Instance plays, as far as the keys show it. */
+export type InstanceStatus = Instance & {
+  volume: number;
+  paused: boolean;
+  /** The Track, Station or Stream it plays, or null. artist may be "". */
+  playing: { title: string; artist: string } | null;
+};
+
+/**
+ * The part of an Instance the keys use, from the Host's JSON for it (as
+ * GET /api/v1/instances/{id} and the WebSocket show it).
+ */
+export function instanceStatus(raw: unknown): InstanceStatus {
+  const r = (raw ?? {}) as {
+    id?: unknown;
+    name?: unknown;
+    volume?: unknown;
+    status?: { paused?: unknown; playing?: { title?: unknown; artist?: unknown } | null };
+  };
+  const p = r.status?.playing;
+  return {
+    id: Number(r.id),
+    name: typeof r.name === "string" ? r.name : "",
+    volume: typeof r.volume === "number" ? r.volume : 0,
+    paused: r.status?.paused === true,
+    playing: p
+      ? { title: typeof p.title === "string" ? p.title : "", artist: typeof p.artist === "string" ? p.artist : "" }
+      : null,
+  };
+}
+
 /**
  * A call the Host refused, or that never reached it (status 0). message is
  * a sentence fit to show the User.
@@ -96,6 +127,39 @@ export class ApiClient {
   async playSound(sound: number, instance: number | null): Promise<Instance> {
     const { id, name } = await this.call<Instance>("POST", `/sounds/${sound}/play`, { instance });
     return { id, name };
+  }
+
+  /** Stops the Sound on the Instance, or where the User is when null (sounds:play). */
+  async stopSound(instance: number | null): Promise<InstanceStatus> {
+    return instanceStatus(await this.call("POST", "/sounds/stop", { instance }));
+  }
+
+  /** The Instance "where I am" (playback:read); 409 when there is none. */
+  async whereIAm(): Promise<InstanceStatus> {
+    return instanceStatus(await this.call("GET", "/instances/where-i-am"));
+  }
+
+  /** One Instance (playback:read). */
+  async instance(id: number): Promise<InstanceStatus> {
+    return instanceStatus(await this.call("GET", `/instances/${id}`));
+  }
+
+  /** The playback controls (playback:control). Each answers the Instance. */
+  async pause(id: number): Promise<InstanceStatus> {
+    return instanceStatus(await this.call("POST", `/instances/${id}/pause`));
+  }
+
+  async resume(id: number): Promise<InstanceStatus> {
+    return instanceStatus(await this.call("POST", `/instances/${id}/resume`));
+  }
+
+  async next(id: number): Promise<InstanceStatus> {
+    return instanceStatus(await this.call("POST", `/instances/${id}/next`));
+  }
+
+  /** Sets the volume, 0 to 100. */
+  async setVolume(id: number, volume: number): Promise<InstanceStatus> {
+    return instanceStatus(await this.call("POST", `/instances/${id}/volume`, { volume }));
   }
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
