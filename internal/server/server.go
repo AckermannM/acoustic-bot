@@ -308,6 +308,10 @@ type api struct {
 	pairings             *pairings
 	deviceCodesPerClient *rateLimit
 	wrongUserCodes       *rateLimit
+	// accessChanged wakes the events WebSockets when access may have
+	// ended without anything else changing: a Companion App revoked, a
+	// User deleted, a Feature switch turned. Each checks its caller again.
+	accessChanged wakeup
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
@@ -365,7 +369,7 @@ func (a *api) routes() []route {
 		{"DELETE /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.clearQueue},
 		{"DELETE /api/v1/instances/{id}/queue/{item}", onInstance(access.PlaybackControl), a.removeFromQueue},
 		{"POST /api/v1/instances/{id}/queue/{item}/move", onInstance(access.PlaybackControl), a.moveInQueue},
-		{"GET /api/v1/events", signedIn, a.events},
+		{"GET /api/v1/events", eventsNeed, a.events},
 
 		{"GET /api/v1/tracks", requires(access.LibraryView), a.listTracks},
 		{"GET /api/v1/search", requires(access.LibraryView), a.search},

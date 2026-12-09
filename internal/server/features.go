@@ -148,6 +148,7 @@ func (a *api) setFeature(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !*req.On {
 		a.dropWork(sw.ID)
 	}
+	a.accessChanged.wake()
 	if before.Saved != *req.On {
 		a.o.Log.InfoContext(r.Context(), "Feature switch saved", "feature", sw.Key, "on", *req.On, "by", c.user.ID)
 		action := activity.FeatureTurnedOff
