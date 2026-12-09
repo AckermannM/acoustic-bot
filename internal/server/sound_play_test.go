@@ -272,6 +272,7 @@ func TestASoundStartingAndEndingAreInstanceChanges(t *testing.T) {
 	if got := ev.nextSound(lounge.ID); got != "" {
 		t.Errorf("after its end: Sound %q, want none", got)
 	}
+	h.clock.add(time.Minute) // past the cooldown between Sounds
 	playSound(h.owner, h.rimshot, lounge.ID)
 	ev.nextSound(lounge.ID)
 	stopSound(h.owner, lounge.ID)
