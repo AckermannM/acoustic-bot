@@ -2,17 +2,24 @@
 // licence notices beside it, validates the folder against Elgato's manifest
 // schema and packs it into dist/<uuid>.streamDeckPlugin.
 //
-// usage: node build.mjs [--no-pack]   (--no-pack: only fill the folder,
-// e.g. to copy it into OpenDeck's plugins folder while developing)
+// usage: [VERSION=X.Y.Z[-beta.N]] node build.mjs [--no-pack]
+//   --no-pack: only fill the folder, e.g. to copy it into OpenDeck's
+//   plugins folder while developing.
+//   VERSION: the release version, stamped into the packed manifest in four
+//   parts (scripts/release.mjs): X.Y.Z-beta.N is X.Y.Z.N, X.Y.Z is
+//   X.Y.Z.1000. Without it the manifest keeps the repo's placeholder.
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { pluginVersion } from "../scripts/release.mjs";
 
 const uuid = "io.github.ackermannm.acoustic-bot";
 const folder = `${uuid}.sdPlugin`;
 const pack = !process.argv.includes("--no-pack");
+// Mapped before building, so a bad VERSION fails at once.
+const version = process.env.VERSION ? pluginVersion(process.env.VERSION) : undefined;
 
 rmSync(join(folder, "bin"), { recursive: true, force: true });
 
@@ -62,22 +69,31 @@ writeFileSync(join(folder, "LICENSES.txt"), notices.join("\n") + "\n");
 
 if (pack) {
   const streamdeck = (...args) => execFileSync("pnpm", ["exec", "streamdeck", ...args, "--no-update-check"], { stdio: "inherit" });
+  const readManifest = (dir) => JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+  const writeManifest = (dir, manifest) => writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 
-  // Elgato's schema knows only Windows and macOS; the "linux" entry is for
-  // OpenDeck (docs/stream-deck/opendeck-findings.md). Validate everything
-  // else on a copy without it, then pack the real folder.
   const tmp = mkdtempSync(join(tmpdir(), "acoustic-bot-stream-deck-"));
   try {
-    const copy = join(tmp, folder);
-    cpSync(folder, copy, { recursive: true });
-    const manifest = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
+    // Pack a copy, so the release version stays out of the checked-in manifest.
+    const staged = join(tmp, "pack", folder);
+    cpSync(folder, staged, { recursive: true });
+    if (version) writeManifest(staged, { ...readManifest(staged), Version: version });
+
+    // Elgato's schema knows only Windows and macOS; the "linux" entry is for
+    // OpenDeck (docs/stream-deck/opendeck-findings.md). Validate everything
+    // else on a copy without it, then pack the copy with it.
+    const copy = join(tmp, "validate", folder);
+    cpSync(staged, copy, { recursive: true });
+    const manifest = readManifest(copy);
     manifest.OS = manifest.OS.filter((os) => os.Platform !== "linux");
-    writeFileSync(join(copy, "manifest.json"), JSON.stringify(manifest, null, 2));
+    writeManifest(copy, manifest);
     streamdeck("validate", copy);
+
+    rmSync("dist", { recursive: true, force: true });
+    console.log('\nPacking. The two errors about "OS" below are the linux entry, and expected:');
+    streamdeck("pack", staged, "--output", "dist", "--ignore-validation", "--no-file-list");
+    console.log(`Packed version ${readManifest(staged).Version}.`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
-  rmSync("dist", { recursive: true, force: true });
-  console.log('\nPacking. The two errors about "OS" below are the linux entry, and expected:');
-  streamdeck("pack", folder, "--output", "dist", "--ignore-validation", "--no-file-list");
 }

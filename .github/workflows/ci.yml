@@ -78,6 +78,7 @@ jobs:
       # The scripts below must run on that Node, not one pnpm brings.
       - run: pnpm exec node --version | grep -x "v$(cat .nvmrc)"
       - run: pnpm run lint
+      # Also tests the release rules in scripts/release.mjs.
       - run: pnpm run check
       - run: pnpm run build
       - uses: actions/upload-artifact@v7
@@ -85,6 +86,17 @@ jobs:
           name: stream-deck-plugin
           path: stream-deck/dist/*.streamDeckPlugin
           if-no-files-found: error
+
+  release-pins:
+    name: Release pins
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Both Compose files pin one released version, which has its
+      # CHANGELOG.md section (docs/releasing.md).
+      - run: node scripts/release.mjs check-pins
 
   licences:
     name: Licence audit

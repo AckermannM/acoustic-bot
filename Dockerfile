@@ -27,6 +27,7 @@ RUN pnpm run build \
 # --- Go binary --------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS go
 ARG TARGETOS TARGETARCH
+# The release version without its v (docs/releasing.md), or sha-<commit>.
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./

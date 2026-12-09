@@ -7,7 +7,10 @@
 
 services:
   acoustic-bot:
-    image: ghcr.io/ackermannm/acoustic-bot:main
+    # A release, pinned exactly. To upgrade, back up the data volume, change
+    # the tag, pull and restart (docs/deployment.md). Run the same version
+    # on your Egresses.
+    image: ghcr.io/ackermannm/acoustic-bot:0.1.0-beta.1
     restart: unless-stopped
     # Room for every Instance to leave its Voice server cleanly on shutdown.
     stop_grace_period: 30s

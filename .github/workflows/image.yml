@@ -1,13 +1,19 @@
-name: Image
+name: Image and release
 
 # Builds the acoustic-bot and acoustic-bot-egress images natively on amd64
 # and arm64 runners and smoke-tests each.
 #
 # - Pull requests build and test, unless they only touch docs.
-# - Publishing is a deliberate step: run this workflow by hand ("Run
-#   workflow") on main. It pushes each image to GHCR as one multi-arch
-#   image, tagged main, sha-<commit> and, if given, the `tag` input. Run on
-#   another branch, it only builds and tests.
+# - Run by hand ("Run workflow") on main, it publishes both images to GHCR
+#   as multi-arch images tagged main and sha-<commit>: builds between
+#   releases. Run on another branch, it only builds and tests.
+# - Pushing a release tag (vX.Y.Z or vX.Y.Z-beta.N) releases. The Version
+#   job refuses the tag, before anything is built or published, unless it
+#   is on main, CHANGELOG.md has its section and both Compose files pin
+#   exactly its version (scripts/release.mjs, docs/releasing.md). Then the
+#   images are published tagged with the version and beta/latest, and a
+#   GitHub Release gets the changelog section, the Stream Deck plugin, the
+#   standalone Egress binaries and SHA256SUMS.
 
 on:
   pull_request:
@@ -15,12 +21,10 @@ on:
       - "**.md"
       - "docs/**"
       - "LICENSE"
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Extra image tag and version, e.g. v0.1.0 (optional)"
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -31,27 +35,52 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io/ackermannm
-  PUBLISH: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+  # push runs only for v* tags.
+  RELEASE: ${{ github.event_name == 'push' }}
+  PUBLISH: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
 
 jobs:
   version:
     name: Version
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.v.outputs.version }}
+      version: ${{ steps.release.outputs.version || steps.build.outputs.version }}
+      image-tags: ${{ steps.release.outputs.image-tags || steps.build.outputs.image-tags }}
+      plugin-version: ${{ steps.release.outputs.plugin-version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
     steps:
-      - id: v
-        env:
-          TAG: ${{ inputs.tag }}
+      - id: build
+        if: env.RELEASE != 'true'
         run: |
-          if [ -z "$TAG" ]; then
-            echo "version=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-          elif printf '%s' "$TAG" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
-            echo "version=$TAG" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::tag must look like v1.2.3 or 1.2.3-rc.1, got: $TAG"
+          sha="sha-${GITHUB_SHA::12}"
+          echo "version=$sha" >> "$GITHUB_OUTPUT"
+          echo "image-tags=main $sha" >> "$GITHUB_OUTPUT"
+      # A release: refuse the tag before anything is built or published.
+      - if: env.RELEASE == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tagged commit is on main
+        if: env.RELEASE == 'true'
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME is on $(git rev-parse --short HEAD), which is not on main"
             exit 1
           fi
+      - name: Format, changelog section and Compose pins
+        id: release
+        if: env.RELEASE == 'true'
+        run: |
+          node scripts/release.mjs check-tag "$GITHUB_REF_NAME" "$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/release.env"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/release.env"
+      - if: env.RELEASE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+          retention-days: 1
 
   build:
     name: Build ${{ matrix.image }} ${{ matrix.platform }}
@@ -92,6 +121,16 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform }}
       - name: Smoke test
         run: ${{ matrix.smoke-test }} ${{ matrix.image }}:ci
+      - name: Reports its version
+        env:
+          IMAGE: ${{ matrix.image }}:ci
+          WANT: ${{ needs.version.outputs.version }}
+        run: |
+          got=$(docker run --rm "$IMAGE" version)
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::$IMAGE reports version $got, want $WANT"
+            exit 1
+          fi
       - if: env.PUBLISH == 'true'
         uses: docker/login-action@v4
         with:
@@ -126,10 +165,90 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  plugin:
+    name: Stream Deck plugin
+    if: github.event_name == 'push'
+    needs: version
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: stream-deck
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: stream-deck/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: stream-deck/.nvmrc
+      - run: pnpm install --frozen-lockfile
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: pnpm run build
+      - name: The bundle's manifest carries the version
+        env:
+          WANT: ${{ needs.version.outputs.plugin-version }}
+        run: |
+          got=$(unzip -p dist/*.streamDeckPlugin '*/manifest.json' | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).Version))')
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::the plugin's manifest says $got, want $WANT"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-plugin
+          path: stream-deck/dist/*.streamDeckPlugin
+          if-no-files-found: error
+          retention-days: 1
+
+  egress-binaries:
+    name: Egress binaries
+    if: github.event_name == 'push'
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # As Dockerfile.egress builds it: static, stripped, the version
+      # through ldflags.
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=$VERSION" \
+              -o "dist/acoustic-bot-egress-linux-$arch" ./cmd/acoustic-bot-egress
+          done
+          got=$(dist/acoustic-bot-egress-linux-amd64 version)
+          if [ "$got" != "$VERSION" ]; then
+            echo "::error::the Egress binary reports $got, want $VERSION"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-egress
+          path: dist/acoustic-bot-egress-linux-*
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish multi-arch ${{ matrix.image }}
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [version, build]
+    # A release publishes only once its other assets have built too.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' &&
+      needs.plugin.result == 'success' && needs.egress-binaries.result == 'success'))
+    needs: [version, build, plugin, egress-binaries]
     strategy:
       matrix:
         image: [acoustic-bot, acoustic-bot-egress]
@@ -156,10 +275,42 @@ jobs:
       - name: Create manifest list
         working-directory: ${{ runner.temp }}/digests
         env:
-          TAG: ${{ inputs.tag }}
+          TAGS: ${{ needs.version.outputs.image-tags }}
         run: |
-          tags="-t $IMAGE:main -t $IMAGE:sha-${GITHUB_SHA::12}"
-          if [ -n "$TAG" ]; then tags="$tags -t $IMAGE:$TAG"; fi
-          # shellcheck disable=SC2086 # split tags and digests into arguments
-          docker buildx imagetools create $tags $(printf "$IMAGE@sha256:%s " *)
-      - run: docker buildx imagetools inspect "$IMAGE:main"
+          tags=()
+          for t in $TAGS; do tags+=(-t "$IMAGE:$t"); done
+          # shellcheck disable=SC2046 # split digests into arguments
+          docker buildx imagetools create "${tags[@]}" $(printf "$IMAGE@sha256:%s " *)
+      - env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: docker buildx imagetools inspect "$IMAGE:$VERSION"
+
+  release:
+    name: GitHub Release
+    if: github.event_name == 'push'
+    needs: [version, plugin, egress-binaries, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/release
+          pattern: release-*
+          merge-multiple: true
+      - name: Create the release
+        working-directory: ${{ runner.temp }}/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          assets=(*.streamDeckPlugin acoustic-bot-egress-linux-amd64 acoustic-bot-egress-linux-arm64)
+          sha256sum "${assets[@]}" > SHA256SUMS
+          cat SHA256SUMS
+          flags=()
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "acoustic-bot $VERSION" --notes-file notes.md "${flags[@]}" \
+            "${assets[@]}" SHA256SUMS

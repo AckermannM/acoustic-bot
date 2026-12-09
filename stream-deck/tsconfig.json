@@ -9,6 +9,9 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "skipLibCheck": true,
+    // For ../scripts/release.mjs, which the tests import: typed by its JSDoc.
+    "allowJs": true,
+    "checkJs": true,
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]
