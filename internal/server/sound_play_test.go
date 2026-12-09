@@ -111,6 +111,7 @@ func (h *soundHost) levels() []int16 {
 func TestAPlayedSoundShowsInTheStatusUntilItEnds(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 
 	res := h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/sounds/%d/play", h.rimshot), fmt.Sprintf(`{"instance":%d}`, lounge.ID))
 	if res.Code != http.StatusOK {
@@ -129,11 +130,13 @@ func TestAPlayedSoundShowsInTheStatusUntilItEnds(t *testing.T) {
 func TestPlayASoundOnTheInstanceIsWhatPlayingASoundThereNeeds(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	other := h.connected(`{"name":"Other","nickname":"Other Bot","serverAddress":"ts2.example.org"}`)
 	player, pu := h.addUser("pat")
 	g := toUser(h.role("Listener"), pu)
 	g["instanceId"] = lounge.ID
 	h.grant(g)
+	h.joinAs(player, lounge)
 	stranger, _ := h.addUser("sam")
 
 	if code := playSound(stranger, h.rimshot, lounge.ID); code != http.StatusForbidden {
@@ -179,6 +182,7 @@ func TestPlayingASoundNeedsAConnectedInstanceAndAKnownSound(t *testing.T) {
 func TestStopStopsASoundSomeoneElseStarted(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	player, pu := h.addUser("pat")
 	g := toUser(h.role("Listener"), pu)
 	g["instanceId"] = lounge.ID
@@ -202,6 +206,7 @@ func TestStopStopsASoundSomeoneElseStarted(t *testing.T) {
 func TestWithTheSoundboardOffNoSoundStartsButOnePlayingPlaysOut(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	playSound(h.owner, h.rimshot, lounge.ID)
 	h.waitSound(lounge.ID, "Rimshot")
 
@@ -262,6 +267,7 @@ func (s *eventStream) nextSound(id int64) string {
 func TestASoundStartingAndEndingAreInstanceChanges(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	ev := h.events(h.owner)
 
 	playSound(h.owner, h.rimshot, lounge.ID)
@@ -284,6 +290,7 @@ func TestASoundStartingAndEndingAreInstanceChanges(t *testing.T) {
 func TestAnImportedSoundPlaysAtItsOwnVolume(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	h.mustDo(http.MethodPost, fmt.Sprintf("/api/v1/instances/%d/volume", lounge.ID), `{"volume":100}`)
 
 	if code := playSound(h.owner, h.airhorn, lounge.ID); code != http.StatusOK {

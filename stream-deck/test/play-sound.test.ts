@@ -109,6 +109,19 @@ describe("a refused Play Sound press", () => {
     expect(shown(key).refusal).toBe(error);
   });
 
+  it("pinned to an Instance whose channel the User isn't in, shows the refusal like the others", async () => {
+    const error = "You must be in that Instance's channel to play a Sound there.";
+    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, code: "not-where-i-am", error });
+    const key = await deck.addKey(playSoundAction, { ...airhorn, instance: 2 });
+    await deck.openInspector(key);
+
+    await deck.press(key);
+
+    expect(key.alerts).toBe(1);
+    expect(key.title).toBe("Not in a\nchannel");
+    expect(shown(key).refusal).toBe(error);
+  });
+
   it("still shows in the title and the inspector when the app has no alert", async () => {
     deck.alertsWork = false;
     host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, code: "instance-offline", error: "The Instance isn't connected." });

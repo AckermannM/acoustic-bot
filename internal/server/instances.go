@@ -70,6 +70,10 @@ type instanceInfo struct {
 	Status          instance.Status `json:"status"`
 	// Permissions are what the caller may do on this Instance.
 	Permissions []access.Permission `json:"permissions"`
+	// YouAreHere is whether the Instance's channel holds one of the
+	// caller's linked Voice identities: a Sound plays only there. It says
+	// nothing of anyone else.
+	YouAreHere bool `json:"youAreHere"`
 }
 
 func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
@@ -104,6 +108,7 @@ func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 		ReturnAfterKick:         in.Settings.ReturnAfterKick,
 		Status:                  st,
 		Permissions:             c.on(in).List(),
+		YouAreHere:              a.isHere(c, in.ID),
 	}
 }
 
@@ -408,16 +413,7 @@ const notWhereIAmMessage = "You aren't in a channel with an Instance you may use
 // none it answers 409. It serves both this route and a Sound played or
 // stopped "where I am".
 func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller, n need) (store.Instance, bool) {
-	vis, err := a.o.Store.UserVoiceIdentities(r.Context(), c.user.ID)
-	if err != nil {
-		internalError(w, r, "list Voice identities", err)
-		return store.Instance{}, false
-	}
-	uids := make([]string, 0, len(vis))
-	for _, v := range vis {
-		uids = append(uids, v.UID)
-	}
-	for _, id := range a.o.Instances.Where(uids) {
+	for _, id := range a.o.Instances.Where(c.voiceUIDs) {
 		in, err := a.o.Store.Instance(r.Context(), id)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -432,6 +428,12 @@ func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller, n need
 	}
 	writeRefusal(w, http.StatusConflict, codeNotWhereIAm, notWhereIAmMessage)
 	return store.Instance{}, false
+}
+
+// isHere reports whether the channel of the Instance id holds one of c's
+// linked Voice identities.
+func (a *api) isHere(c *caller, id int64) bool {
+	return slices.Contains(a.o.Instances.Where(c.voiceUIDs), id)
 }
 
 func (a *api) getInstance(w http.ResponseWriter, r *http.Request, c *caller) {

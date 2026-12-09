@@ -81,6 +81,7 @@ type httpResult struct {
 func TestAnAppPairsWithADeviceCodeAndGetsWhatWasApproved(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	other := h.connected(`{"name":"Other","nickname":"Other Bot","serverAddress":"ts2.example.org"}`)
 
 	code := h.requestDeviceCode("Stream Deck", "sounds:play", "playback:read", "playback:control")

@@ -132,16 +132,22 @@ func (r *run) react(s voice.Session) {
 	b := r.m.behaviour(r.id)
 	here := s.Channel().ID
 	alone, talking, follow := true, false, ""
+	var present []string
 	for _, c := range s.Clients() {
 		if c.ChannelID == here {
 			alone, talking = false, talking || c.Talking
+			present = append(present, c.UID)
 		}
 		if b.Follow != "" && c.UID == b.Follow && follow == "" {
 			follow = c.ChannelID
 		}
 	}
 
-	todo := r.reactLocked(s, b, here, talking, alone, follow)
+	slices.Sort(present)
+	todo := r.reactLocked(s, b, here, talking, alone, follow, slices.Compact(present))
+	if todo.presence {
+		r.m.Changed(r.id)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), reactTimeout)
 	defer cancel()
 	if todo.remember != nil {
@@ -169,17 +175,23 @@ type reaction struct {
 	follow string
 	// remember is the channel to save as the Instance's own, if any.
 	remember *voice.Config
+	// presence is set when the Voice identities in the Instance's channel
+	// changed, which changes who may play a Sound there.
+	presence bool
 }
 
 // reactLocked is react under r.mu: it ducks, mutes or holds the Track, and
 // returns what is left to do. follow is the channel of the client the
-// Instance follows, if any.
-func (r *run) reactLocked(s voice.Session, b Behaviour, here string, talking, alone bool, follow string) reaction {
+// Instance follows, if any; present are the UIDs in its channel, sorted.
+func (r *run) reactLocked(s voice.Session, b Behaviour, here string, talking, alone bool, follow string, present []string) reaction {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var todo reaction
 	if r.session != s {
 		return todo
+	}
+	if !slices.Equal(r.present, present) {
+		r.present, todo.presence = present, true
 	}
 	muted := alone && b.Alone == store.AloneMute
 	if r.ducked != talking || r.muted != muted {

@@ -81,6 +81,8 @@ func TestATokenHearsNowPlayingOnItsInstancesOnly(t *testing.T) {
 	h := newSoundHost(t)
 	a := h.connected(loungeJSON)
 	b := h.connected(`{"name":"Other","nickname":"Other Bot","serverAddress":"ts2.example.org"}`)
+	h.joinAs(h.owner, a)
+	h.joinAs(h.owner, b)
 	app := h.app(h.owner.personalToken("Lounge deck", []string{"playback:read"}, a.ID).Token)
 	ev := h.openEvents(app)
 
@@ -118,6 +120,7 @@ func (s *eventStream) closeCode() (websocket.StatusCode, string) {
 func TestATokenHearsOfNowPlayingAndSoundsOnlyByItsScopes(t *testing.T) {
 	h := newSoundHost(t)
 	a := h.connected(loungeJSON)
+	h.joinAs(h.owner, a)
 	reader := h.openEvents(h.app(h.owner.personalToken("Now playing", []string{"playback:read", "sounds:play"}).Token))
 	lister := h.openEvents(h.app(h.owner.personalToken("Board", []string{"sounds:read"}).Token))
 	if first := reader.nextApp(); first.Type != "instances" || !slices.Equal(first.instanceIDs(), []int64{a.ID}) {
@@ -151,6 +154,7 @@ func TestATokenHearsOfNowPlayingAndSoundsOnlyByItsScopes(t *testing.T) {
 func TestNoLibraryEventReachesAToken(t *testing.T) {
 	h := newSoundHost(t)
 	a := h.connected(loungeJSON)
+	h.joinAs(h.owner, a)
 	app := h.events(h.app(h.owner.personalToken("Everything", []string{"sounds:read", "sounds:play", "playback:read", "playback:control"}).Token))
 
 	h.owner.folder("Rock", 0)
