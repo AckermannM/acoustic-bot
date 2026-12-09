@@ -296,7 +296,7 @@ func noSuchInstance(w http.ResponseWriter) {
 const notConnectedMsg = "The Instance isn't connected."
 
 func notConnected(w http.ResponseWriter) {
-	writeError(w, http.StatusConflict, notConnectedMsg)
+	writeRefusal(w, http.StatusConflict, codeInstanceOffline, notConnectedMsg)
 }
 
 // readJSON decodes a small JSON request body into v, or answers 400 with
@@ -430,7 +430,7 @@ func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller, n need
 			return in, true
 		}
 	}
-	writeError(w, http.StatusConflict, notWhereIAmMessage)
+	writeRefusal(w, http.StatusConflict, codeNotWhereIAm, notWhereIAmMessage)
 	return store.Instance{}, false
 }
 

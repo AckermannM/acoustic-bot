@@ -112,7 +112,7 @@ func (a *api) startSoundCooldown(w http.ResponseWriter, r *http.Request, c *call
 	if wait > 0 {
 		secs := strconv.Itoa(int((wait + time.Second - 1) / time.Second))
 		w.Header().Set("Retry-After", secs)
-		writeError(w, http.StatusTooManyRequests, "Wait "+secs+" s before your next Sound.")
+		writeRefusal(w, http.StatusTooManyRequests, codeSoundCooldown, "Wait "+secs+" s before your next Sound.")
 		return nil, false
 	}
 	return undo, true
