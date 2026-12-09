@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -90,6 +91,7 @@ func TestATokenHearsNowPlayingOnItsInstancesOnly(t *testing.T) {
 	// was kept from it.
 	playSound(h.owner, h.rimshot, b.ID)
 	h.waitSound(b.ID, "Rimshot")
+	h.clock.add(time.Minute) // past the cooldown between Sounds
 	playSound(h.owner, h.rimshot, a.ID)
 	if got := ev.untilInstance(a.ID, b.ID); got != "Rimshot" {
 		t.Errorf("A's now playing = %q, want the Rimshot", got)

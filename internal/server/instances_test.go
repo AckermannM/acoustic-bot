@@ -62,6 +62,8 @@ type host struct {
 	m     *instance.Manager
 	// decode is how its Instances decode Tracks; nil means a long tone.
 	decode decodeFunc
+	// clock is the Host's time, which moves only when a test moves it.
+	clock *testClock
 }
 
 // decodeFunc is an instance.Options.Decode.
@@ -108,8 +110,13 @@ func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Op
 	})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })
 	o.Instances = m
+	var clock *testClock
+	if o.Now == nil {
+		clock = &testClock{now: time.Now()}
+		o.Now = clock.Now
+	}
 	h := server.New(o)
-	return &host{t: t, db: db, platform: p, h: h, owner: newClient(t, h), blobs: o.Blobs.Dir(), o: o, m: m, decode: decode}
+	return &host{t: t, db: db, platform: p, h: h, owner: newClient(t, h), blobs: o.Blobs.Dir(), o: o, m: m, decode: decode, clock: clock}
 }
 
 // restarted stops the Host's Instances and returns the same Host started
@@ -119,6 +126,7 @@ func (h *host) restarted() *host {
 	h.m.Shutdown(h.t.Context())
 	h2 := startHost(h.t, h.db, h.platform, h.o, h.decode)
 	h2.owner.cookie = h.owner.cookie
+	h2.clock = h.clock
 	return h2
 }
 

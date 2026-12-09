@@ -94,7 +94,8 @@ type Store interface {
 	EditSound(ctx context.Context, id int64, name string, volume int) error
 	DeleteSound(ctx context.Context, id int64) (store.Sound, bool, error)
 	SoundMaxLength(ctx context.Context) (time.Duration, error)
-	SetSoundMaxLength(ctx context.Context, d time.Duration) error
+	SoundCooldown(ctx context.Context) (time.Duration, error)
+	SetSoundboardSettings(ctx context.Context, v store.SoundboardSettings) error
 
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
@@ -237,6 +238,8 @@ type Options struct {
 	// Log is the server log, which warns of Host problems as they start
 	// and records Feature switch changes; nil means slog.Default().
 	Log *slog.Logger
+	// Now is the time the Sound cooldown counts by; nil means time.Now.
+	Now func() time.Time
 }
 
 // New returns the root handler.
@@ -248,12 +251,16 @@ func newHandler(o Options, extra ...route) http.Handler {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	a := &api{
 		o:               o,
 		features:        feature.New(o.Store, o.Features),
 		resetsPerClient: newRateLimit(20, time.Hour),
 		resetsPerUser:   newRateLimit(3, time.Hour),
 		lastProblems:    &lastProblems{},
+		soundCooldown:   newCooldown(),
 	}
 	// Problems that start with the Host are warned of now, and work
 	// queued for a feature that is off is dropped.
@@ -288,6 +295,8 @@ type api struct {
 	resetsPerUser   *rateLimit
 	// lastProblems has each Host problem warned of as it starts.
 	lastProblems *lastProblems
+	// soundCooldown holds when each User last started a Sound.
+	soundCooldown *cooldown
 	// accessChanged wakes the events WebSockets when access may have
 	// ended without anything else changing: a Companion App revoked, a
 	// User deleted, a Feature switch turned. Each checks its caller again.

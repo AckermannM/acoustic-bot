@@ -845,8 +845,11 @@ export const getLinkSettings = () => call<LinkSettings>("GET", "/settings/links"
 
 export const saveLinkSettings = (s: LinkSettings) => call<LinkSettings>("PUT", "/settings/links", s);
 
-/** The soundboard's Host settings: the longest Sound an upload may add. */
-export type SoundboardSettings = { maxLengthSeconds: number };
+/**
+ * The soundboard's Host settings: the longest Sound an upload may add, and
+ * how long a User waits between Sounds (0 for no wait).
+ */
+export type SoundboardSettings = { maxLengthSeconds: number; cooldownSeconds: number };
 
 export const getSoundboardSettings = () => call<SoundboardSettings>("GET", "/settings/soundboard");
 
