@@ -109,16 +109,16 @@ describe("a refused Play Sound press", () => {
     expect(shown(key).refusal).toBe(error);
   });
 
-  it("pinned to an Instance whose channel the User isn't in, shows the refusal like the others", async () => {
+  it("pinned to an Instance whose channel the User isn't in, says it isn't in its channel", async () => {
     const error = "You must be in that Instance's channel to play a Sound there.";
-    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, code: "not-where-i-am", error });
+    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, code: "not-in-that-channel", error });
     const key = await deck.addKey(playSoundAction, { ...airhorn, instance: 2 });
     await deck.openInspector(key);
 
     await deck.press(key);
 
     expect(key.alerts).toBe(1);
-    expect(key.title).toBe("Not in a\nchannel");
+    expect(key.title).toBe("Not in\nits\nchannel");
     expect(shown(key).refusal).toBe(error);
   });
 

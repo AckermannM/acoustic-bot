@@ -92,7 +92,7 @@ func (a *api) playSound(w http.ResponseWriter, r *http.Request, c *caller) {
 			a.answerControl(w, r, c, in, "play Sound", instance.ErrNotConnected)
 			return
 		}
-		writeRefusal(w, http.StatusConflict, codeNotWhereIAm, notHereMessage)
+		writeRefusal(w, http.StatusConflict, codeNotInThatChannel, notHereMessage)
 		return
 	}
 	path, err := a.o.Blobs.Path(s.Blob)

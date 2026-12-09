@@ -6,7 +6,8 @@ import "sync"
 // Library folders' contents changed (Tracks added, edited,
 // moved or deleted in them, and folders created, renamed, moved or
 // deleted in them), and whether the Sounds, which are not part of the
-// Library, changed. Changes come together until they are collected, so a
+// Library, changed. It also hears which Users' Voice identities were
+// linked or unlinked. Changes come together until they are collected, so a
 // slow ChangeWatcher never holds anything up.
 type ChangeWatcher struct {
 	s *Store
@@ -15,6 +16,8 @@ type ChangeWatcher struct {
 	mu      sync.Mutex
 	pending map[int64]bool
 	sounds  bool
+	// voiceUsers are the Users whose Voice identities changed.
+	voiceUsers map[int64]bool
 }
 
 // changeWatchers are the Store's ChangeWatchers.
@@ -25,7 +28,7 @@ type changeWatchers struct {
 
 // WatchChanges returns a new ChangeWatcher. Close it when done.
 func (s *Store) WatchChanges() *ChangeWatcher {
-	w := &ChangeWatcher{s: s, c: make(chan struct{}, 1), pending: map[int64]bool{}}
+	w := &ChangeWatcher{s: s, c: make(chan struct{}, 1), pending: map[int64]bool{}, voiceUsers: map[int64]bool{}}
 	s.watchers.mu.Lock()
 	defer s.watchers.mu.Unlock()
 	if s.watchers.all == nil {
@@ -35,8 +38,8 @@ func (s *Store) WatchChanges() *ChangeWatcher {
 	return w
 }
 
-// C has a value when something changed since the last FoldersChanged or
-// SoundsChanged.
+// C has a value when something changed since the last FoldersChanged,
+// SoundsChanged or VoiceIdentitiesChanged.
 func (w *ChangeWatcher) C() <-chan struct{} { return w.c }
 
 // FoldersChanged returns the folders whose contents changed since it was last
@@ -60,6 +63,20 @@ func (w *ChangeWatcher) SoundsChanged() bool {
 	changed := w.sounds
 	w.sounds = false
 	return changed
+}
+
+// VoiceIdentitiesChanged returns the Users who gained or lost a linked
+// Voice identity since it was last called, each once, in no particular
+// order.
+func (w *ChangeWatcher) VoiceIdentitiesChanged() []int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]int64, 0, len(w.voiceUsers))
+	for id := range w.voiceUsers {
+		out = append(out, id)
+	}
+	clear(w.voiceUsers)
+	return out
 }
 
 // Close stops the ChangeWatcher.
@@ -87,6 +104,17 @@ func (s *Store) libraryChanged(folders ...int64) {
 // change is committed.
 func (s *Store) soundsChanged() {
 	s.notify(func(w *ChangeWatcher) { w.sounds = true })
+}
+
+// voiceIdentitiesChanged tells every ChangeWatcher that these Users'
+// Voice identities changed. Every store method that links or unlinks one
+// calls it once its change is committed.
+func (s *Store) voiceIdentitiesChanged(users ...int64) {
+	s.notify(func(w *ChangeWatcher) {
+		for _, u := range users {
+			w.voiceUsers[u] = true
+		}
+	})
 }
 
 // notify notes a change in every ChangeWatcher with note, and wakes it.

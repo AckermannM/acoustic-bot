@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/coder/websocket"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -24,7 +26,10 @@ const eventWriteTimeout = 10 * time.Second
 //   - "instances": every Instance, sent first; for a Companion App, those
 //     it hears of (see events);
 //   - "instance": one Instance that changed, or is new: its connection,
-//     what it plays (the Sound included), its Queue, volume or settings;
+//     what it plays (the Sound included), its Queue, volume or settings,
+//     or whether the User is in its channel (youAreHere), which changes
+//     as they join or leave it and as they link or unlink a Voice
+//     identity;
 //   - "instanceRemoved": the Instance with that ID was deleted;
 //   - "library": the contents of these folders changed, null for the top
 //     of the Library; sent only to Users who may view the Library. It
@@ -128,7 +133,7 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 				return
 			}
 		}
-		for _, id := range watch.Changed() {
+		for _, id := range changedInstances(watch, changes, c, shown) {
 			if !shown[id] && !c.hearsOfInstance(id) {
 				continue
 			}
@@ -143,6 +148,23 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 			}
 		}
 	}
+}
+
+// changedInstances returns the Instances to tell c of again: those that
+// changed, and when c's User linked or unlinked a Voice identity, every
+// one c was told of, since whether they are in its channel may have
+// changed (youAreHere).
+func changedInstances(watch *instance.Watcher, changes *store.ChangeWatcher, c *caller, shown map[int64]bool) []int64 {
+	ids := watch.Changed()
+	if !slices.Contains(changes.VoiceIdentitiesChanged(), c.user.ID) {
+		return ids
+	}
+	for id := range shown {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // eventsCaller looks up who makes r again, for the events WebSocket conn.

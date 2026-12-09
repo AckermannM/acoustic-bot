@@ -41,27 +41,33 @@ func (h *host) joinAs(c *client, in instanceBody) string {
 		h.t.Fatalf("link %s: status = %d, body %s", uid, res.Code, res.Body)
 	}
 	id := "client-" + uid
-	// Wait for the Instance to see the client, so that an events stream
-	// opened next doesn't hear of it.
+	h.joinSeen(voice.Client{ID: id, UID: uid, Nickname: u.Username, ChannelID: ch.ID}, in.ID)
+	return id
+}
+
+// joinSeen puts the client on the Voice server and waits for the Instance
+// with that ID to see it in its channel, so that an events stream opened
+// next doesn't hear of it.
+func (h *host) joinSeen(c voice.Client, id int64) {
+	h.t.Helper()
 	w := h.m.Watch()
 	defer w.Close()
-	h.platform.Join(voice.Client{ID: id, UID: uid, Nickname: u.Username, ChannelID: ch.ID})
+	h.platform.Join(c)
 	deadline := time.After(5 * time.Second)
-	for !slices.Contains(w.Changed(), in.ID) {
+	for !slices.Contains(w.Changed(), id) {
 		select {
 		case <-w.C():
 		case <-deadline:
-			h.t.Fatalf("Instance %d never saw %s join", in.ID, uid)
+			h.t.Fatalf("Instance %d never saw %s join", id, c.UID)
 		}
 	}
-	return id
 }
 
 // mustRefuseOutside checks that res is the 409 for playing a Sound on an
 // Instance from outside its channel, and that the Instance plays none.
 func (h *soundHost) mustRefuseOutside(res *httptest.ResponseRecorder, id int64) {
 	h.t.Helper()
-	got := mustRefuseWithCode(h.t, res, http.StatusConflict, "not-where-i-am")
+	got := mustRefuseWithCode(h.t, res, http.StatusConflict, "not-in-that-channel")
 	if !strings.Contains(got.Error, mustBeIn) {
 		h.t.Errorf("error = %q, want %q", got.Error, mustBeIn)
 	}
@@ -200,5 +206,57 @@ func TestAnInstanceTellsEachUserWhetherTheyAreInItsChannel(t *testing.T) {
 	h.platform.MoveClient(client, "3")
 	if ev.nextHere(music.ID) {
 		t.Error("event after leaving: youAreHere, want not")
+	}
+}
+
+func TestLinkingAndUnlinkingAVoiceIdentityTellsTheUserAtOnce(t *testing.T) {
+	h := newSoundHost(t)
+	music := h.connected(inMusicJSON)
+	pat, pu := h.addUser("pat")
+	h.grant(toUser(h.role("Listener"), pu))
+	sam, su := h.addUser("sam")
+	h.grant(toUser(h.role("Listener"), su))
+	// pat sits in the Music channel under an identity linked to sam.
+	if res := h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/voice-identities", su.ID), `{"uid":"uid-pat"}`); res.Code != http.StatusCreated {
+		t.Fatalf("link to sam: status = %d, body %s", res.Code, res.Body)
+	}
+	h.joinSeen(voice.Client{ID: "client-pat", UID: "uid-pat", ChannelID: "2"}, music.ID)
+	if !youAreHere(t, sam.do(http.MethodGet, fmt.Sprintf("/api/v1/instances/%d", music.ID), "")) {
+		t.Fatal("sam, linked to the identity in the channel: not youAreHere, want it")
+	}
+	patEvents, samEvents := h.events(pat), h.events(sam)
+
+	// What the bot does when pat sends !link <code> in chat: the identity
+	// moves from sam to pat.
+	res := pat.do(http.MethodPost, "/api/v1/session/link-code", "")
+	if res.Code != http.StatusCreated {
+		t.Fatalf("link code: status = %d, body %s", res.Code, res.Body)
+	}
+	if _, err := h.db.RedeemLinkCode(t.Context(), decodeAs[linkCodeBody](t, res).Code, "uid-pat", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !patEvents.nextHere(music.ID) {
+		t.Error("pat, after !link: not youAreHere, want it")
+	}
+	if samEvents.nextHere(music.ID) {
+		t.Error("sam, after losing the identity: youAreHere, want not")
+	}
+
+	ids := pat.voiceIdentities()
+	if len(ids) != 1 {
+		t.Fatalf("pat's Voice identities = %+v, want one", ids)
+	}
+	if res := pat.do(http.MethodDelete, fmt.Sprintf("/api/v1/session/voice-identities/%d", ids[0].ID), ""); res.Code != http.StatusNoContent {
+		t.Fatalf("unlink: status = %d", res.Code)
+	}
+	if patEvents.nextHere(music.ID) {
+		t.Error("pat, after unlinking: youAreHere, want not")
+	}
+
+	if res := h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/voice-identities", pu.ID), `{"uid":"uid-pat"}`); res.Code != http.StatusCreated {
+		t.Fatalf("link by hand: status = %d, body %s", res.Code, res.Body)
+	}
+	if !patEvents.nextHere(music.ID) {
+		t.Error("pat, after a link by hand: not youAreHere, want it")
 	}
 }

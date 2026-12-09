@@ -568,6 +568,9 @@ type refusalCode string
 const (
 	// codeNotWhereIAm: "where I am" found no Instance.
 	codeNotWhereIAm refusalCode = "not-where-i-am"
+	// codeNotInThatChannel: a Sound was played on a named Instance whose
+	// channel holds none of the User's linked Voice identities.
+	codeNotInThatChannel refusalCode = "not-in-that-channel"
 	// codeInstanceOffline: the Instance isn't connected.
 	codeInstanceOffline refusalCode = "instance-offline"
 	// codeNothingPlaying, codeNothingPaused, codeNotSeekable and
