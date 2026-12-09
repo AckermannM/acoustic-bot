@@ -2,17 +2,14 @@
   // The note on the yt-dlp cards while features that run yt-dlp are
   // switched off: the cards stay, as their settings apply again once the
   // features are back on.
-  import type { Features } from "$lib/pages";
+  import { offNames, type FeatureKey, type Features } from "$lib/features";
 
   let { features }: { features: Features } = $props();
 
-  /** The Feature switches whose feature runs yt-dlp, by key. */
-  const uses: { key: string; name: string }[] = [
-    { key: "streaming", name: "streaming links" },
-    { key: "downloads", name: "downloading links" },
-  ];
+  /** The Feature switches whose feature runs yt-dlp. */
+  const uses: FeatureKey[] = ["streaming", "downloads"];
 
-  const off = $derived(uses.filter((u) => features[u.key] === false).map((u) => u.name));
+  const off = $derived(offNames(features, uses));
   const them = $derived(off.length > 1 ? "them" : "it");
 </script>
 

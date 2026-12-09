@@ -52,9 +52,9 @@ type need struct {
 	features []feature.ID
 }
 
-// when returns n that also needs the features ids on.
-func (n need) when(ids ...feature.ID) need {
-	n.features = append(slices.Clip(n.features), ids...)
+// when returns n that also needs the feature id on.
+func (n need) when(id feature.ID) need {
+	n.features = append(slices.Clip(n.features), id)
 	return n
 }
 

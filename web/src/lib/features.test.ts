@@ -1,33 +1,33 @@
-// What the Features card says under a switch (features.ts).
+// The Feature switches as the web UI knows them (features.ts).
 import { describe, expect, it } from "vitest";
-import { featureNotes } from "./features";
+import { isOn, offNames, type Features } from "./features";
 
-const sw = (over: Partial<Parameters<typeof featureNotes>[0]>) => ({
-  on: true,
-  forced: false,
-  env: "ACOUSTIC_BOT_PASSWORD_RESET_ENABLED",
-  unusable: "",
-  ...over,
+const off = (name: string) => ({ on: false, name, reason: `An Owner turned off ${name} in Host settings.` });
+
+const features: Features = {
+  streaming: off("streaming links"),
+  downloads: { on: true, name: "downloading links", reason: "" },
+};
+
+describe("isOn", () => {
+  it("tells a switch off from one on", () => {
+    expect(isOn(features, "streaming")).toBe(false);
+    expect(isOn(features, "downloads")).toBe(true);
+  });
+
+  it("counts a switch it wasn't told of as on", () => {
+    expect(isOn(features, "egress")).toBe(true);
+    expect(isOn({}, "streaming")).toBe(true);
+  });
 });
 
-describe("featureNotes", () => {
-  it("says nothing about a switch that works as set", () => {
-    expect(featureNotes(sw({}))).toEqual([]);
-    expect(featureNotes(sw({ on: false }))).toEqual([]);
-  });
-
-  it("names the variable that forces a switch", () => {
-    expect(featureNotes(sw({ forced: true, on: false }))).toEqual([
-      "Set by ACOUSTIC_BOT_PASSWORD_RESET_ENABLED on this Host.",
+describe("offNames", () => {
+  it("names the switches off among those asked for, in order", () => {
+    expect(offNames(features, ["streaming", "downloads"])).toEqual(["streaming links"]);
+    expect(offNames({ ...features, downloads: off("downloading links") }, ["downloads", "streaming"])).toEqual([
+      "downloading links",
+      "streaming links",
     ]);
-  });
-
-  it("says why a switch that is on can't work", () => {
-    expect(featureNotes(sw({ unusable: "SMTP isn't set up" }))).toEqual(["On, but SMTP isn't set up."]);
-    expect(featureNotes(sw({ on: false, unusable: "SMTP isn't set up" }))).toEqual([]);
-    expect(featureNotes(sw({ forced: true, unusable: "SMTP isn't set up" }))).toEqual([
-      "Set by ACOUSTIC_BOT_PASSWORD_RESET_ENABLED on this Host.",
-      "On, but SMTP isn't set up.",
-    ]);
+    expect(offNames({}, ["streaming", "downloads"])).toEqual([]);
   });
 });

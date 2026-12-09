@@ -2,8 +2,11 @@
 // on its own.
 import type { HostProblem } from "./api";
 
-/** The Host settings cards that fix problems, by the id the API names: all only an Owner's. */
-const cards: Record<string, string> = {
+/** A Host settings card that fixes problems, by its element id, which the API names. */
+export type Card = "smtp" | "ytdlp";
+
+/** The titles of the cards that fix problems: all only an Owner's. */
+const cards: Record<Card, string> = {
   smtp: "Email (SMTP)",
   ytdlp: "yt-dlp updates",
 };
@@ -12,14 +15,14 @@ const cards: Record<string, string> = {
 export type ProblemLine = {
   kind: string;
   message: string;
-  link: { card: string; text: string } | null;
+  link: { card: Card; text: string } | null;
   note?: string;
 };
 
 /** The Health card's lines; owner tells whether the fixing cards are on the page. */
 export function problemLines(problems: HostProblem[], owner: boolean): ProblemLine[] {
   return problems.map(({ kind, message, card }) => {
-    const title = cards[card] ?? card;
+    const title = cards[card];
     if (owner) return { kind, message, link: { card, text: `Go to ${title}` } };
     return { kind, message, link: null, note: `An Owner fixes this in ${title}.` };
   });

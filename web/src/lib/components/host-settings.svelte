@@ -6,6 +6,7 @@
   // playlist link are saved; and how long the activity log keeps entries.
   import ActivitySettings from "$lib/components/activity-settings.svelte";
   import FeatureSettings from "$lib/components/feature-settings.svelte";
+  import { isOn, type Features } from "$lib/features";
   import HealthCard from "$lib/components/health-card.svelte";
   import LinkSettings from "$lib/components/link-settings.svelte";
   import SmtpSettings from "$lib/components/smtp-settings.svelte";
@@ -20,7 +21,7 @@
   }: {
     session: { email: string | null; user: { id: number; owner: boolean } };
     /** Which Feature switches are on, by key. */
-    features: Record<string, boolean>;
+    features: Features;
     onChanged: () => void;
   } = $props();
 
@@ -46,8 +47,8 @@
     <SmtpSettings email={session.email} onChanged={changed} />
 
     <!-- Loaded afresh when Egresses are switched on or off. -->
-    {#key features.egress !== false}
-      <YtDlpSettings {session} {features} egressesOn={features.egress !== false} />
+    {#key isOn(features, "egress")}
+      <YtDlpSettings {session} {features} egressesOn={isOn(features, "egress")} />
     {/key}
 
     <YtDlpCookiesSettings {features} />

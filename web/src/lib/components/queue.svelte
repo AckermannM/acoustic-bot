@@ -22,7 +22,7 @@
     type PlayingTrack,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
-  import type { Features } from "$lib/pages";
+  import { isOn, type Features } from "$lib/features";
   import { toast } from "svelte-sonner";
 
   let { instances, features, onCreateInstance }: {
@@ -56,14 +56,14 @@
   let link = $state("");
   let fetching = $state(false);
   const canStream = (i: Instance) =>
-    features.streaming !== false &&
+    isOn(features, "streaming") &&
     i.permissions.includes("links.stream") &&
     i.permissions.includes("playback.control");
 
   // Play & save needs Download to Library and playback control, and
   // downloading links on.
   const canSave = (i: Instance) =>
-    features.downloads !== false &&
+    isOn(features, "downloads") &&
     i.permissions.includes("links.download") &&
     i.permissions.includes("playback.control");
 

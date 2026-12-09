@@ -1,4 +1,6 @@
 // The web UI's only way to the Host: everything goes through /api/v1.
+import type { FeatureKey, Features } from "./features";
+import type { Card } from "./problems";
 
 export type About = {
   name: string;
@@ -9,8 +11,8 @@ export type About = {
   emailEnabled: boolean;
   /** Whether to offer a password reset by email: its Feature switch is on and the Host can send email. */
   passwordResetByEmail: boolean;
-  /** Which Feature switches are on, by key; the web UI hides what is off. */
-  features: Record<string, boolean>;
+  /** Every Feature switch, by key; the web UI hides what is off and says why. */
+  features: Features;
 };
 
 export type Session = {
@@ -857,24 +859,23 @@ export const saveActivitySettings = (s: ActivitySettings) => call<ActivitySettin
 
 /** A Feature switch: turns one optional feature off for everyone. */
 export type FeatureSwitch = {
-  key: string;
+  key: FeatureKey;
   /** What it turns on and off, such as "password reset by email". */
   name: string;
   description: string;
   on: boolean;
   /** The choice saved here, which applies while not forced. */
   saved: boolean;
-  /** Whether env forces it, over the saved choice. */
+  /** Whether the environment forces it, over the saved choice. */
   forced: boolean;
-  env: string;
-  /** What keeps the feature from working even while on, such as "SMTP isn't set up"; "" if nothing does. */
-  unusable: string;
+  /** What goes under it: which variable forces it, and what keeps the feature from working while on. */
+  notes: string[];
 };
 
 export const getFeatures = () => call<FeatureSwitch[]>("GET", "/settings/features");
 
 /** Turns a Feature switch on or off (needs Host settings); refused with 409 while forced. */
-export const setFeature = (key: string, on: boolean) =>
+export const setFeature = (key: FeatureKey, on: boolean) =>
   call<FeatureSwitch>("PUT", `/settings/features/${encodeURIComponent(key)}`, { on });
 
 /** A Host problem: something keeps the Host from doing what it should, until fixed. */
@@ -882,8 +883,8 @@ export type HostProblem = {
   /** Names the problem, such as "password-reset-forced-on". */
   kind: string;
   message: string;
-  /** The Host settings card that fixes it, such as "smtp". */
-  card: string;
+  /** The Host settings card that fixes it. */
+  card: Card;
 };
 
 /** The Host problems there are now (needs Host settings). */

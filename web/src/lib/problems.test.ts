@@ -1,8 +1,9 @@
 // What the Health card says about each Host problem (problems.ts).
 import { describe, expect, it } from "vitest";
+import type { HostProblem } from "./api";
 import { problemLines } from "./problems";
 
-const resetForced = {
+const resetForced: HostProblem = {
   kind: "password-reset-forced-on",
   message: "Password reset by email is forced on by ACOUSTIC_BOT_PASSWORD_RESET_ENABLED, but SMTP isn't set up.",
   card: "smtp",
