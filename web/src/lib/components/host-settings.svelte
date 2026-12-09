@@ -47,7 +47,7 @@
 
     <!-- Loaded afresh when Egresses are switched on or off. -->
     {#key features.egress !== false}
-      <YtDlpSettings {session} egressesOn={features.egress !== false} />
+      <YtDlpSettings {session} {features} egressesOn={features.egress !== false} />
     {/key}
 
     <YtDlpCookiesSettings />

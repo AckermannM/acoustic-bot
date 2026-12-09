@@ -29,6 +29,9 @@ const (
 	// Off, yt-dlp jobs go direct from the Host; pairings and shares are
 	// kept.
 	Egress
+	// Streaming is playing links as Streams through yt-dlp. Saving the
+	// Stream that plays to the Library belongs to downloading.
+	Streaming
 
 	count
 )
@@ -60,6 +63,12 @@ var switches = [count]Switch{
 		Name:        "Egresses",
 		Description: "Users may pair Egresses at home, and links are fetched through them. Off, links are fetched from the Host; pairings are kept.",
 		Env:         "ACOUSTIC_BOT_EGRESS_ENABLED",
+	},
+	Streaming: {
+		Key:         "streaming",
+		Name:        "streaming links",
+		Description: "Links play as Streams through yt-dlp, without being added to the Library.",
+		Env:         "ACOUSTIC_BOT_STREAMING_ENABLED",
 	},
 }
 

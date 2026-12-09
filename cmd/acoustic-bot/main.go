@@ -213,6 +213,7 @@ func serve() error {
 		TrackPath: blobs.Path,
 		Links:     links,
 		Downloads: saver,
+		Features:  feature.New(db, cfg.Features),
 		Later: func(ctx context.Context, id int64, m voice.Message, text string) {
 			if err := instances.Reply(ctx, id, m, text); err != nil {
 				log.Warn("couldn't answer in chat", "instance", id, "err", err)

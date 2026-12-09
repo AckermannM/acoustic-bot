@@ -1,6 +1,6 @@
 // What the Features card says under a switch (features.ts).
 import { describe, expect, it } from "vitest";
-import { featureNotes } from "./features";
+import { featureNotes, ytdlpOffNote } from "./features";
 
 const sw = (over: Partial<Parameters<typeof featureNotes>[0]>) => ({
   on: true,
@@ -29,5 +29,24 @@ describe("featureNotes", () => {
       "Set by ACOUSTIC_BOT_PASSWORD_RESET_ENABLED on this Host.",
       "On, but SMTP isn't set up.",
     ]);
+  });
+});
+
+describe("ytdlpOffNote", () => {
+  it("says nothing while the features that use yt-dlp are on", () => {
+    expect(ytdlpOffNote({})).toBeNull();
+    expect(ytdlpOffNote({ streaming: true, downloads: true })).toBeNull();
+  });
+
+  it("says streaming is off, so yt-dlp can be set up first", () => {
+    expect(ytdlpOffNote({ streaming: false })).toBe(
+      "Streaming links is off in Features. yt-dlp can still be set up here for when it is back on.",
+    );
+  });
+
+  it("says both are off when downloading is off too", () => {
+    expect(ytdlpOffNote({ streaming: false, downloads: false })).toBe(
+      "Streaming and downloading links are off in Features. yt-dlp can still be set up here for when they are back on.",
+    );
   });
 });

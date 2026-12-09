@@ -827,6 +827,14 @@ func (m *Manager) ForgetStation(stationID int64) {
 	m.forgetAll(func(t Track) bool { return t.Station && t.ID == stationID })
 }
 
+// ForgetStreams removes every Stream from every Instance's Queue and play
+// history, as streaming links was switched off, so yt-dlp doesn't run for
+// them later. A Stream that plays plays on to its end, as ForgetTrack
+// lets a Track, and nothing starts it again.
+func (m *Manager) ForgetStreams() {
+	m.forgetAll(func(t Track) bool { return t.Stream })
+}
+
 // isTrack reports whether t is a Track from the Library, not a Station or
 // a Stream.
 func (t Track) isTrack() bool { return !t.Station && !t.Stream }

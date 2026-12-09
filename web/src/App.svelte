@@ -245,6 +245,7 @@
           {:else if view.page === "queue"}
             <Queue
               {instances}
+              {features}
               onCreateInstance={session.permissions.includes("instances.manage") ? newInstance : undefined}
             />
           {:else if view.page === "playlists"}

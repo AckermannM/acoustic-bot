@@ -74,3 +74,19 @@ func (a *api) putYtDlp(w http.ResponseWriter, r *http.Request, c *caller) {
 	slog.InfoContext(r.Context(), "yt-dlp settings saved", "channel", s.Channel, "egress", s.Egress, "by", c.user.ID)
 	a.getYtDlp(w, r, c)
 }
+
+// cantRunYtDlp says what keeps the Host from running yt-dlp, or "" if
+// nothing does.
+func (a *api) cantRunYtDlp(ctx context.Context) (string, error) {
+	if a.o.YtDlp == nil {
+		return "this Host has no yt-dlp", nil
+	}
+	st, err := a.o.YtDlp.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	if st.Version == "" {
+		return "yt-dlp doesn't run", nil
+	}
+	return "", nil
+}

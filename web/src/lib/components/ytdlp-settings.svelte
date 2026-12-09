@@ -4,6 +4,7 @@
   // through. While Egresses are off there is no Egress to pick: the check
   // runs direct, and the Host keeps the one picked for when they are back.
   import { formatWhen } from "$lib/format";
+  import { ytdlpOffNote } from "$lib/features";
   import SettingsCard from "$lib/components/settings-card.svelte";
   import { Label } from "$lib/components/ui/label/index.js";
   import {
@@ -16,7 +17,19 @@
     type YtDlpOutcome,
   } from "$lib/api";
 
-  let { session, egressesOn }: { session: { user: { id: number } }; egressesOn: boolean } = $props();
+  let {
+    session,
+    features,
+    egressesOn,
+  }: {
+    session: { user: { id: number } };
+    /** Which Feature switches are on, by key. */
+    features: Record<string, boolean>;
+    egressesOn: boolean;
+  } = $props();
+
+  // While the features that use yt-dlp are off it can be set up first.
+  const offNote = $derived(ytdlpOffNote(features));
 
   let ytdlp = $state<YtDlp | null>(null);
   let egresses = $state<Egress[]>([]);
@@ -68,6 +81,9 @@
     {/if}
   {/snippet}
   {#snippet intro()}
+    {#if offNote}
+      <p class="text-sm text-muted-foreground" role="note">{offNote}</p>
+    {/if}
     {#if ytdlp}
       <dl class="grid gap-2 text-sm sm:grid-cols-[max-content_1fr] sm:gap-x-6">
         <dt class="text-muted-foreground">Version in use</dt>
