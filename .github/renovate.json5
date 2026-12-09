@@ -1,0 +1,163 @@
+// Renovate, through the hosted Mend Renovate GitHub App, opens every
+// dependency update PR. Dependabot only raises vulnerability alerts, which
+// Renovate turns into security PRs. Nothing automerges: a human reviews and
+// squash-merges each PR (docs/releasing.md, "Dependency updates").
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: [
+    'config:recommended',
+    // Actions as full commit SHAs with a "# vX.Y.Z" comment.
+    'helpers:pinGitHubActionDigests',
+  ],
+  labels: ['dependencies'],
+  automerge: false,
+  dependencyDashboard: { enabled: true },
+
+  // Weekly, early Monday morning, at most 2 new PRs an hour and 5 open.
+  timezone: 'Europe/Berlin',
+  schedule: ['* 0-5 * * 1'],
+  prHourlyLimit: 2,
+  prConcurrentLimit: 5,
+
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: ['* 0-5 1 * *'],
+  },
+
+  // Go PRs leave go.mod and go.sum tidy.
+  postUpdateOptions: ['gomodTidy'],
+
+  // Security PRs from Dependabot's alerts open straight away: no schedule,
+  // no PR limits, no minimum release age.
+  vulnerabilityAlerts: {
+    enabled: true,
+    schedule: ['at any time'],
+    prHourlyLimit: 0,
+    prConcurrentLimit: 0,
+    branchConcurrentLimit: 0,
+    minimumReleaseAge: null,
+  },
+
+  // golangci-lint's "version: vX.Y.Z" in ci.yml needs no custom manager:
+  // the github-actions manager reads golangci-lint-action's version input
+  // and writes golangci-lint's release tag back in the same form, which
+  // scripts/lint-go.sh parses.
+  customManagers: [
+    {
+      customType: 'regex',
+      description: 'go-licenses in scripts/licence-audit.sh',
+      managerFilePatterns: ['/^scripts/licence-audit\\.sh$/'],
+      matchStrings: [
+        'go run (?<depName>github\\.com/google/go-licenses(?:/v\\d+)?)@(?<currentValue>v\\d+\\.\\d+\\.\\d+)',
+      ],
+      datasourceTemplate: 'go',
+    },
+    {
+      // FFmpeg's source tarball is updated by hand (its SHA-256 too). This
+      // only lists new releases on the Dependency Dashboard as a reminder;
+      // see the packageRule below.
+      customType: 'regex',
+      description: 'FFmpeg source tarball in the Dockerfile',
+      managerFilePatterns: ['/^Dockerfile$/'],
+      matchStrings: ['ARG FFMPEG_VERSION=(?<currentValue>\\d+\\.\\d+(?:\\.\\d+)?)\\n'],
+      depNameTemplate: 'FFmpeg/FFmpeg',
+      packageNameTemplate: 'FFmpeg/FFmpeg',
+      datasourceTemplate: 'github-tags',
+      extractVersionTemplate: '^n(?<version>\\d+\\.\\d+(?:\\.\\d+)?)$',
+      versioningTemplate: 'loose',
+    },
+  ],
+
+  packageRules: [
+    // --- Scope ---------------------------------------------------------
+    {
+      // The app's own image pins, which `scripts/release.mjs check-pins`
+      // guards and release prep sets.
+      matchFileNames: ['deploy/**'],
+      enabled: false,
+    },
+    {
+      // The Stream Deck plugin stays on Node 20, the oldest Node OpenDeck
+      // runs plugins with: minor and patch only, its types to match.
+      matchFileNames: ['stream-deck/.nvmrc'],
+      matchUpdateTypes: ['major'],
+      enabled: false,
+    },
+    {
+      matchFileNames: ['stream-deck/package.json'],
+      matchPackageNames: ['@types/node'],
+      allowedVersions: '<21',
+    },
+    {
+      matchDepNames: ['FFmpeg/FFmpeg'],
+      dependencyDashboardApproval: true,
+      prBodyNotes: [
+        'Update `FFMPEG_SHA256` too, and follow "Updating FFmpeg" in docs/releasing.md.',
+      ],
+    },
+    {
+      // Base images keep their digests, as the Dockerfiles pin them.
+      matchManagers: ['dockerfile'],
+      pinDigests: true,
+    },
+    {
+      // The go directive in go.mod.
+      matchDatasources: ['golang-version'],
+      rangeStrategy: 'bump',
+    },
+    {
+      matchDatasources: ['npm', 'go'],
+      minimumReleaseAge: '3 days',
+    },
+
+    // --- Grouping: minor and patch per ecosystem; each major alone -----
+    {
+      groupName: 'Go modules',
+      matchDatasources: ['go'],
+      matchManagers: ['gomod'],
+      matchUpdateTypes: ['minor', 'patch', 'digest'],
+    },
+    {
+      groupName: 'web npm packages',
+      matchManagers: ['npm'],
+      matchFileNames: ['web/**'],
+      matchUpdateTypes: ['minor', 'patch'],
+    },
+    {
+      groupName: 'stream-deck npm packages',
+      matchManagers: ['npm'],
+      matchFileNames: ['stream-deck/**'],
+      matchUpdateTypes: ['minor', 'patch'],
+    },
+    {
+      // The actions themselves; golangci-lint, which may bring new
+      // findings, gets its own PR.
+      groupName: 'GitHub Actions',
+      matchManagers: ['github-actions'],
+      matchDepTypes: ['action'],
+      matchUpdateTypes: ['minor', 'patch', 'digest'],
+    },
+    {
+      groupName: 'Docker digests',
+      matchDatasources: ['docker'],
+      matchUpdateTypes: ['digest', 'pin', 'pinDigest'],
+    },
+    // The two pairs below come after the groups above so they win. A
+    // version bump moves both files of a pair in one PR; a digest-only
+    // refresh stays in "Docker digests".
+    {
+      // The Go toolchain: go.mod's go line and the golang images.
+      groupName: 'Go toolchain',
+      matchDepNames: ['go', 'golang'],
+      matchDatasources: ['golang-version', 'docker'],
+      matchUpdateTypes: ['major', 'minor', 'patch'],
+    },
+    {
+      // The web UI's Node: web/.nvmrc and the node image.
+      groupName: 'web Node',
+      matchFileNames: ['web/.nvmrc', 'Dockerfile'],
+      matchDepNames: ['node'],
+      matchUpdateTypes: ['major', 'minor', 'patch'],
+    },
+  ],
+}

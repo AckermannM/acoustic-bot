@@ -4,11 +4,11 @@
 # Go binary on distroless, which brings CA certificates and a non-root
 # user and nothing else. Built natively per architecture (linux/amd64,
 # linux/arm64); see .github/workflows/image.yml and docs/egress.md.
+#
+# Base images are pinned by tag and digest, which Renovate keeps current
+# (.github/renovate.json5).
 
-ARG ALPINE_VERSION=3.24
-ARG GO_VERSION=1.27.4
-
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS go
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go
 ARG TARGETOS TARGETARCH
 # The release version without its v (docs/releasing.md), or sha-<commit>.
 ARG VERSION=dev
@@ -22,7 +22,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     -o /out/acoustic-bot-egress ./cmd/acoustic-bot-egress \
     && mkdir -p /out/data
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=go /out/acoustic-bot-egress /usr/local/bin/acoustic-bot-egress
 COPY LICENSE /usr/share/doc/acoustic-bot-egress/LICENSE
 COPY docker/NOTICE.egress /usr/share/doc/acoustic-bot-egress/NOTICE
