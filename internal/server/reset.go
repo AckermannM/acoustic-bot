@@ -85,7 +85,7 @@ func (a *api) resetPassword(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	if errors.Is(err, store.ErrResetRefused) {
-		writeError(w, http.StatusConflict, feature.PasswordReset.Reason())
+		writeError(w, http.StatusConflict, a.features.Reason(feature.PasswordReset))
 		return
 	}
 	if err != nil {

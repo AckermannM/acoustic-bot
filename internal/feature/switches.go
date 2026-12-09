@@ -76,6 +76,9 @@ func (s *Switches) State(ctx context.Context, id ID) (State, error) {
 	return st, nil
 }
 
+// Reason is the answer to a request for the feature id while it is off.
+func (s *Switches) Reason(id ID) string { return s.forced.Reason(id) }
+
 // Set saves the web UI's choice for the switch id, or returns ErrForced
 // if the environment forces it.
 func (s *Switches) Set(ctx context.Context, id ID, on bool) error {

@@ -55,7 +55,7 @@ func (r *Router) downloadLink(c Call, now bool) string {
 func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) string {
 	res, err := r.o.Downloads.Download(ctx, link, c.User.ID, c.Permissions)
 	if errors.Is(err, downloads.ErrOff) {
-		return feature.Downloads.Reason()
+		return r.o.Forced.Reason(feature.Downloads)
 	}
 	if err != nil {
 		r.log.Info("chat: a link wasn't saved", "url", link, "err", err)
@@ -70,7 +70,7 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 		tracks = append(tracks, instance.NewTrack(t, path))
 	}
 	if len(tracks) == 0 && (res.Failed > 0 || res.Stopped > 0) {
-		return "Nothing was saved: " + strings.TrimPrefix(shortfall(res), ", ") + "."
+		return "Nothing was saved: " + strings.TrimPrefix(r.shortfall(res), ", ") + "."
 	}
 	if len(tracks) == 0 {
 		return "That playlist has nothing new in it."
@@ -92,7 +92,7 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 	}
 	said := fmt.Sprintf("Saved the Playlist %s (#%d): %d new %s in the Library", res.Playlist.Name, res.Playlist.ID,
 		res.Added, plural(res.Added, "Track", "Tracks"))
-	said += shortfall(res)
+	said += r.shortfall(res)
 	switch {
 	case pos == 0 && len(tracks) == 1:
 		return fmt.Sprintf("%s. Playing %s now.", said, tracks[0].Name())
@@ -105,14 +105,14 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 // shortfall says, each after ", ", how many of a playlist's items
 // couldn't be downloaded and how many weren't started, and why; "" if
 // none.
-func shortfall(res downloads.Result) string {
+func (r *Router) shortfall(res downloads.Result) string {
 	var said string
 	if res.Failed > 0 {
 		said += fmt.Sprintf(", %d %s couldn't be downloaded", res.Failed, plural(res.Failed, "item", "items"))
 	}
 	if res.Stopped > 0 {
 		said += fmt.Sprintf(", %d %s started: %s", res.Stopped, plural(res.Stopped, "item wasn't", "items weren't"),
-			strings.TrimSuffix(feature.Downloads.Reason(), "."))
+			strings.TrimSuffix(r.o.Forced.Reason(feature.Downloads), "."))
 	}
 	return said
 }

@@ -53,20 +53,20 @@ type stopped struct {
 	Reason  string `json:"reason"`
 }
 
-func stoppedBy(n int) stopped {
+func (a *api) stoppedBy(n int) stopped {
 	if n == 0 {
 		return stopped{}
 	}
-	return stopped{Stopped: n, Reason: feature.Downloads.Reason()}
+	return stopped{Stopped: n, Reason: a.features.Reason(feature.Downloads)}
 }
 
 // downloadOff answers 409 with the reason if err says downloading links
 // went off before anything started.
-func downloadOff(w http.ResponseWriter, err error) bool {
+func (a *api) downloadOff(w http.ResponseWriter, err error) bool {
 	if !errors.Is(err, downloads.ErrOff) {
 		return false
 	}
-	writeError(w, http.StatusConflict, feature.Downloads.Reason())
+	writeError(w, http.StatusConflict, a.features.Reason(feature.Downloads))
 	return true
 }
 
@@ -98,14 +98,14 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	res, err := a.o.Downloads.Download(r.Context(), req.URL, c.user.ID, c.perms)
 	if err != nil {
-		if r.Context().Err() != nil || downloadOff(w, err) {
+		if r.Context().Err() != nil || a.downloadOff(w, err) {
 			return
 		}
 		slog.InfoContext(r.Context(), "a link wasn't saved", "url", req.URL, "err", err)
 		writeError(w, http.StatusUnprocessableEntity, "Can't save that link: "+strings.TrimSuffix(err.Error(), ".")+".")
 		return
 	}
-	out := savedInfo{Added: res.Added, Failed: res.Failed, stopped: stoppedBy(res.Stopped), Tracks: make([]trackInfo, 0, len(res.Tracks))}
+	out := savedInfo{Added: res.Added, Failed: res.Failed, stopped: a.stoppedBy(res.Stopped), Tracks: make([]trackInfo, 0, len(res.Tracks))}
 	if res.Playlist != nil {
 		p := newPlaylistInfo(*res.Playlist)
 		out.Playlist = &p
@@ -168,7 +168,7 @@ func (a *api) saveNowPlaying(w http.ResponseWriter, r *http.Request, c *caller) 
 	}
 	t, added, err := a.o.Downloads.SaveStream(r.Context(), *playing, c.user.ID)
 	if err != nil {
-		if r.Context().Err() != nil || downloadOff(w, err) {
+		if r.Context().Err() != nil || a.downloadOff(w, err) {
 			return
 		}
 		slog.InfoContext(r.Context(), "a Stream wasn't saved", "url", playing.URL, "err", err)
@@ -207,7 +207,7 @@ func (a *api) refreshPlaylist(w http.ResponseWriter, r *http.Request, c *caller)
 		writeError(w, http.StatusNotFound, "No such Playlist.")
 		return
 	case err != nil:
-		if r.Context().Err() != nil || downloadOff(w, err) {
+		if r.Context().Err() != nil || a.downloadOff(w, err) {
 			return
 		}
 		slog.InfoContext(r.Context(), "a Playlist wasn't refreshed", "playlist_id", p.ID, "err", err)
@@ -218,7 +218,7 @@ func (a *api) refreshPlaylist(w http.ResponseWriter, r *http.Request, c *caller)
 		p = *res.Playlist
 	}
 	slog.InfoContext(r.Context(), "Playlist refreshed", "playlist_id", p.ID, "added", res.Added, "by", c.user.ID)
-	writeJSON(w, http.StatusOK, refreshedPlaylist{playlistInfo: newPlaylistInfo(p), Added: res.Added, Failed: res.Failed, stopped: stoppedBy(res.Stopped)})
+	writeJSON(w, http.StatusOK, refreshedPlaylist{playlistInfo: newPlaylistInfo(p), Added: res.Added, Failed: res.Failed, stopped: a.stoppedBy(res.Stopped)})
 }
 
 // cookiesInfo says whether YouTube cookies are set. The cookies are never

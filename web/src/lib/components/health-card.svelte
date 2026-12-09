@@ -41,7 +41,7 @@
               {@const card = line.link.card}
               <a
                 href={`#${card}`}
-                class="w-fit text-primary underline-offset-4 hover:underline"
+                class="w-fit underline underline-offset-4"
                 onclick={(e) => follow(e, () => reveal(card))}>{line.link.text}</a
               >
             {:else if line.note}

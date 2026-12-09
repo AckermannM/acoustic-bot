@@ -51,6 +51,7 @@ type switchBody struct {
 	On     bool   `json:"on"`
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+	Forced bool   `json:"forced"`
 }
 
 // aboutSwitches reads every Feature switch from /about as c.
@@ -229,8 +230,13 @@ func TestPasswordResetByEmailForcedOffStaysOffWhateverIsSaved(t *testing.T) {
 	if passwordResetByEmail(t, newClient(t, h.h)) {
 		t.Error("about: offered while forced off")
 	}
-	if res := newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset/email", `{"login":"bob"}`); res.Code != http.StatusConflict {
-		t.Errorf("forced off: status = %d, want 409", res.Code)
+	const reason = "ACOUSTIC_BOT_PASSWORD_RESET_ENABLED turns off password reset by email on this Host."
+	if res := newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset/email", `{"login":"bob"}`); res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), reason) {
+		t.Errorf("forced off: status = %d, body %s, want 409 with %q", res.Code, res.Body, reason)
+	}
+	want := switchBody{Name: "password reset by email", Reason: reason, Forced: true}
+	if got := aboutSwitches(t, h.owner)["password-reset"]; got != want {
+		t.Errorf("about: password reset = %+v, want %+v", got, want)
 	}
 }
 

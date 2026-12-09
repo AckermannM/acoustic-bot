@@ -149,6 +149,25 @@ func TestWithStreamingOffTheLinkCommandsSayWhyEvenToAnOwner(t *testing.T) {
 	}
 }
 
+func TestWithStreamingForcedOffTheLinkCommandsNameTheVariable(t *testing.T) {
+	b, p, l, _ := newLinkBot(t, both...)
+	forced := feature.Overrides{feature.Streaming: feature.ForcedOff}
+	b.r = chat.New(chat.Options{
+		Store:     b.db,
+		SourceURL: sourceURL,
+		Player:    p,
+		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
+		Links:     l,
+		LinkWait:  time.Second,
+		Features:  feature.New(b.db, forced).On,
+		Forced:    forced,
+	})
+	const want = "ACOUSTIC_BOT_STREAMING_ENABLED turns off streaming links on this Host."
+	if got := b.say(bobTS, "!ytstream https://x/song"); got != want {
+		t.Errorf("!ytstream = %q, want %q", got, want)
+	}
+}
+
 func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
 	b, p, l, _ := newLinkBot(t, both...)
 	b.say(bobTS, "!q blue monday")

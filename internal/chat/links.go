@@ -127,7 +127,7 @@ func (r *Router) playLink(ctx context.Context, c Call, link string, now bool) st
 		r.log.Error("chat: read Feature switch", "instance", c.Instance.ID, "err", err)
 		return internalErrorReply
 	} else if off != nil {
-		return off.Reason()
+		return r.o.Forced.Reason(off.ID)
 	}
 	pos, refused := r.playTracks(c, tracks, now, "a Stream")
 	if refused != "" {

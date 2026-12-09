@@ -73,6 +73,9 @@ type Options struct {
 	// Features tells whether a Feature switch is on; a command whose
 	// feature is off answers with the switch's reason, whoever sends it.
 	Features feature.Check
+	// Forced is what the environment forces of the Feature switches, so
+	// the reason for one forced off names its variable.
+	Forced feature.Overrides
 	// LinkWait is how long a link command waits for its answer before
 	// it says that the answer comes later; DefaultLinkWait if 0.
 	LinkWait time.Duration
@@ -209,7 +212,7 @@ func (r *Router) Handle(ctx context.Context, instanceID int64, m voice.Message) 
 		r.log.Error("chat: read Feature switch", "instance", instanceID, "err", err)
 		return internalErrorReply
 	} else if off != nil {
-		return off.Reason()
+		return r.o.Forced.Reason(off.ID)
 	}
 	call := Call{Ctx: ctx, Instance: in, Message: m, Args: strings.TrimSpace(args)}
 	if call.Permissions, err = r.permissions(ctx, &call); err != nil {

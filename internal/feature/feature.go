@@ -114,14 +114,6 @@ func ByKey(key string) (Switch, bool) {
 	return Switch{}, false
 }
 
-// Reason is the answer to a request for a feature that is off.
-func (s Switch) Reason() string {
-	return "An Owner turned off " + s.Name + " in Host settings."
-}
-
-// Reason is the answer to a request for the feature id while it is off.
-func (id ID) Reason() string { return Get(id).Reason() }
-
 // ForcedNote says which variable forces the switch.
 func (s Switch) ForcedNote() string {
 	return "Set by " + s.Env + " on this Host."
@@ -151,6 +143,17 @@ func (f Force) String() string {
 
 // Overrides holds what the environment forces, per switch.
 type Overrides [count]Force
+
+// Reason is the answer to a request for the feature id while it is off:
+// forced off, it names the variable, as no one can turn it back on in the
+// web UI.
+func (o Overrides) Reason(id ID) string {
+	s := Get(id)
+	if o[id] == ForcedOff {
+		return s.Env + " turns off " + s.Name + " on this Host."
+	}
+	return "An Owner turned off " + s.Name + " in Host settings."
+}
 
 // LogForced logs one line for each switch forced, such as "feature
 // password reset forced off by ACOUSTIC_BOT_PASSWORD_RESET_ENABLED".

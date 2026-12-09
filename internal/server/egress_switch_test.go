@@ -145,7 +145,9 @@ func TestEgressesForcedOffStayOffWhateverTheSavedChoice(t *testing.T) {
 		t.Errorf("forced off: %+v, want off, forced by ACOUSTIC_BOT_EGRESS_ENABLED, saved on", f)
 	}
 	res := h.owner.do(http.MethodGet, "/api/v1/egresses", "")
-	wantOff(t, "list", res.Code, res.Body.String())
+	if want := "ACOUSTIC_BOT_EGRESS_ENABLED turns off Egresses on this Host."; res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), want) {
+		t.Errorf("list: status = %d, body %s; want 409 with %q", res.Code, res.Body, want)
+	}
 }
 
 func TestTheWebUILearnsWhichFeaturesAreOn(t *testing.T) {

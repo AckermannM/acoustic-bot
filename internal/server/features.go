@@ -167,7 +167,7 @@ func (a *api) featureOn(w http.ResponseWriter, r *http.Request, id feature.ID) b
 		return false
 	}
 	if !on {
-		writeError(w, http.StatusConflict, id.Reason())
+		writeError(w, http.StatusConflict, a.features.Reason(id))
 	}
 	return on
 }
@@ -202,17 +202,20 @@ type switchState struct {
 	Name string `json:"name"`
 	// Reason is why what it covers isn't offered while off.
 	Reason string `json:"reason"`
+	// Forced tells whether the environment forces On, so no one can
+	// change it in the web UI.
+	Forced bool `json:"forced"`
 }
 
 // switchStates returns every Feature switch by key, for /about.
 func (a *api) switchStates(ctx context.Context) map[string]switchState {
 	out := map[string]switchState{}
 	for _, sw := range feature.All() {
-		on, err := a.features.On(ctx, sw.ID)
+		st, err := a.features.State(ctx, sw.ID)
 		if err != nil {
 			a.o.Log.WarnContext(ctx, "read Feature switch", "feature", sw.Key, "err", err)
 		}
-		out[sw.Key] = switchState{On: on, Name: sw.Name, Reason: sw.Reason()}
+		out[sw.Key] = switchState{On: st.On, Name: sw.Name, Reason: a.features.Reason(sw.ID), Forced: a.o.Features[sw.ID] != feature.Unforced}
 	}
 	return out
 }

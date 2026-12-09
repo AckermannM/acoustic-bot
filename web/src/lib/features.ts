@@ -3,7 +3,8 @@
 // own.
 
 /** The Feature switches, by the key the API names them. */
-export type FeatureKey = "password-reset" | "egress" | "streaming" | "downloads";
+export type FeatureKey =
+  "password-reset" | "egress" | "streaming" | "downloads";
 
 /** A Feature switch as /about tells of it. */
 export type SwitchState = {
@@ -12,13 +13,16 @@ export type SwitchState = {
   name: string;
   /** Why what it covers isn't offered while off. */
   reason: string;
+  /** Whether its environment variable forces it, so no one can change it in the web UI. */
+  forced: boolean;
 };
 
 /** Every Feature switch by key; one not listed, as before /about answers, counts as on. */
 export type Features = Partial<Record<FeatureKey, SwitchState>>;
 
 /** Whether the Feature switch key is on. */
-export const isOn = (features: Features, key: FeatureKey) => features[key]?.on !== false;
+export const isOn = (features: Features, key: FeatureKey) =>
+  features[key]?.on !== false;
 
 /** The names of the switches among keys that are off, in order. */
 export const offNames = (features: Features, keys: FeatureKey[]) =>

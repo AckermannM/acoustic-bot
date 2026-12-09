@@ -28,7 +28,7 @@ describe("mayOpen", () => {
 
   it("opens no page of a feature switched off, Owners included", () => {
     const owner = session(true, ["egress.pair"]);
-    const egress = (on: boolean) => ({ egress: { on, name: "Egresses", reason: "" } });
+    const egress = (on: boolean) => ({ egress: { on, name: "Egresses", reason: "", forced: false } });
     expect(mayOpen(pageInfo("egresses"), owner, egress(true))).toBe(true);
     expect(mayOpen(pageInfo("egresses"), owner, egress(false))).toBe(false);
     expect(mayOpen(pageInfo("egresses"), session(false), egress(true))).toBe(false);
