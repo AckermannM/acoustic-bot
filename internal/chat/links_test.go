@@ -11,6 +11,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/chat"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -24,15 +25,20 @@ type linker struct {
 	asked []int64
 	// wait, if set, holds every answer until it closes.
 	wait chan struct{}
+	// resolving, if set, runs while a link is looked up.
+	resolving func()
 }
 
 func (l *linker) Resolve(_ context.Context, link string, user int64) ([]instance.Track, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
-	wait := l.wait
+	wait, resolving := l.wait, l.resolving
 	l.mu.Unlock()
 	if wait != nil {
 		<-wait
+	}
+	if resolving != nil {
+		resolving()
 	}
 	switch link {
 	case "https://x/none":
@@ -93,6 +99,7 @@ func newLinkBot(t *testing.T, perms ...access.Permission) (*bot, *player, *linke
 		Links:     l,
 		Later:     lt.send,
 		LinkWait:  time.Second,
+		Features:  feature.New(b.db, feature.Overrides{}).On,
 	})
 	return b, p, l, lt
 }
@@ -115,6 +122,66 @@ func TestYTStreamPlaysALinkNowAsTheRequestersStream(t *testing.T) {
 	}
 	if len(p.queue) != 0 {
 		t.Errorf("queue = %+v, want the Queue untouched", p.queue)
+	}
+}
+
+func TestWithStreamingOffTheLinkCommandsSayWhyEvenToAnOwner(t *testing.T) {
+	b, p, l, _ := newLinkBot(t)
+	b.link(aliceTS)
+	if err := feature.New(b.db, feature.Overrides{}).Set(t.Context(), feature.Streaming, false); err != nil {
+		t.Fatal(err)
+	}
+	const want = "An Owner turned off streaming links in Host settings."
+	for _, cmd := range []string{"!ytstream https://x/song", "!qytstream https://x/song"} {
+		if got := b.say(aliceTS, cmd); got != want {
+			t.Errorf("Owner sends %s: %q, want %q", cmd, got, want)
+		}
+	}
+	// The switch comes before the Permission.
+	if got := b.say(bobTS, "!ytstream https://x/song"); got != want {
+		t.Errorf("bob without the Permissions: %q, want %q", got, want)
+	}
+	if p.playing != nil || len(p.queue) != 0 || len(l.asked) != 0 {
+		t.Errorf("playing %+v, queue %+v, asked %v; want nothing", p.playing, p.queue, l.asked)
+	}
+	if got := b.say(aliceTS, "!help"); strings.Contains(got, "ytstream") {
+		t.Errorf("!help = %q, want no link commands while off", got)
+	}
+}
+
+func TestWithStreamingForcedOffTheLinkCommandsNameTheVariable(t *testing.T) {
+	b, p, l, _ := newLinkBot(t, both...)
+	forced := feature.Overrides{feature.Streaming: feature.ForcedOff}
+	b.r = chat.New(chat.Options{
+		Store:     b.db,
+		SourceURL: sourceURL,
+		Player:    p,
+		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
+		Links:     l,
+		LinkWait:  time.Second,
+		Features:  feature.New(b.db, forced).On,
+		Forced:    forced,
+	})
+	const want = "ACOUSTIC_BOT_STREAMING_ENABLED turns off streaming links on this Host."
+	if got := b.say(bobTS, "!ytstream https://x/song"); got != want {
+		t.Errorf("!ytstream = %q, want %q", got, want)
+	}
+}
+
+func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
+	b, p, l, _ := newLinkBot(t, both...)
+	b.say(bobTS, "!q blue monday")
+	l.resolving = func() {
+		if err := feature.New(b.db, feature.Overrides{}).Set(t.Context(), feature.Streaming, false); err != nil {
+			t.Error(err)
+		}
+	}
+	const want = "An Owner turned off streaming links in Host settings."
+	if got := b.say(bobTS, "!qytstream https://x/mix"); got != want {
+		t.Errorf("!qytstream = %q, want %q", got, want)
+	}
+	if len(p.queue) != 0 {
+		t.Errorf("queue = %+v, want no Streams", p.queue)
 	}
 }
 

@@ -1,7 +1,8 @@
 // Package activity names what goes into the activity log (PRD 4.9): who
 // changed the Library, skipped or removed Queue items, changed Roles and
-// Grants, paired, paused, removed or shared an Egress, or signed in. Users
-// with manage Users read it in the web UI.
+// Grants, paired, paused, removed or shared an Egress, turned a Feature
+// switch on or off, or signed in. Users with manage Users read it in the
+// web UI.
 //
 // To log something, build an Entry and hand it to Record with a Recorder,
 // which the store is.
@@ -76,6 +77,11 @@ const (
 	EgressShared      Action = "egress.shared"
 	EgressShareEdited Action = "egress.share_edited"
 	EgressUnshared    Action = "egress.unshared"
+
+	// The Feature switch Actions' subject is the switch's name, such as
+	// "password reset by email".
+	FeatureTurnedOn  Action = "feature.turned_on"
+	FeatureTurnedOff Action = "feature.turned_off"
 )
 
 // Entry is one thing someone did.

@@ -16,6 +16,7 @@
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import { isOn, type Features } from "$lib/features";
   import {
     createPlaylist,
     deletePlaylist,
@@ -33,6 +34,7 @@
 
   let {
     permissions,
+    features,
     userId,
     instances,
     openId,
@@ -41,6 +43,8 @@
     onGone,
   }: {
     permissions: string[];
+    /** Which Feature switches are on, by key. */
+    features: Features;
     userId: number;
     instances: Instances;
     /** The open Playlist, from the URL; null for none. */
@@ -126,13 +130,16 @@
 
   // A Playlist saved from a link fetches its link's new items on demand,
   // with Download to Library; nothing syncs on its own.
-  const mayRefresh = (p: Playlist) => p.sourceUrl !== null && can("links.download") && mayEdit(p);
+  const mayRefresh = (p: Playlist) =>
+    p.sourceUrl !== null && isOn(features, "downloads") && can("links.download") && mayEdit(p);
   let refreshing = $state<number | null>(null);
   async function refreshFromLink(p: Playlist) {
     refreshing = p.id;
     await change(async () => {
       const r = await refreshPlaylist(p.id);
-      const failures = r.failed > 0 ? `; ${r.failed} couldn't be downloaded` : "";
+      const failures =
+        (r.failed > 0 ? `; ${r.failed} couldn't be downloaded` : "") +
+        (r.stopped > 0 ? `; ${r.stopped} weren't started. ${r.reason}` : "");
       toast.success(r.added > 0 ? `Added ${count(r.added)} from the link${failures}` : `Nothing new at the link${failures}`);
     });
     refreshing = null;

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
@@ -13,6 +14,9 @@ import (
 type YtDlp interface {
 	Status(ctx context.Context) (ytdlp.Status, error)
 	Configure(ctx context.Context, s ytdlp.Settings) error
+	// AfterUpdate has f run after each update, which may start or end
+	// a Host problem.
+	AfterUpdate(f func(ctx context.Context))
 }
 
 // ytdlpInfo is what Owners see of yt-dlp updates.
@@ -26,6 +30,21 @@ type ytdlpInfo struct {
 	LastUpdate *ytdlp.Result `json:"lastUpdate"`
 }
 
+// cantRunYtDlp says "yt-dlp doesn't run" if it doesn't, or "".
+func (a *api) cantRunYtDlp(ctx context.Context) (string, error) {
+	if a.o.YtDlp == nil {
+		return "yt-dlp doesn't run", nil
+	}
+	st, err := a.o.YtDlp.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	if st.Version == "" {
+		return "yt-dlp doesn't run", nil
+	}
+	return "", nil
+}
+
 func (a *api) getYtDlp(w http.ResponseWriter, r *http.Request, _ *caller) {
 	st, err := a.o.YtDlp.Status(r.Context())
 	if err != nil {
@@ -33,7 +52,13 @@ func (a *api) getYtDlp(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	info := ytdlpInfo{Version: st.Version, Channel: st.Settings.Channel, LastUpdate: st.Last}
-	if st.Settings.Egress != 0 {
+	// While Egresses are off the picked one is kept but not shown.
+	egresses, err := a.features.On(r.Context(), feature.Egress)
+	if err != nil {
+		internalError(w, r, "read Feature switch", err)
+		return
+	}
+	if egresses && st.Settings.Egress != 0 {
 		info.EgressID = &st.Settings.Egress
 	}
 	writeJSON(w, http.StatusOK, info)

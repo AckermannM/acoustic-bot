@@ -19,6 +19,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/weblink"
@@ -32,6 +33,9 @@ var (
 	ErrNotFromLink = errors.New("that Playlist wasn't downloaded from a link, so there is nothing to refresh it from")
 	ErrNotAudio    = errors.New("that link has no audio acoustic-bot can read")
 	ErrNoneSaved   = errors.New("none of that playlist's items could be downloaded")
+	// ErrOff refuses to start a download while the downloading links
+	// Feature switch is off. Callers answer with the switch's reason.
+	ErrOff = errors.New("downloading links is off")
 	// ErrMayNotCreatePlaylists refuses a playlist link to someone who may
 	// not create Playlists, which it would become.
 	ErrMayNotCreatePlaylists = errors.New("that's a playlist, and you may not create Playlists")
@@ -82,6 +86,10 @@ type Options struct {
 	Cached func(link string) (string, bool)
 	// Dir is where downloads land before they go into the blob store.
 	Dir string
+	// Features tells whether downloading links is on. It's asked before
+	// every download starts, so switching it off stops a playlist between
+	// items.
+	Features feature.Check
 	// Now is the clock; time.Now if nil.
 	Now func() time.Time
 	Log *slog.Logger
@@ -103,18 +111,33 @@ func New(o Options) *Downloader {
 	return &Downloader{o: o}
 }
 
+// on returns ErrOff unless downloading links is on.
+func (d *Downloader) on(ctx context.Context) error {
+	on, err := d.o.Features.On(ctx, feature.Downloads)
+	switch {
+	case err != nil:
+		return fmt.Errorf("read the downloading links Feature switch: %w", err)
+	case !on:
+		return ErrOff
+	}
+	return nil
+}
+
 // Result is what a download or refresh brought.
 type Result struct {
 	// Tracks are the link's Tracks in order, to play: the one Track, or
 	// the Playlist's. A refresh gives those it added to the Playlist.
 	Tracks []store.Track
 	// Playlist is the Library Playlist of a playlist link, nil for one
-	// video.
+	// video or if none of a playlist's items was saved.
 	Playlist *store.Playlist
 	// Added is how many of the Tracks are new to the Library.
 	Added int
 	// Failed is how many of a playlist's items couldn't be downloaded.
 	Failed int
+	// Stopped is how many of a playlist's items weren't started because
+	// downloading links was switched off meanwhile.
+	Stopped int
 }
 
 // Download saves what link holds to the Library for user, who must be a
@@ -130,6 +153,9 @@ func (d *Downloader) Download(ctx context.Context, link string, user int64, perm
 	}
 	if user == 0 {
 		return Result{}, egress.ErrNotAUser
+	}
+	if err := d.on(ctx); err != nil {
+		return Result{}, err
 	}
 	if res, ok, err := d.known(ctx, link, user, perms); ok || err != nil {
 		return res, err
@@ -223,8 +249,17 @@ func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source strin
 		return Result{}, ytdlp.ErrEmptyPlaylist
 	}
 	res := d.items(ctx, entries, folder, egress.Job{User: user}, user)
-	if len(res.Tracks) == 0 {
+	switch {
+	case len(res.Tracks) > 0:
+	case res.Stopped == 0:
 		return Result{}, ErrNoneSaved
+	case res.Failed == 0:
+		// Switched off before anything was tried.
+		return Result{}, ErrOff
+	default:
+		// Nothing saved, so no Playlist, but the caller hears what
+		// failed and what wasn't started.
+		return res, nil
 	}
 	ids := make([]int64, len(res.Tracks))
 	for i, t := range res.Tracks {
@@ -260,7 +295,7 @@ func (d *Downloader) entries(ctx context.Context, info ytdlp.Info) ([]ytdlp.Info
 }
 
 // items saves a playlist's entries into folder, one job each, and skips
-// those that fail.
+// those that fail. Once downloading links is off, it starts no more.
 func (d *Downloader) items(ctx context.Context, entries []ytdlp.Info, folder int64, job egress.Job, by int64) Result {
 	var res Result
 	for _, e := range entries {
@@ -276,6 +311,13 @@ func (d *Downloader) items(ctx context.Context, entries []ytdlp.Info, folder int
 		}
 		var added bool
 		if errors.Is(err, store.ErrNotFound) {
+			if err := d.on(ctx); err != nil {
+				if !errors.Is(err, ErrOff) {
+					d.o.Log.Warn("a playlist item wasn't started", "url", link, "err", err)
+				}
+				res.Stopped++
+				continue
+			}
 			t, added, err = d.download(ctx, link, meta(e), folder, job, by)
 		}
 		if err != nil {
@@ -296,6 +338,9 @@ func (d *Downloader) items(ctx context.Context, entries []ytdlp.Info, folder int
 // user's Egress or, for a refresh nobody asked for (user 0), that of
 // whoever downloaded the Playlist. There is no automatic refresh.
 func (d *Downloader) Refresh(ctx context.Context, id, user int64) (Result, error) {
+	if err := d.on(ctx); err != nil {
+		return Result{}, err
+	}
 	p, err := d.o.Store.Playlist(ctx, id)
 	if err != nil {
 		return Result{}, err
@@ -378,6 +423,9 @@ func (d *Downloader) SaveStream(ctx context.Context, t instance.Track, user int6
 		return store.Track{}, false, ErrLive
 	case user == 0:
 		return store.Track{}, false, egress.ErrNotAUser
+	}
+	if err := d.on(ctx); err != nil {
+		return store.Track{}, false, err
 	}
 	if tr, err := d.o.Store.TrackBySourceURL(ctx, t.URL); err == nil {
 		return tr, false, nil

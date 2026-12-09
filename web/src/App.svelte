@@ -24,6 +24,7 @@
   import HostSettings from "$lib/components/host-settings.svelte";
   import TokenPage from "$lib/components/token-page.svelte";
   import { mayOpen, pageInfo, type Page } from "$lib/pages";
+  import { isOn, type Features } from "$lib/features";
   import { tokenLink, type TokenLink } from "$lib/token-links";
   import { Navigation, follow, pageView } from "$lib/navigation.svelte";
   import { defaultSort, type Sort } from "$lib/router";
@@ -51,6 +52,9 @@
   const loadAbout = () => getAbout().then((a) => (about = a), showError);
   loadAbout();
   const emailEnabled = $derived(about?.emailEnabled ?? false);
+  const resetByEmail = $derived(about?.passwordResetByEmail ?? false);
+  // Which Feature switches are on; what is off is hidden.
+  const features: Features = $derived(about?.features ?? {});
 
   // undefined while loading; null when signed out.
   let session = $state<Session | null | undefined>(undefined);
@@ -62,7 +66,7 @@
   const view = $derived(nav.route.view);
   /** The page shown; null for an unknown path. */
   const page = $derived<Page | null>(view.page === "notFound" ? null : view.page);
-  const may = (s: Session, p: Page) => mayOpen(pageInfo(p), s);
+  const may = (s: Session, p: Page) => mayOpen(pageInfo(p), s, features);
 
   // A link with a one-time token (an invite, a password reset, an email
   // confirmation) shows its own page, signed in or not, until it's done.
@@ -215,6 +219,8 @@
                 onclick={(e) => follow(e, () => open("library"))}>Go to the Library</a
               >
             </section>
+          {:else if info.feature && !isOn(features, info.feature)}
+            <p class="text-muted-foreground" role="status">{features[info.feature]?.reason}</p>
           {:else if !may(session, page)}
             <p class="text-muted-foreground" role="status">
               You don't have the Permission to open {info.title}.
@@ -222,11 +228,11 @@
           {:else if view.page === "users"}
             <Users {session} {emailEnabled} />
           {:else if view.page === "roles"}
-            <Roles {session} onChanged={reloadSession} />
+            <Roles {session} {features} onChanged={reloadSession} />
           {:else if view.page === "activity"}
             <Activity />
           {:else if view.page === "settings"}
-            <HostSettings {session} onChanged={loadAbout} />
+            <HostSettings {session} {features} onChanged={loadAbout} />
           {:else if view.page === "import"}
             <ImportReport />
           {:else if view.page === "account"}
@@ -240,11 +246,13 @@
           {:else if view.page === "queue"}
             <Queue
               {instances}
+              {features}
               onCreateInstance={session.permissions.includes("instances.manage") ? newInstance : undefined}
             />
           {:else if view.page === "playlists"}
             <Playlists
               permissions={session.permissions}
+              {features}
               userId={session.user.id}
               {instances}
               openId={view.playlist}
@@ -274,7 +282,7 @@
 
       {#if instances.selected}
         <footer class="shrink-0 border-t bg-background px-4 py-3">
-          <PlayerBar {instances} />
+          <PlayerBar {instances} {features} />
         </footer>
       {/if}
     </Sidebar.Inset>
@@ -301,7 +309,7 @@
           }}
         />
       {:else if session === null}
-        <SignInForm setup={setupRequired} {emailEnabled} onSignedIn={(s) => (session = s)} />
+        <SignInForm setup={setupRequired} {resetByEmail} onSignedIn={(s) => (session = s)} />
       {/if}
     </main>
     <footer class="flex flex-wrap items-center gap-2 px-4 py-3 text-sm text-muted-foreground">

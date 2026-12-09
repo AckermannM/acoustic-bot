@@ -25,7 +25,7 @@ func TestInvitesResetLinksAndEmailConfirmationsExpire(t *testing.T) {
 		t.Errorf("accept at expiry: err = %v, want ErrNotFound", err)
 	}
 
-	reset, err := s.CreatePasswordReset(ctx, alice.ID, now, expires)
+	reset, err := s.CreatePasswordReset(ctx, alice.ID, store.ResetIssued, now, expires)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +42,22 @@ func TestInvitesResetLinksAndEmailConfirmationsExpire(t *testing.T) {
 	}
 	if _, err := s.ConfirmEmail(ctx, confirm, expires); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("confirm at expiry: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestARefusedKindOfResetLinkIsKeptForLater(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	alice, _ := s.CreateFirstOwner(ctx, "alice", "h", now)
+	token, err := s.CreatePasswordReset(ctx, alice.ID, store.ResetByEmail, now, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResetPassword(ctx, token, "h2", now, store.ResetByEmail); !errors.Is(err, store.ErrResetRefused) {
+		t.Errorf("an emailed link with those refused: err = %v, want ErrResetRefused", err)
+	}
+	if _, err := s.ResetPassword(ctx, token, "h2", now, store.ResetByChat); err != nil {
+		t.Errorf("the same link with only chat links refused: %v", err)
 	}
 }
 

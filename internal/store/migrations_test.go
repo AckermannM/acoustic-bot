@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"io/fs"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -49,6 +51,31 @@ func migrateTo(t *testing.T, db *sql.DB, last int) {
 	}
 	if err := migrate.Run(t.Context(), db, older); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResetLinksFromBeforeTheUpgradeCountAsIssuedByAUserManager(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db := openRaw(t, dir)
+	migrateTo(t, db, 21)
+	const token = "from-before-the-upgrade"
+	hash := sha256.Sum256([]byte(token))
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO users (id, username, password_hash, owner, created_at) VALUES (1, 'bob', 'h', 0, 0)`, nil},
+		{`INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, 1, ?)`, []any{hash[:], time.Now().Add(time.Hour).Unix()}},
+	} {
+		if _, err := db.ExecContext(ctx, q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := openStoreIn(t, dir)
+	if _, err := s.ResetPassword(ctx, token, "h2", time.Now(), store.ResetByEmail); err != nil {
+		t.Errorf("a link from before the upgrade, with emailed links refused: %v", err)
 	}
 }
 

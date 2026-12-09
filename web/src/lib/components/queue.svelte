@@ -4,6 +4,7 @@
   // trimmed and cleared here; without, it is read-only. With Stream from
   // links as well, a link plays, or is queued, as a Stream from here; with
   // Download to Library, Play & save saves it to the Library and plays it.
+  // While streaming links is switched off, no link plays as a Stream.
   // What plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
@@ -21,10 +22,13 @@
     type PlayingTrack,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import { isOn, type Features } from "$lib/features";
   import { toast } from "svelte-sonner";
 
-  let { instances, onCreateInstance }: {
+  let { instances, features, onCreateInstance }: {
     instances: Instances;
+    /** Which Feature switches are on, by key. */
+    features: Features;
     /** Opens the New Instance form; unset for whoever may not add one. */
     onCreateInstance?: () => void;
   } = $props();
@@ -47,15 +51,21 @@
     return t.station ? `${t.title} (Station)` : t.stream ? `${name} (Stream)` : name;
   };
 
-  // A link to play as a Stream: it needs Stream from links and playback control.
+  // A link to play as a Stream: it needs streaming links on, and Stream
+  // from links and playback control.
   let link = $state("");
   let fetching = $state(false);
   const canStream = (i: Instance) =>
-    i.permissions.includes("links.stream") && i.permissions.includes("playback.control");
+    isOn(features, "streaming") &&
+    i.permissions.includes("links.stream") &&
+    i.permissions.includes("playback.control");
 
-  // Play & save needs Download to Library and playback control.
+  // Play & save needs Download to Library and playback control, and
+  // downloading links on.
   const canSave = (i: Instance) =>
-    i.permissions.includes("links.download") && i.permissions.includes("playback.control");
+    isOn(features, "downloads") &&
+    i.permissions.includes("links.download") &&
+    i.permissions.includes("playback.control");
 
   async function playLink(i: Instance, queue: boolean) {
     if (!link.trim()) return;
@@ -73,8 +83,11 @@
       const what = saved.playlist
         ? `the Playlist ${saved.playlist.name}`
         : saved.tracks.map((t) => (t.artist ? `${t.artist} – ${t.title}` : t.title)).join(", ");
-      const failures = saved.failed > 0 ? `; ${count(saved.failed)} couldn't be downloaded` : "";
-      if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
+      const failures =
+        (saved.failed > 0 ? `; ${count(saved.failed)} couldn't be downloaded` : "") +
+        (saved.stopped > 0 ? `; ${count(saved.stopped)} weren't started. ${saved.reason}` : "");
+      if (saved.tracks.length === 0) toast.error(`Nothing was saved${failures}`);
+      else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
       else toast.info(`${what} is in the Library already`);
       return saved.instance;
     });

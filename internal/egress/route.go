@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -51,6 +52,9 @@ type Store interface {
 type RouterOptions struct {
 	Store Store
 	Hub   *Hub
+	// Features tells whether the Egress Feature switch is on. While it is
+	// off, every job goes direct, as on a Host with no Egress.
+	Features feature.Check
 	// Wait is how long a job waits for one of its User's Egresses to come
 	// online before it fails; DefaultWait if 0.
 	Wait time.Duration
@@ -63,8 +67,9 @@ type RouterOptions struct {
 
 // Router picks the Egress each yt-dlp job leaves through (PRD 3.2): one of
 // its User's own that is connected, else a connected one shared with
-// them. It never sends a job direct on a Host that has an Egress, nor
-// through an Egress its User may not use.
+// them. It never sends a job direct on a Host that has an Egress, unless
+// the Egress Feature switch is off, nor through an Egress its User may
+// not use.
 type Router struct {
 	o RouterOptions
 }
@@ -192,7 +197,7 @@ func (r *Route) Done(ctx context.Context) {
 // come online if need be, until ctx ends or the wait is over. It is the
 // one way into an Egress for a yt-dlp job.
 func (rt *Router) Route(ctx context.Context, job Job) (*Route, error) {
-	paired, err := rt.o.Store.AnyEgress(ctx)
+	paired, err := rt.inUse(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -235,6 +240,16 @@ func (rt *Router) Route(ctx context.Context, job Job) (*Route, error) {
 		case <-time.After(rt.o.Poll):
 		}
 	}
+}
+
+// inUse reports whether yt-dlp jobs leave through Egresses: one is paired
+// and the Egress Feature switch is on. Otherwise they go direct.
+func (rt *Router) inUse(ctx context.Context) (bool, error) {
+	on, err := rt.o.Features.On(ctx, feature.Egress)
+	if err != nil || !on {
+		return false, err
+	}
+	return rt.o.Store.AnyEgress(ctx)
 }
 
 // try leases the first connected, unpaused Egress user may use and has

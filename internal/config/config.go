@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 )
 
@@ -36,6 +37,9 @@ type Config struct {
 	// SMTP pre-fills the Host's SMTP settings until an Owner saves their
 	// own. Host "" means none.
 	SMTP mail.Config
+	// Features is what ACOUSTIC_BOT_<FEATURE>_ENABLED force, per Feature
+	// switch.
+	Features feature.Overrides
 }
 
 // Load reads the configuration through lookup, which has the signature of
@@ -70,6 +74,15 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 		if ok {
 			*s.dst = v
+		}
+	}
+	for _, sw := range feature.All() {
+		v, _, err := setting(lookup, sw.Env)
+		if err == nil {
+			cfg.Features[sw.ID], err = feature.ParseForce(sw.Env, v)
+		}
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
 	if err := errors.Join(errs...); err != nil {

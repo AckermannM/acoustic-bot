@@ -2,12 +2,14 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 )
 
@@ -27,11 +29,12 @@ const downloadTimeout = 3 * time.Hour
 // start playback, playback control.
 func (r *Router) downloadCommands() []Command {
 	needs := []access.Permission{access.DownloadToLibrary, access.PlaybackControl}
+	when := []feature.ID{feature.Downloads}
 	return []Command{
 		{Name: "yt", Aliases: []string{"ytdl"}, Args: "<link>", Summary: "save a link, or a playlist, to the Library and play it now",
-			NeedsAll: needs, Run: func(c Call) string { return r.downloadLink(c, true) }},
+			NeedsAll: needs, When: when, Run: func(c Call) string { return r.downloadLink(c, true) }},
 		{Name: "qyt", Aliases: []string{"qytdl"}, Args: "<link>", Summary: "save a link, or a playlist, to the Library and add it to the Queue",
-			NeedsAll: needs, Run: func(c Call) string { return r.downloadLink(c, false) }},
+			NeedsAll: needs, When: when, Run: func(c Call) string { return r.downloadLink(c, false) }},
 	}
 }
 
@@ -51,6 +54,9 @@ func (r *Router) downloadLink(c Call, now bool) string {
 // returns the answer.
 func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) string {
 	res, err := r.o.Downloads.Download(ctx, link, c.User.ID, c.Permissions)
+	if errors.Is(err, downloads.ErrOff) {
+		return r.o.Forced.Reason(feature.Downloads)
+	}
 	if err != nil {
 		r.log.Info("chat: a link wasn't saved", "url", link, "err", err)
 		return "Can't save that link: " + strings.TrimSuffix(err.Error(), ".") + "."
@@ -62,6 +68,9 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 			return r.playerError("find a saved Track's audio", err)
 		}
 		tracks = append(tracks, instance.NewTrack(t, path))
+	}
+	if len(tracks) == 0 && (res.Failed > 0 || res.Stopped > 0) {
+		return "Nothing was saved: " + strings.TrimPrefix(r.shortfall(res), ", ") + "."
 	}
 	if len(tracks) == 0 {
 		return "That playlist has nothing new in it."
@@ -83,9 +92,7 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 	}
 	said := fmt.Sprintf("Saved the Playlist %s (#%d): %d new %s in the Library", res.Playlist.Name, res.Playlist.ID,
 		res.Added, plural(res.Added, "Track", "Tracks"))
-	if res.Failed > 0 {
-		said += fmt.Sprintf(", %d %s couldn't be downloaded", res.Failed, plural(res.Failed, "item", "items"))
-	}
+	said += r.shortfall(res)
 	switch {
 	case pos == 0 && len(tracks) == 1:
 		return fmt.Sprintf("%s. Playing %s now.", said, tracks[0].Name())
@@ -93,6 +100,21 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 		return fmt.Sprintf("%s. Playing %s now; %d more are next in the Queue.", said, tracks[0].Name(), len(tracks)-1)
 	}
 	return fmt.Sprintf("%s. Queued its %d Tracks from position %d.", said, len(tracks), pos)
+}
+
+// shortfall says, each after ", ", how many of a playlist's items
+// couldn't be downloaded and how many weren't started, and why; "" if
+// none.
+func (r *Router) shortfall(res downloads.Result) string {
+	var said string
+	if res.Failed > 0 {
+		said += fmt.Sprintf(", %d %s couldn't be downloaded", res.Failed, plural(res.Failed, "item", "items"))
+	}
+	if res.Stopped > 0 {
+		said += fmt.Sprintf(", %d %s started: %s", res.Stopped, plural(res.Stopped, "item wasn't", "items weren't"),
+			strings.TrimSuffix(r.o.Forced.Reason(feature.Downloads), "."))
+	}
+	return said
 }
 
 // plural is one if n is 1, else many.

@@ -1,4 +1,6 @@
 // The web UI's only way to the Host: everything goes through /api/v1.
+import type { FeatureKey, Features } from "./features";
+import type { Card } from "./problems";
 
 export type About = {
   name: string;
@@ -7,6 +9,10 @@ export type About = {
   sourceUrl: string;
   /** Whether the Host can send email; its email features are hidden otherwise. */
   emailEnabled: boolean;
+  /** Whether to offer a password reset by email: its Feature switch is on and the Host can send email. */
+  passwordResetByEmail: boolean;
+  /** Every Feature switch, by key; the web UI hides what is off and says why. */
+  features: Features;
 };
 
 export type Session = {
@@ -297,6 +303,9 @@ export type Saved = {
   /** How many Tracks are new to the Library; how many of a playlist's items couldn't be downloaded. */
   added: number;
   failed: number;
+  /** How many of a playlist's items weren't started as downloading links was switched off meanwhile, and why ("" if none). */
+  stopped: number;
+  reason: string;
   /** The Library Playlist a playlist link became, or null for one video. */
   playlist: Playlist | null;
   tracks: Track[];
@@ -615,7 +624,10 @@ export const deletePlaylist = (id: number) => call<void>("DELETE", `/playlists/$
 
 /** Fetches the items of a Playlist's link that it doesn't hold yet and adds them to its end. */
 export const refreshPlaylist = (id: number) =>
-  call<Playlist & { added: number; failed: number }>("POST", `/playlists/${id}/refresh`);
+  call<Playlist & { added: number; failed: number; stopped: number; reason: string }>(
+    "POST",
+    `/playlists/${id}/refresh`,
+  );
 
 /** A Permission of the catalogue. */
 export type PermissionInfo = {
@@ -844,6 +856,39 @@ export const getActivitySettings = () => call<ActivitySettings>("GET", "/setting
 
 /** Sets how many days the activity log keeps entries (needs Host settings); older ones go at once. */
 export const saveActivitySettings = (s: ActivitySettings) => call<ActivitySettings>("PUT", "/settings/activity", s);
+
+/** A Feature switch: turns one optional feature off for everyone. */
+export type FeatureSwitch = {
+  key: FeatureKey;
+  /** What it turns on and off, such as "password reset by email". */
+  name: string;
+  description: string;
+  on: boolean;
+  /** The choice saved here, which applies while not forced. */
+  saved: boolean;
+  /** Whether the environment forces it, over the saved choice. */
+  forced: boolean;
+  /** What goes under it: which variable forces it, and what keeps the feature from working while on. */
+  notes: string[];
+};
+
+export const getFeatures = () => call<FeatureSwitch[]>("GET", "/settings/features");
+
+/** Turns a Feature switch on or off (needs Host settings); refused with 409 while forced. */
+export const setFeature = (key: FeatureKey, on: boolean) =>
+  call<FeatureSwitch>("PUT", `/settings/features/${encodeURIComponent(key)}`, { on });
+
+/** A Host problem: something keeps the Host from doing what it should, until fixed. */
+export type HostProblem = {
+  /** Names the problem, such as "password-reset-forced-on". */
+  kind: string;
+  message: string;
+  /** The Host settings card that fixes it. */
+  card: Card;
+};
+
+/** The Host problems there are now (needs Host settings). */
+export const getProblems = () => call<HostProblem[]>("GET", "/settings/problems");
 
 /** A residential Egress: yt-dlp traffic leaves through its home connection. */
 export type Egress = {

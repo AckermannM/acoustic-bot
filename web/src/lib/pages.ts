@@ -13,6 +13,7 @@ import ShieldIcon from "@lucide/svelte/icons/shield";
 import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
 import UserIcon from "@lucide/svelte/icons/user";
 import UsersIcon from "@lucide/svelte/icons/users";
+import { isOn, type FeatureKey, type Features } from "./features";
 
 export type Page =
   | "instance"
@@ -39,6 +40,8 @@ export type PageInfo = {
   needs?: string;
   /** Whether only an Owner may open it, whatever their Grants. */
   ownerOnly?: boolean;
+  /** The Feature switch it belongs to, if any: while off, no one may open it. */
+  feature?: FeatureKey;
 };
 
 export const pages: PageInfo[] = [
@@ -49,8 +52,8 @@ export const pages: PageInfo[] = [
   { page: "users", title: "Users", section: "Administration", icon: UsersIcon, needs: "users.manage" },
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
   { page: "activity", title: "Activity log", section: "Administration", icon: ScrollTextIcon, needs: "users.manage" },
-  { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, ownerOnly: true },
-  { page: "egresses", title: "Egresses", section: "Administration", icon: HouseWifiIcon, needs: "egress.pair" },
+  { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, needs: "host.settings" },
+  { page: "egresses", title: "Egresses", section: "Administration", icon: HouseWifiIcon, needs: "egress.pair", feature: "egress" },
   { page: "import", title: "SinusBot import", section: "Administration", icon: FileInputIcon, ownerOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },
   { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },
@@ -60,9 +63,15 @@ export const pages: PageInfo[] = [
 /** The pages under the User's own menu. */
 export const profilePages = pages.filter((p) => p.section === "Profile");
 
-/** Whether someone signed in may open a page. */
-export const mayOpen = (p: PageInfo, s: { user: { owner: boolean }; permissions: string[] }) =>
-  (!p.ownerOnly || s.user.owner) && (!p.needs || s.permissions.includes(p.needs));
+/** Whether someone signed in may open a page, with the Feature switches as features says. */
+export const mayOpen = (
+  p: PageInfo,
+  s: { user: { owner: boolean }; permissions: string[] },
+  features: Features = {},
+) =>
+  (!p.feature || isOn(features, p.feature)) &&
+  (!p.ownerOnly || s.user.owner) &&
+  (!p.needs || s.permissions.includes(p.needs));
 
 export const pageInfo = (p: Page) => pages.find((x) => x.page === p) ?? pages[0];
 

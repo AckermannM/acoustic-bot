@@ -16,6 +16,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -64,8 +65,11 @@ func options(t *testing.T, db server.Store) server.Options {
 	if !ok {
 		t.Fatalf("%T can't route through Egresses", db)
 	}
+	// What the environment forces isn't known here: a test that forces
+	// the Egress switch off doesn't route jobs.
+	switches := feature.New(db, feature.Overrides{}).On
 	return server.Options{
-		Routes:      egress.NewRouter(egress.RouterOptions{Store: es, Hub: hub}).Routes(),
+		Routes:      egress.NewRouter(egress.RouterOptions{Store: es, Hub: hub, Features: switches}).Routes(),
 		Store:       db,
 		Instances:   instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
 		Blobs:       blobs,
@@ -78,7 +82,7 @@ func options(t *testing.T, db server.Store) server.Options {
 		SourceURL:   "https://git.example.org/fork",
 		PublicURL:   "https://music.example.org",
 		Mail:        &mailbox{},
-		YtDlp:       newYtDlp(t, db, hub),
+		YtDlp:       newYtDlp(t, db, hub, switches),
 	}
 }
 

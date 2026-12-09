@@ -35,10 +35,29 @@ Configuration comes from environment variables. You can also set any of them as 
 | `ACOUSTIC_BOT_SMTP_USERNAME` | none | |
 | `ACOUSTIC_BOT_SMTP_PASSWORD` | none | Best set as `ACOUSTIC_BOT_SMTP_PASSWORD_FILE`. |
 | `ACOUSTIC_BOT_SMTP_FROM` | none | The sender, such as `acoustic-bot <bot@example.org>`. |
+| `ACOUSTIC_BOT_PASSWORD_RESET_ENABLED` | none | Forces the password reset by email Feature switch (below): `true` or `false`, in any case. |
+| `ACOUSTIC_BOT_EGRESS_ENABLED` | none | Forces the Egresses Feature switch (below): `true` or `false`, in any case. |
+| `ACOUSTIC_BOT_STREAMING_ENABLED` | none | Forces the streaming links Feature switch (below): `true` or `false`, in any case. |
+| `ACOUSTIC_BOT_DOWNLOADS_ENABLED` | none | Forces the downloading links Feature switch (below): `true` or `false`, in any case. |
+
+## Feature switches
+
+Optional features each have a **Feature switch** that turns them off for everyone, Owners included. Anyone with *edit Host settings* turns them on and off on the **Features** card under **Host settings**, and each change goes to the activity log. They are all on unless turned off.
+
+Each switch has a variable, `ACOUSTIC_BOT_<FEATURE>_ENABLED`, that forces it over the web UI. It takes only `true` or `false`, in any letter case; any other value stops the Host from starting. Unset or empty leaves the switch to the web UI. A forced switch shows locked on the Features card with its variable's name, and the choice saved in the web UI applies again once the variable is gone. The server log names each forced switch at startup.
+
+A switch only allows a feature: one that is on still needs its setup, and the Features card says what is missing. A switch forced on without its setup is a **Host problem**: the server log warns once when it starts (at startup, or when an Owner clears a setting it needs), and the **Health** card, first under Host settings, lists it with a link to the card that fixes it until it is fixed.
+
+| Switch | Variable | Off means |
+|---|---|---|
+| Password reset by email | `ACOUSTIC_BOT_PASSWORD_RESET_ENABLED` | The sign-in form offers no reset by email, and reset links already sent by email wait until it is back on. Reset links a User manager issues, `!reset` in chat and invites keep working. |
+| Egresses | `ACOUSTIC_BOT_EGRESS_ENABLED` | The web UI shows no Egresses and the Egress API answers `409`. Downloads, Streams and the yt-dlp update check go direct from the Host at once; one already under way through an Egress may finish. Paired Egresses, their shares and the update check's Egress are kept for when it is back on. An Egress that connects meanwhile is turned away and keeps trying. |
+| Streaming links | `ACOUSTIC_BOT_STREAMING_ENABLED` | The web UI offers no **Play** for a link, the streams API answers `409` and `!ytstream` and `!qytstream` reply with the reason. A Stream that plays plays to its end; Streams waiting in any Queue are removed, when it is switched off and when the Host starts with it off. Saving the Stream that plays to the Library, Library Tracks and Stations are not affected. The yt-dlp card stays, so it can be set up first. Forced on while yt-dlp doesn't run is a Host problem. |
+| Downloading links | `ACOUSTIC_BOT_DOWNLOADS_ENABLED` | Nobody saves links to the Library with yt-dlp: the web UI hides Play & save, saving the Stream that plays and a Playlist's Refresh, the API answers `409`, and `!yt` and `!qyt` in chat answer why. A download under way finishes its current item and starts no more, saving what it has. Uploads, the SinusBot import, Stations and Tracks already in the Library keep working. Forced on while yt-dlp doesn't run, it is a Host problem fixed on the yt-dlp card. |
 
 ## Email
 
-acoustic-bot sends email for invites, to confirm a User's address, and for password resets. An Owner sets up SMTP under **Host settings** in the web UI and can send a test mail from there. The `ACOUSTIC_BOT_SMTP_*` variables pre-fill those settings: they apply until an Owner saves their own, and again after an Owner removes them. The SMTP password an Owner saves is kept in the database, so encrypt the disk and backups (below).
+acoustic-bot sends email for invites, to confirm a User's address, and for password resets while their Feature switch is on. An Owner sets up SMTP under **Host settings** in the web UI and can send a test mail from there. The `ACOUSTIC_BOT_SMTP_*` variables pre-fill those settings: they apply until an Owner saves their own, and again after an Owner removes them. The SMTP password an Owner saves is kept in the database, so encrypt the disk and backups (below).
 
 Without SMTP, or without `ACOUSTIC_BOT_PUBLIC_URL`, the web UI hides its email features. Invites by link, reset links issued by a User manager and `!reset` in chat (which needs `ACOUSTIC_BOT_PUBLIC_URL`) work without email.
 

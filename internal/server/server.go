@@ -16,6 +16,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/egress/wire"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -55,14 +56,16 @@ type Store interface {
 	ConfirmEmail(ctx context.Context, token string, now time.Time) (store.User, error)
 	RemoveEmail(ctx context.Context, userID int64) error
 
-	CreatePasswordReset(ctx context.Context, userID int64, now, expires time.Time) (string, error)
-	ResetPassword(ctx context.Context, token, passwordHash string, now time.Time) (store.User, error)
+	CreatePasswordReset(ctx context.Context, userID int64, kind store.ResetKind, now, expires time.Time) (string, error)
+	ResetPassword(ctx context.Context, token, passwordHash string, now time.Time, refused ...store.ResetKind) (store.User, error)
 
 	// Setting reads a Host setting into v, reporting false if it was
 	// never saved.
 	Setting(ctx context.Context, key store.SettingKey, v any) (bool, error)
 	SetSetting(ctx context.Context, key store.SettingKey, v any) error
 	DeleteSetting(ctx context.Context, key store.SettingKey) error
+	// The Feature switches' saved choices.
+	feature.Store
 
 	Roles(ctx context.Context) ([]access.Role, error)
 	CreateRole(ctx context.Context, name string, perms []access.Permission, now time.Time) (access.Role, error)
@@ -211,6 +214,11 @@ type Options struct {
 	ImportReports string
 	// YtDlp keeps yt-dlp current; Owners see and set it.
 	YtDlp YtDlp
+	// Features is what the environment forces, per Feature switch.
+	Features feature.Overrides
+	// Log is the server log, which warns of Host problems as they start
+	// and records Feature switch changes; nil means slog.Default().
+	Log *slog.Logger
 }
 
 // New returns the root handler.
@@ -219,14 +227,30 @@ func New(o Options) http.Handler {
 }
 
 func newHandler(o Options, extra ...route) http.Handler {
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
 	a := &api{
 		o:               o,
+		features:        feature.New(o.Store, o.Features),
 		resetsPerClient: newRateLimit(20, time.Hour),
 		resetsPerUser:   newRateLimit(3, time.Hour),
+		lastProblems:    &lastProblems{},
+	}
+	// Problems that start with the Host are warned of now, and work
+	// queued for a feature that is off is dropped.
+	a.recheckProblems(context.Background())
+	a.dropWorkOfFeaturesOff(context.Background())
+	if o.YtDlp != nil {
+		o.YtDlp.AfterUpdate(a.recheckProblems)
 	}
 	mux := http.NewServeMux()
 	for _, rt := range append(a.routes(), extra...) {
-		mux.Handle(rt.pattern, a.guard(rt))
+		h := a.guard(rt)
+		if changesSettings(rt.pattern) {
+			h = a.rechecking(h)
+		}
+		mux.Handle(rt.pattern, h)
 	}
 	root := http.NewServeMux()
 	// Refuse writes from other sites (CSRF), using Sec-Fetch-Site or Origin.
@@ -238,10 +262,14 @@ func newHandler(o Options, extra ...route) http.Handler {
 // api holds the /api/v1 endpoints.
 type api struct {
 	o Options
+	// features answers whether a feature is on.
+	features *feature.Switches
 	// resetsPerClient and resetsPerUser limit password reset emails by
 	// the client asking and by the User they go to.
 	resetsPerClient *rateLimit
 	resetsPerUser   *rateLimit
+	// lastProblems has each Host problem warned of as it starts.
+	lastProblems *lastProblems
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
@@ -263,7 +291,7 @@ func (a *api) routes() []route {
 		{"POST /api/v1/email/confirm", public, a.confirmEmail},
 		{"POST /api/v1/invites/accept", public, a.acceptInvite},
 		{"POST /api/v1/password-reset", public, a.resetPassword},
-		{"POST /api/v1/password-reset/email", public, a.emailPasswordReset},
+		{"POST /api/v1/password-reset/email", public.when(feature.PasswordReset), a.emailPasswordReset},
 
 		{"GET /api/v1/instances", signedIn, a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
@@ -285,10 +313,10 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/playlist", onInstance(access.PlaybackControl), a.playPlaylist},
 		// Playing a link starts playback, which needs control; going
 		// through an Egress needs Stream from links.
-		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl), a.streamLink},
+		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl).when(feature.Streaming), a.streamLink},
 		// Play & save starts playback too.
-		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl), a.downloadLink},
-		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary), a.saveNowPlaying},
+		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.downloadLink},
+		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary).when(feature.Downloads), a.saveNowPlaying},
 		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
 		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.enqueue},
@@ -319,7 +347,7 @@ func (a *api) routes() []route {
 		{"GET /api/v1/playlists/{id}", requires(access.LibraryView), a.getPlaylist},
 		{"PATCH /api/v1/playlists/{id}", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.editPlaylist},
 		{"POST /api/v1/playlists/{id}/tracks", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.addToPlaylist},
-		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary), a.refreshPlaylist},
+		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary).when(feature.Downloads), a.refreshPlaylist},
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
 
 		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
@@ -328,6 +356,9 @@ func (a *api) routes() []route {
 		{"POST /api/v1/settings/smtp/test", ownerOnly, a.testSMTP},
 		{"GET /api/v1/settings/ytdlp", ownerOnly, a.getYtDlp},
 		{"PUT /api/v1/settings/ytdlp", ownerOnly, a.putYtDlp},
+		{"GET /api/v1/settings/features", requires(access.EditHostSettings), a.listFeatures},
+		{"PUT /api/v1/settings/features/{key}", requires(access.EditHostSettings), a.setFeature},
+		{"GET /api/v1/settings/problems", requires(access.EditHostSettings), a.listProblems},
 		{"GET /api/v1/settings/ytdlp/cookies", ownerOnly, a.getCookies},
 		{"PUT /api/v1/settings/ytdlp/cookies", ownerOnly, a.putCookies},
 		{"DELETE /api/v1/settings/ytdlp/cookies", ownerOnly, a.deleteCookies},
@@ -352,19 +383,20 @@ func (a *api) routes() []route {
 		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
 		{"GET /api/v1/activity", requires(access.ManageUsers), a.listActivity},
 
-		{"GET /api/v1/egresses", signedIn, a.listEgresses},
-		{"POST /api/v1/egresses/pairings", requires(access.PairEgress), a.createEgressPairing},
-		{"PATCH /api/v1/egresses/{id}", signedIn, a.editEgress},
-		{"DELETE /api/v1/egresses/{id}", signedIn, a.revokeEgress},
-		{"GET /api/v1/egresses/{id}/shares", signedIn, a.listEgressShares},
-		{"POST /api/v1/egresses/{id}/shares", signedIn, a.shareEgress},
-		{"DELETE /api/v1/egresses/{id}/shares/{user}", signedIn, a.unshareEgress},
-		{"GET /api/v1/egresses/{id}/uses", signedIn, a.listEgressUses},
-		{"POST /api/v1/egresses/{id}/test", signedIn, a.testEgress},
+		{"GET /api/v1/egresses", signedIn.when(feature.Egress), a.listEgresses},
+		{"POST /api/v1/egresses/pairings", requires(access.PairEgress).when(feature.Egress), a.createEgressPairing},
+		{"PATCH /api/v1/egresses/{id}", signedIn.when(feature.Egress), a.editEgress},
+		{"DELETE /api/v1/egresses/{id}", signedIn.when(feature.Egress), a.revokeEgress},
+		{"GET /api/v1/egresses/{id}/shares", signedIn.when(feature.Egress), a.listEgressShares},
+		{"POST /api/v1/egresses/{id}/shares", signedIn.when(feature.Egress), a.shareEgress},
+		{"DELETE /api/v1/egresses/{id}/shares/{user}", signedIn.when(feature.Egress), a.unshareEgress},
+		{"GET /api/v1/egresses/{id}/uses", signedIn.when(feature.Egress), a.listEgressUses},
+		{"POST /api/v1/egresses/{id}/test", signedIn.when(feature.Egress), a.testEgress},
 		// Called by an Egress, which proves itself with its pairing token
-		// or its credential instead of a session.
-		{"POST " + wire.PairPath, public, a.pairEgress},
-		{"GET " + wire.TunnelPath, byEgress, a.egressTunnel},
+		// or its credential instead of a session. While Egresses are off
+		// the 409 keeps it trying, where a 401 would make it give up.
+		{"POST " + wire.PairPath, public.when(feature.Egress), a.pairEgress},
+		{"GET " + wire.TunnelPath, byEgress.when(feature.Egress), a.egressTunnel},
 		{"GET /api/v1/imports/sinusbot/last", signedIn, a.lastImportReport},
 	}, a.hostSettings()...)
 }
@@ -381,14 +413,19 @@ func (a *api) health(w http.ResponseWriter, r *http.Request, _ *caller) {
 func (a *api) about(w http.ResponseWriter, r *http.Request, _ *caller) {
 	email, err := a.emailEnabled(r.Context())
 	if err != nil {
-		slog.WarnContext(r.Context(), "read SMTP settings", "err", err)
+		a.o.Log.WarnContext(r.Context(), "read SMTP settings", "err", err)
 	}
+	features := a.switchStates(r.Context())
+	resetByEmail := features[feature.Get(feature.PasswordReset).Key].On
 	writeJSON(w, http.StatusOK, about{
 		Name:         "acoustic-bot",
 		Version:      a.o.Version,
 		Licence:      "AGPL-3.0-or-later",
 		SourceURL:    a.o.SourceURL,
 		EmailEnabled: email,
+
+		PasswordResetByEmail: email && resetByEmail,
+		Features:             features,
 	})
 }
 
@@ -434,6 +471,13 @@ type about struct {
 	SourceURL string `json:"sourceUrl"`
 	// EmailEnabled tells the web UI whether to offer its email features.
 	EmailEnabled bool `json:"emailEnabled"`
+	// PasswordResetByEmail tells the web UI whether to offer "Forgot your
+	// password?" by email: its Feature switch is on and the Host can send
+	// email.
+	PasswordResetByEmail bool `json:"passwordResetByEmail"`
+	// Features tells the web UI about every Feature switch, by key, so it
+	// hides what is off and says why.
+	Features map[string]switchState `json:"features"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

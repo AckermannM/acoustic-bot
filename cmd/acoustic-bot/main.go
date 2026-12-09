@@ -22,6 +22,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/config"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/server"
@@ -150,16 +151,20 @@ func serve() error {
 	if err := egresses.ListenProxy(ctx, "127.0.0.1:0"); err != nil {
 		return err
 	}
-	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Log: log})
+	// Whether each optional feature is on (ADR-0004).
+	switches := feature.New(db, cfg.Features)
+	// While the Egress Feature switch is off, yt-dlp jobs go direct.
+	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Features: switches.On, Log: log})
 
 	// yt-dlp updates itself into the data volume; the yt-dlp there comes
 	// first on the PATH, ahead of the image's.
 	ytdlpUpdater := ytdlp.NewUpdater(ytdlp.Options{
-		Dir:    filepath.Join(cfg.DataDir, "yt-dlp"),
-		Env:    ytdlp.Python{},
-		Store:  db,
-		Router: router.Routes(),
-		Log:    log,
+		Dir:      filepath.Join(cfg.DataDir, "yt-dlp"),
+		Env:      ytdlp.Python{},
+		Store:    db,
+		Router:   router.Routes(),
+		Features: switches.On,
+		Log:      log,
 	})
 	if err := os.Setenv("PATH", ytdlpUpdater.BinDir()+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		return err
@@ -198,7 +203,9 @@ func serve() error {
 		YTDLP:  program,
 		Cached: links.Cached,
 		Dir:    downloadDir,
-		Log:    log,
+		// Switched off, it starts no more downloads.
+		Features: switches.On,
+		Log:      log,
 	})
 	commands = chat.New(chat.Options{
 		Store:     db,
@@ -209,6 +216,8 @@ func serve() error {
 		TrackPath: blobs.Path,
 		Links:     links,
 		Downloads: saver,
+		Features:  switches.On,
+		Forced:    cfg.Features,
 		Later: func(ctx context.Context, id int64, m voice.Message, text string) {
 			if err := instances.Reply(ctx, id, m, text); err != nil {
 				log.Warn("couldn't answer in chat", "instance", id, "err", err)
@@ -245,12 +254,16 @@ func serve() error {
 			// The SinusBot importer saves its reports there.
 			ImportReports: filepath.Join(cfg.DataDir, sinusbot.ReportsDir),
 			YtDlp:         ytdlpUpdater,
+			Features:      cfg.Features,
+			// Host problems that start with the Host are warned of here.
+			Log: log,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("acoustic-bot started", "version", version, "listen", cfg.Listen, "data_dir", cfg.DataDir)
+	feature.LogForced(log, cfg.Features)
 	if cfg.PublicURL == "" {
 		log.Warn("ACOUSTIC_BOT_PUBLIC_URL is not set: email and the reset links sent in chat are off")
 	}

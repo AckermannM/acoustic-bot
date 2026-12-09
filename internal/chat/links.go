@@ -11,6 +11,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 )
 
@@ -34,11 +35,12 @@ const linkTimeout = 15 * time.Minute
 // since they start playback ([Fold Queue permissions into Control]).
 func (r *Router) links() []Command {
 	needs := []access.Permission{access.StreamFromLinks, access.PlaybackControl}
+	switches := []feature.ID{feature.Streaming}
 	return []Command{
 		{Name: "ytstream", Args: "<link>", Summary: "play a link now as a Stream, without adding it to the Library; a playlist's items are queued next",
-			NeedsAll: needs, Run: func(c Call) string { return r.streamLink(c, true) }},
+			NeedsAll: needs, When: switches, Run: func(c Call) string { return r.streamLink(c, true) }},
 		{Name: "qytstream", Args: "<link>", Summary: "add a link, or a playlist's items, to the Queue as Streams",
-			NeedsAll: needs, Run: func(c Call) string { return r.streamLink(c, false) }},
+			NeedsAll: needs, When: switches, Run: func(c Call) string { return r.streamLink(c, false) }},
 	}
 }
 
@@ -118,6 +120,14 @@ func (r *Router) playLink(ctx context.Context, c Call, link string, now bool) st
 	if err != nil {
 		r.log.Info("chat: a link didn't play", "url", link, "err", err)
 		return "Can't play that link: " + strings.TrimSuffix(err.Error(), ".") + "."
+	}
+	// Streaming may have been switched off, and the Queues emptied of
+	// Streams, while the link was looked up.
+	if off, err := r.off(ctx, feature.Streaming); err != nil {
+		r.log.Error("chat: read Feature switch", "instance", c.Instance.ID, "err", err)
+		return internalErrorReply
+	} else if off != nil {
+		return r.o.Forced.Reason(off.ID)
 	}
 	pos, refused := r.playTracks(c, tracks, now, "a Stream")
 	if refused != "" {

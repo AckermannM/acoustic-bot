@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -123,6 +124,10 @@ type Options struct {
 	Env    Env
 	Store  Store
 	Router egress.Routes
+	// Features tells whether the Egress Feature switch is on. While it is
+	// off the check runs direct and the picked Egress is kept for when it
+	// is back on.
+	Features feature.Check
 	// Image is the program name of the image's yt-dlp, found on the
 	// PATH; "yt-dlp" if empty.
 	Image string
@@ -156,6 +161,18 @@ type Updater struct {
 	o Options
 	// mu serialises updates.
 	mu sync.Mutex
+	// listenersMu guards listeners.
+	listenersMu sync.Mutex
+	// listeners run after each update.
+	listeners []func(ctx context.Context)
+}
+
+// AfterUpdate has f run after each update, whatever its outcome, as the
+// yt-dlp in use may have changed.
+func (u *Updater) AfterUpdate(f func(ctx context.Context)) {
+	u.listenersMu.Lock()
+	defer u.listenersMu.Unlock()
+	u.listeners = append(u.listeners, f)
 }
 
 // NewUpdater returns an Updater as o says.
@@ -269,10 +286,24 @@ func (u *Updater) settings(ctx context.Context) (Settings, error) {
 }
 
 // Configure saves an Owner's settings; the next update uses them. The
-// Egress must be one s.PickedBy paired or that is shared with them.
+// Egress must be one s.PickedBy paired or that is shared with them. While
+// the Egress Feature switch is off only the channel changes: the Egress
+// picked before is kept.
 func (u *Updater) Configure(ctx context.Context, s Settings) error {
 	if s.Channel != Stable && s.Channel != Nightly {
 		return ErrUnknownChannel
+	}
+	on, err := u.o.Features.On(ctx, feature.Egress)
+	if err != nil {
+		return err
+	}
+	if !on {
+		saved, err := u.settings(ctx)
+		if err != nil {
+			return err
+		}
+		saved.Channel = s.Channel
+		return u.o.Store.SetSetting(ctx, store.SettingYtDlp, saved)
 	}
 	if s.Egress == 0 {
 		s.PickedBy = 0
@@ -305,6 +336,12 @@ func (u *Updater) Update(ctx context.Context) Result {
 	if err := u.o.Store.SetSetting(ctx, store.SettingYtDlpLast, r); err != nil {
 		u.o.Log.ErrorContext(ctx, "record the yt-dlp update", "err", err)
 	}
+	u.listenersMu.Lock()
+	listeners := slices.Clone(u.listeners)
+	u.listenersMu.Unlock()
+	for _, f := range listeners {
+		f(ctx)
+	}
 	return r
 }
 
@@ -323,8 +360,13 @@ func (u *Updater) update(ctx context.Context) Result {
 		return end(Failed, "Couldn't run the yt-dlp in use: "+err.Error())
 	}
 	// The way out is settled first: without one the update is skipped.
+	// With Egresses off, it is direct.
+	egresses, err := u.o.Features.On(ctx, feature.Egress)
+	if err != nil {
+		return end(Failed, "Couldn't read the Egress Feature switch: "+err.Error())
+	}
 	proxy := ""
-	if s.Egress != 0 {
+	if egresses && s.Egress != 0 {
 		route, err := u.o.Router.Route(ctx, egress.Job{User: s.PickedBy, Egress: s.Egress, Purpose: Purpose, URL: egress.CheckURL})
 		switch {
 		case errors.Is(err, egress.ErrOffline):
@@ -340,10 +382,12 @@ func (u *Updater) update(ctx context.Context) Result {
 		}
 		defer route.Done(context.WithoutCancel(ctx))
 		proxy = route.Proxy()
-	} else if paired, err := u.o.Store.AnyEgress(ctx); err != nil {
-		return end(Failed, "Couldn't look for Egresses: "+err.Error())
-	} else if paired {
-		return end(NotTested, "No Egress is picked for the check in Host settings, so the update was skipped.")
+	} else if egresses {
+		if paired, err := u.o.Store.AnyEgress(ctx); err != nil {
+			return end(Failed, "Couldn't look for Egresses: "+err.Error())
+		} else if paired {
+			return end(NotTested, "No Egress is picked for the check in Host settings, so the update was skipped.")
+		}
 	}
 
 	if err := os.MkdirAll(u.venvs(), 0o755); err != nil {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 )
 
 // SettingKey names a Host setting. Every one is listed here, so they are
@@ -27,7 +28,32 @@ const (
 	SettingYtDlp SettingKey = "ytdlp.settings"
 	// SettingYtDlpLast holds the last yt-dlp update's result.
 	SettingYtDlpLast SettingKey = "ytdlp.last"
+	// SettingFeatures holds the Feature switches saved in the web UI, as
+	// an object of booleans by the switch's key.
+	SettingFeatures SettingKey = "features"
 )
+
+// FeatureSwitch returns the saved choice for the Feature switch key: on
+// unless it was turned off.
+func (s *Store) FeatureSwitch(ctx context.Context, key string) (bool, error) {
+	saved := map[string]bool{}
+	if _, err := s.Setting(ctx, SettingFeatures, &saved); err != nil {
+		return false, err
+	}
+	on, ok := saved[key]
+	return on || !ok, nil
+}
+
+// SetFeatureSwitch saves the choice for the Feature switch key, leaving
+// the other switches as they are.
+func (s *Store) SetFeatureSwitch(ctx context.Context, key string, on bool) error {
+	v := strconv.FormatBool(on)
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO settings (key, value) VALUES (?, json_object(?, json(?)))
+		ON CONFLICT (key) DO UPDATE SET value = json_set(value, '$.' || json_quote(?), json(?))`,
+		SettingFeatures, key, v, key, v)
+	return err
+}
 
 // Setting reads the Host setting key into v, which it decodes from JSON.
 // It reports false, leaving v alone, if the setting was never saved.

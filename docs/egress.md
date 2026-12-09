@@ -33,6 +33,7 @@ The usage log beside the shares lists each download through the Egress for the l
 
 - A download uses a connected Egress of the User who asked for it, else a connected one shared with them. A download nobody asked for just then, such as a re-download, uses the Egresses of whoever first asked for the item.
 - A User with no Egress and none shared with them is refused with "no egress available to you". On a Host with no Egress paired at all, downloads go direct.
+- While the Host's **Egresses** Feature switch is off ([deployment](deployment.md#feature-switches)), every download goes direct and no Egress is used, even one paired and connected. Pairings and shares are kept, and an Egress started meanwhile waits and connects once the switch is back on.
 - If none of their Egresses is connected (or all are paused), the download waits up to 10 minutes for one, then fails. It never goes direct and never through someone else's Egress.
 - Guests and Voice identities not linked to a User can't start downloads. They can still play what is in the Library.
 - Saving a link to the Library (`!yt`, `!qyt`, or **Play & save** on the Queue page) downloads through an Egress of whoever asked, each item of a playlist link on its own. A Playlist's **Refresh** goes through the Egresses of whoever clicked it. Saving the Stream that plays (**Save to Library**) downloads nothing while its audio is in the Stream cache.

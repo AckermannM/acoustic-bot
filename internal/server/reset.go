@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/activity"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -42,7 +43,7 @@ func (a *api) issuePasswordReset(w http.ResponseWriter, r *http.Request, c *call
 	}
 	now := time.Now()
 	expires := now.Add(issuedResetLifetime)
-	token, err := a.o.Store.CreatePasswordReset(r.Context(), u.ID, now, expires)
+	token, err := a.o.Store.CreatePasswordReset(r.Context(), u.ID, store.ResetIssued, now, expires)
 	if err != nil {
 		internalError(w, r, "issue password reset", err)
 		return
@@ -67,9 +68,24 @@ func (a *api) resetPassword(w http.ResponseWriter, r *http.Request, _ *caller) {
 	if !ok {
 		return
 	}
-	u, err := a.o.Store.ResetPassword(r.Context(), req.Token, hash, time.Now())
+	// Links sent by email wait while password reset by email is off, and
+	// work again if it is switched back on before they expire.
+	byEmail, err := a.features.On(r.Context(), feature.PasswordReset)
+	if err != nil {
+		internalError(w, r, "read Feature switch", err)
+		return
+	}
+	var refused []store.ResetKind
+	if !byEmail {
+		refused = append(refused, store.ResetByEmail)
+	}
+	u, err := a.o.Store.ResetPassword(r.Context(), req.Token, hash, time.Now(), refused...)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "This reset link is wrong, used or expired. Ask for a new one.")
+		return
+	}
+	if errors.Is(err, store.ErrResetRefused) {
+		writeError(w, http.StatusConflict, a.features.Reason(feature.PasswordReset))
 		return
 	}
 	if err != nil {
@@ -136,7 +152,7 @@ func (a *api) sendResetEmail(r *http.Request, u store.User) {
 		}
 		return
 	}
-	token, err := a.o.Store.CreatePasswordReset(ctx, u.ID, now, now.Add(sentResetLifetime))
+	token, err := a.o.Store.CreatePasswordReset(ctx, u.ID, store.ResetByEmail, now, now.Add(sentResetLifetime))
 	if err != nil {
 		slog.ErrorContext(ctx, "issue password reset", "err", err)
 		return
