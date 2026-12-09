@@ -74,13 +74,8 @@ func (a *api) playSound(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
-	s, err := a.pathSound(r)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "No such Sound.")
-		return
-	}
-	if err != nil {
-		internalError(w, r, "look up Sound", err)
+	s, ok := a.soundFromPath(w, r)
+	if !ok {
 		return
 	}
 	path, err := a.o.Blobs.Path(s.Blob)
@@ -116,15 +111,6 @@ func (a *api) startSoundCooldown(w http.ResponseWriter, r *http.Request, c *call
 		return nil, false
 	}
 	return undo, true
-}
-
-// pathSound returns the Sound the path's {id} names, or store.ErrNotFound.
-func (a *api) pathSound(r *http.Request) (store.Sound, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		return store.Sound{}, store.ErrNotFound
-	}
-	return a.o.Store.Sound(r.Context(), id)
 }
 
 // stopSound stops the Sound that plays on the Instance the body names,

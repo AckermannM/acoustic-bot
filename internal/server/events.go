@@ -161,15 +161,15 @@ func (a *api) eventsCaller(ctx context.Context, conn *websocket.Conn, r *http.Re
 			return nil, false
 		}
 	}
-	c, err := a.caller(r)
-	switch {
-	case errors.Is(err, store.ErrNotFound) && byApp:
+	c, missing, err := a.whoIs(r)
+	switch missing {
+	case appRevoked:
 		_ = conn.Close(closeAppRevoked, appUnknown)
 		return nil, false
-	case errors.Is(err, store.ErrNotFound):
+	case signedOut:
 		_ = conn.Close(websocket.StatusPolicyViolation, "signed out")
 		return nil, false
-	case err != nil:
+	case lookupFailed:
 		slog.ErrorContext(ctx, "events: look up session", "err", err)
 		_ = conn.Close(websocket.StatusInternalError, "")
 		return nil, false

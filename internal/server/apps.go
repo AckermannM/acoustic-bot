@@ -77,6 +77,18 @@ type appRequest struct {
 
 const appRequestHint = "Send a JSON object with name, scopes and optionally instances."
 
+// appName returns the name an app asked for, trimmed, or answers 400 when
+// it isn't 1 to maxAppName characters: for a personal token and a pairing
+// alike.
+func appName(w http.ResponseWriter, raw string) (string, bool) {
+	name := strings.TrimSpace(raw)
+	if name == "" || utf8.RuneCountInString(name) > maxAppName {
+		writeError(w, http.StatusBadRequest, "Name the app in 1 to "+strconv.Itoa(maxAppName)+" characters.")
+		return "", false
+	}
+	return name, true
+}
+
 // readAppGrant reads what a new grant of kind may do from the body, or
 // answers 400.
 func readAppGrant(w http.ResponseWriter, r *http.Request, c *caller, kind store.AppKind) (store.AppGrant, bool) {
@@ -84,9 +96,8 @@ func readAppGrant(w http.ResponseWriter, r *http.Request, c *caller, kind store.
 	if !readJSON(w, r, &req, appRequestHint) {
 		return store.AppGrant{}, false
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || utf8.RuneCountInString(name) > maxAppName {
-		writeError(w, http.StatusBadRequest, "Name the app in 1 to "+strconv.Itoa(maxAppName)+" characters.")
+	name, ok := appName(w, req.Name)
+	if !ok {
 		return store.AppGrant{}, false
 	}
 	if !validScopes(w, req.Scopes) {

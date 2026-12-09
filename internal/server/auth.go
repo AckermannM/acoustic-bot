@@ -249,15 +249,15 @@ func (a *api) guard(rt route) http.Handler {
 		if byApp && !a.featureOn(w, r, feature.CompanionApps) {
 			return
 		}
-		c, err := a.caller(r)
-		switch {
-		case errors.Is(err, store.ErrNotFound) && byApp:
+		c, missing, err := a.whoIs(r)
+		switch missing {
+		case appRevoked:
 			writeError(w, http.StatusUnauthorized, appUnknown)
 			return
-		case errors.Is(err, store.ErrNotFound):
+		case signedOut:
 			writeError(w, http.StatusUnauthorized, "Sign in first.")
 			return
-		case err != nil:
+		case lookupFailed:
 			internalError(w, r, "look up session", err)
 			return
 		}
@@ -366,6 +366,41 @@ func (a *api) caller(r *http.Request) (*caller, error) {
 		return nil, err
 	}
 	return a.callerFor(r.Context(), u)
+}
+
+// noCaller is why a request has no caller, if it hasn't.
+type noCaller int
+
+// The reasons a request has no caller.
+const (
+	// callerFound: it has one.
+	callerFound noCaller = iota
+	// appRevoked: its token is unknown or was revoked, or its User is
+	// gone.
+	appRevoked
+	// signedOut: it carries neither a token nor a session that is still
+	// on.
+	signedOut
+	// lookupFailed: looking the caller up failed with an error.
+	lookupFailed
+)
+
+// whoIs returns who makes r, as caller does, or why nobody does: the one
+// place that tells a revoked token from a missing session, for the guard
+// and the events WebSocket alike. err is set only with lookupFailed.
+func (a *api) whoIs(r *http.Request) (*caller, noCaller, error) {
+	c, err := a.caller(r)
+	_, byApp := bearerToken(r)
+	switch {
+	case err == nil:
+		return c, callerFound, nil
+	case errors.Is(err, store.ErrNotFound) && byApp:
+		return nil, appRevoked, nil
+	case errors.Is(err, store.ErrNotFound):
+		return nil, signedOut, nil
+	default:
+		return nil, lookupFailed, err
+	}
 }
 
 // appCaller returns the Companion App whose token is token, acting for
