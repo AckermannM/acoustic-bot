@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,11 +144,11 @@ func (h *host) newUpdater() *ytdlp.Updater {
 		Env:   h.pypi,
 		Store: h.db,
 		Router: egress.NewRouter(egress.RouterOptions{
-			Store: h.db, Hub: h.hub, Enabled: h.switches.OnFunc(feature.Egress),
+			Store: h.db, Hub: h.hub, Features: h.switches.On,
 		}).Routes(),
-		EgressEnabled: h.switches.OnFunc(feature.Egress),
-		Now:           h.clock.now,
-		Log:           slog.New(slog.DiscardHandler),
+		Features: h.switches.On,
+		Now:      h.clock.now,
+		Log:      slog.New(slog.DiscardHandler),
 		// Run looks whether an update is due every millisecond.
 		FirstCheck: time.Millisecond,
 		Every:      time.Millisecond,
@@ -316,6 +317,18 @@ func (h *host) inUse() string {
 		h.t.Fatal(err)
 	}
 	return v
+}
+
+func TestWhoeverAskedHearsAfterEachUpdateWhateverItsOutcome(t *testing.T) {
+	h := newHost(t)
+	var heard atomic.Int32
+	h.updater.AfterUpdate(func(context.Context) { heard.Add(1) })
+	h.update()
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.update()
+	if n := heard.Load(); n != 2 {
+		t.Errorf("heard of %d updates, want 2", n)
+	}
 }
 
 func TestAnUpdateInstallsTheNewerStableReleaseAfterTestingIt(t *testing.T) {

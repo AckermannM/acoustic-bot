@@ -7,6 +7,7 @@
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
+  import { isOn, type FeatureKey, type Features } from "$lib/features";
   import {
     createGrant,
     createRole,
@@ -95,14 +96,14 @@
   }: {
     session: Session;
     /** Which Feature switches are on, by key. */
-    features: Record<string, boolean>;
+    features: Features;
     onChanged: () => void;
   } = $props();
 
   // The Permissions of a feature switched off aren't offered; a Role
   // keeps them for when it is back on.
-  const featureOf: Record<string, string> = { "egress.pair": "egress" };
-  const offered = (p: string) => !(p in featureOf) || features[featureOf[p]] !== false;
+  const featureOf: Record<string, FeatureKey> = { "egress.pair": "egress" };
+  const offered = (p: string) => !(p in featureOf) || isOn(features, featureOf[p]);
 
   let catalogue = $state<PermissionInfo[]>([]);
   let roles = $state<Role[]>([]);

@@ -31,7 +31,7 @@
     type RepeatMode,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
-  import type { Features } from "$lib/pages";
+  import { isOn, type Features } from "$lib/features";
   import { toast } from "svelte-sonner";
 
   let { instances, features }: { instances: Instances; /** Which Feature switches are on, by key. */ features: Features } =
@@ -90,7 +90,7 @@
               ? " · paused while reconnecting"
               : ""}
         </p>
-        {#if st.playing.stream && features.downloads !== false && i.permissions.includes("links.download")}
+        {#if st.playing.stream && isOn(features, "downloads") && i.permissions.includes("links.download")}
           <Button size="sm" variant="outline" class="mt-1" disabled={saving} onclick={() => save(i)}>
             <LibraryIcon aria-hidden="true" />
             Save to Library

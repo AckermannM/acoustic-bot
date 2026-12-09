@@ -4,7 +4,6 @@
   // names its variable; one that is on but can't work says why.
   import * as Card from "$lib/components/ui/card/index.js";
   import { getFeatures, setFeature, type FeatureSwitch } from "$lib/api";
-  import { featureNotes } from "$lib/features";
   import { toast } from "svelte-sonner";
 
   let { onChanged }: { onChanged: () => void } = $props();
@@ -16,7 +15,7 @@
 
   getFeatures().then((fs) => (features = fs), show);
 
-  async function toggle(f: FeatureSwitch, on: boolean) {
+  async function turn(f: FeatureSwitch, on: boolean) {
     busy = true;
     error = null;
     try {
@@ -48,12 +47,12 @@
             class="size-4 accent-primary"
             checked={f.on}
             disabled={busy || f.forced}
-            onchange={(e) => toggle(f, e.currentTarget.checked)}
+            onchange={(e) => turn(f, e.currentTarget.checked)}
           />
           <span class="first-letter:uppercase">{f.name}</span>
         </label>
         <p class="pl-6 text-sm text-muted-foreground">{f.description}</p>
-        {#each featureNotes(f) as note (note)}
+        {#each f.notes as note (note)}
           <p class="pl-6 text-sm text-muted-foreground">{note}</p>
         {/each}
       </div>

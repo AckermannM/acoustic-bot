@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,9 +17,19 @@ type problem struct {
 	Kind string `json:"kind"`
 	// Message says what is wrong, for people.
 	Message string `json:"message"`
-	// Card is the Host settings card that fixes it, such as "smtp".
-	Card string `json:"card"`
+	// Card is the Host settings card that fixes it.
+	Card card `json:"card"`
 }
+
+// card names a Host settings card by its element id in the web UI, which
+// links to it.
+type card string
+
+// The Host settings cards that fix Host problems.
+const (
+	cardSMTP  card = "smtp"
+	cardYtDlp card = "ytdlp"
+)
 
 // problemChecks finds every kind of Host problem. To add a kind, add its
 // check here; the server log and the Health card pick it up.
@@ -28,26 +37,9 @@ var problemChecks = []func(a *api, ctx context.Context) ([]problem, error){
 	(*api).forcedButUnusable,
 }
 
-// setup is what a feature needs from the Host besides its switch being
-// on.
-type setup struct {
-	// missing says what of it is missing, "" if nothing.
-	missing func(a *api, ctx context.Context) (string, error)
-	// card is the Host settings card that supplies it.
-	card string
-}
-
-// setups lists the features that need setup to work. A switch forced on
-// while its feature misses some is a Host problem; one on only in the web
-// UI is not, as the Features card says why it can't work.
-var setups = map[feature.ID]setup{
-	feature.PasswordReset: {missing: (*api).cantEmail, card: "smtp"},
-	feature.Streaming:     {missing: (*api).cantRunYtDlp, card: "ytdlp"},
-	feature.Downloads:     {missing: (*api).cantRunYtDlp, card: "ytdlp"},
-}
-
 // forcedButUnusable finds the Feature switches forced on whose feature
-// can't work.
+// can't work. One on only in the web UI is no Host problem, as the
+// Features card says why it can't work.
 func (a *api) forcedButUnusable(ctx context.Context) ([]problem, error) {
 	var out []problem
 	for _, sw := range feature.All() {
@@ -64,33 +56,35 @@ func (a *api) forcedButUnusable(ctx context.Context) ([]problem, error) {
 		out = append(out, problem{
 			Kind:    sw.Key + "-forced-on",
 			Message: strings.ToUpper(sw.Name[:1]) + sw.Name[1:] + " is forced on by " + sw.Env + ", but " + why + ".",
-			Card:    setups[sw.ID].card,
+			Card:    serving[sw.ID].setup.card,
 		})
 	}
 	return out, nil
 }
 
-// problemLog warns in the server log once when a Host problem starts.
-type problemLog struct {
-	log *slog.Logger
-	mu  sync.Mutex
-	// lasting holds the kinds of the problems found last.
-	lasting map[string]bool
+// lastProblems remembers the Host problems found last, so each is warned
+// of once, as it starts.
+type lastProblems struct {
+	mu sync.Mutex
+	// kinds holds the kinds of the problems found last.
+	kinds map[string]bool
 }
 
-// found notes the problems there are now and warns of those that
-// started.
-func (l *problemLog) found(ps []problem) {
+// started notes the problems there are now and returns those that
+// weren't there last time.
+func (l *lastProblems) started(ps []problem) []problem {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	var out []problem
 	now := make(map[string]bool, len(ps))
 	for _, p := range ps {
 		now[p.Kind] = true
-		if !l.lasting[p.Kind] {
-			l.log.Warn(p.Message, "problem", p.Kind)
+		if !l.kinds[p.Kind] {
+			out = append(out, p)
 		}
 	}
-	l.lasting = now
+	l.kinds = now
+	return out
 }
 
 // problems works out the Host problems there are now, warning of those
@@ -104,7 +98,9 @@ func (a *api) problems(ctx context.Context) ([]problem, error) {
 		}
 		out = append(out, ps...)
 	}
-	a.problemLog.found(out)
+	for _, p := range a.lastProblems.started(out) {
+		a.o.Log.WarnContext(ctx, p.Message, "problem", p.Kind)
+	}
 	return out, nil
 }
 
@@ -112,7 +108,7 @@ func (a *api) problems(ctx context.Context) ([]problem, error) {
 // have started or ended one.
 func (a *api) recheckProblems(ctx context.Context) {
 	if _, err := a.problems(ctx); err != nil {
-		a.problemLog.log.ErrorContext(ctx, "check Host problems", "err", err)
+		a.o.Log.ErrorContext(ctx, "check Host problems", "err", err)
 	}
 }
 

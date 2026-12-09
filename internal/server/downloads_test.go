@@ -21,7 +21,9 @@ import (
 // saver is a fake server.Downloads on a real store: "https://x/none" is
 // refused as no Egress would take it, "https://x/off" as if downloading
 // links went off before it started, "https://x/stopped" saves one Track
-// and stops before two more as if it went off meanwhile, and any other
+// and stops before two more as if it went off meanwhile,
+// "https://x/nothing" saves none as its one item tried failed before it
+// went off, and any other
 // link becomes a Track named after it. Saving a Stream makes a Track from it; a refresh adds
 // one Track named "fresh".
 type saver struct {
@@ -52,6 +54,8 @@ func (s *saver) Download(ctx context.Context, link string, user int64, _ access.
 		return downloads.Result{}, egress.ErrNoEgress
 	case "https://x/off":
 		return downloads.Result{}, downloads.ErrOff
+	case "https://x/nothing":
+		return downloads.Result{Failed: 1, Stopped: 2}, nil
 	}
 	t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: strings.TrimPrefix(link, "https://x/"), SourceURL: link}, user, time.Now())
 	if err != nil {
@@ -398,6 +402,10 @@ func TestADownloadStoppedBySwitchingDownloadingOffSaysWhy(t *testing.T) {
 	}
 	if got := decodeAs[savedBody](t, res); got.Added != 1 || got.Stopped != 2 || got.Reason != downloadsOff {
 		t.Errorf("saved = %+v, want 1 added, 2 stopped and the reason", got)
+	}
+	res = h.owner.do(http.MethodPost, base+"/downloads", `{"url":"https://x/nothing"}`)
+	if got := decodeAs[savedBody](t, res); res.Code != http.StatusOK || len(got.Tracks) != 0 || got.Failed != 1 || got.Stopped != 2 || got.Reason != downloadsOff {
+		t.Errorf("nothing saved: status = %d, saved %+v; want 1 failed, 2 stopped and the reason", res.Code, got)
 	}
 	res = h.owner.do(http.MethodPost, base+"/downloads", `{"url":"https://x/off"}`)
 	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), downloadsOff) {

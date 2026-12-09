@@ -2,6 +2,8 @@ package server_test
 
 import (
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,14 +12,13 @@ import (
 )
 
 type featureBody struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	On          bool   `json:"on"`
-	Saved       bool   `json:"saved"`
-	Forced      bool   `json:"forced"`
-	Env         string `json:"env"`
-	Unusable    string `json:"unusable"`
+	Key         string   `json:"key"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	On          bool     `json:"on"`
+	Saved       bool     `json:"saved"`
+	Forced      bool     `json:"forced"`
+	Notes       []string `json:"notes"`
 }
 
 const featuresPath = "/api/v1/settings/features"
@@ -45,6 +46,21 @@ func (c *client) setFeature(key string, on bool) *featureResult {
 	return &featureResult{code: res.Code, msg: res.Body.String()}
 }
 
+// switchBody is a Feature switch as /about tells the web UI of it.
+type switchBody struct {
+	On     bool   `json:"on"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// aboutSwitches reads every Feature switch from /about as c.
+func aboutSwitches(t *testing.T, c *client) map[string]switchBody {
+	t.Helper()
+	return decodeAs[struct {
+		Features map[string]switchBody `json:"features"`
+	}](t, c.do(http.MethodGet, "/api/v1/about", "")).Features
+}
+
 type featureResult struct {
 	code int
 	msg  string
@@ -64,10 +80,9 @@ func TestHostSettingsHoldersTurnPasswordResetByEmailOffAndOn(t *testing.T) {
 	f := bob.features()["password-reset"]
 	want := featureBody{
 		Key: "password-reset", Name: "password reset by email", Description: f.Description,
-		On: true, Saved: true, Env: "ACOUSTIC_BOT_PASSWORD_RESET_ENABLED",
-		Unusable: "SMTP isn't set up",
+		On: true, Saved: true, Notes: []string{"On, but SMTP isn't set up."},
 	}
-	if f != want || f.Description == "" {
+	if !reflect.DeepEqual(f, want) || f.Description == "" {
 		t.Errorf("fresh Host: %+v, want %+v", f, want)
 	}
 
@@ -96,13 +111,19 @@ func TestHostSettingsHoldersTurnPasswordResetByEmailOffAndOn(t *testing.T) {
 func TestTheFeaturesCardSaysWhyASwitchOnCantWork(t *testing.T) {
 	h := newHost(t)
 	h.setUpSMTP()
-	if f := h.owner.features()["password-reset"]; f.Unusable != "" {
-		t.Errorf("with SMTP: unusable = %q, want none", f.Unusable)
+	if f := h.owner.features()["password-reset"]; len(f.Notes) != 0 {
+		t.Errorf("with SMTP: notes = %q, want none", f.Notes)
 	}
 	h = newHostWith(t, func(o *server.Options) { o.PublicURL = "" })
 	h.setUpSMTP()
-	if f := h.owner.features()["password-reset"]; f.Unusable != "ACOUSTIC_BOT_PUBLIC_URL isn't set" {
-		t.Errorf("without a public URL: unusable = %q", f.Unusable)
+	if f := h.owner.features()["password-reset"]; !slices.Equal(f.Notes, []string{"On, but ACOUSTIC_BOT_PUBLIC_URL isn't set."}) {
+		t.Errorf("without a public URL: notes = %q", f.Notes)
+	}
+	// Off, nothing keeps it from working.
+	h.owner.setFeature("password-reset", false)
+	h.setUpSMTP()
+	if f := h.owner.features()["password-reset"]; len(f.Notes) != 0 {
+		t.Errorf("off: notes = %q, want none", f.Notes)
 	}
 }
 
@@ -111,8 +132,8 @@ func TestAForcedSwitchCantBeChanged(t *testing.T) {
 		o.Features = feature.Overrides{feature.PasswordReset: feature.ForcedOff}
 	})
 	f := h.owner.features()["password-reset"]
-	if f.On || !f.Forced || !f.Saved {
-		t.Errorf("forced off: %+v, want off, forced, saved on", f)
+	if f.On || !f.Forced || !f.Saved || !slices.Equal(f.Notes, []string{"Set by ACOUSTIC_BOT_PASSWORD_RESET_ENABLED on this Host."}) {
+		t.Errorf("forced off: %+v, want off, forced, saved on, and the variable named", f)
 	}
 	r := h.owner.setFeature("password-reset", true)
 	if r.code != http.StatusConflict || !strings.Contains(r.msg, "Set by ACOUSTIC_BOT_PASSWORD_RESET_ENABLED on this Host.") {
@@ -150,6 +171,10 @@ func TestWithPasswordResetByEmailOffNobodyAsksForOneAndSentLinksWaitForItToComeB
 		if res.Code != http.StatusConflict || decode(t, res)["error"] != reason {
 			t.Errorf("%s asks while off: status = %d, body %s, want 409 with the reason", name, res.Code, res.Body)
 		}
+	}
+	// The switch comes before reading the request.
+	if res := newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset/email", `not JSON`); res.Code != http.StatusConflict {
+		t.Errorf("a malformed request while off: status = %d, want 409", res.Code)
 	}
 	res := newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset", newPassword(emailed, "new horse battery"))
 	if res.Code != http.StatusConflict || decode(t, res)["error"] != reason {
@@ -216,15 +241,13 @@ func passwordResetByEmail(t *testing.T, c *client) bool {
 
 func TestTheWebUIIsToldWhichFeaturesAreOn(t *testing.T) {
 	h := newHost(t)
-	on := func() map[string]any {
-		f, _ := decode(t, h.owner.do(http.MethodGet, "/api/v1/about", ""))["features"].(map[string]any)
-		return f
-	}
-	if got := on(); got["downloads"] != true || got["password-reset"] != true {
+	states := func() map[string]switchBody { return aboutSwitches(t, h.owner) }
+	if got := states(); !got["downloads"].On || !got["password-reset"].On {
 		t.Errorf("fresh Host: features = %v, want all on", got)
 	}
 	h.owner.setFeature("downloads", false)
-	if got := on(); got["downloads"] != false || got["password-reset"] != true {
-		t.Errorf("downloading off: features = %v", got)
+	want := switchBody{Name: "downloading links", Reason: "An Owner turned off downloading links in Host settings."}
+	if got := states(); got["downloads"] != want || !got["password-reset"].On {
+		t.Errorf("downloading off: features = %v, want downloads %+v", got, want)
 	}
 }

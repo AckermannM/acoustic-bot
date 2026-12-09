@@ -57,7 +57,7 @@ func stoppedBy(n int) stopped {
 	if n == 0 {
 		return stopped{}
 	}
-	return stopped{Stopped: n, Reason: feature.Get(feature.Downloads).Reason()}
+	return stopped{Stopped: n, Reason: feature.Downloads.Reason()}
 }
 
 // downloadOff answers 409 with the reason if err says downloading links
@@ -66,7 +66,7 @@ func downloadOff(w http.ResponseWriter, err error) bool {
 	if !errors.Is(err, downloads.ErrOff) {
 		return false
 	}
-	writeError(w, http.StatusConflict, feature.Get(feature.Downloads).Reason())
+	writeError(w, http.StatusConflict, feature.Downloads.Reason())
 	return true
 }
 

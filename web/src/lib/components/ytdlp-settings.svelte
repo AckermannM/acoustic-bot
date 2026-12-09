@@ -6,7 +6,7 @@
   import { formatWhen } from "$lib/format";
   import SettingsCard from "$lib/components/settings-card.svelte";
   import YtDlpOffNote from "$lib/components/ytdlp-off-note.svelte";
-  import type { Features } from "$lib/pages";
+  import type { Features } from "$lib/features";
   import { Label } from "$lib/components/ui/label/index.js";
   import {
     getYtDlp,

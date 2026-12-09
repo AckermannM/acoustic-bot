@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -51,10 +52,9 @@ type Store interface {
 type RouterOptions struct {
 	Store Store
 	Hub   *Hub
-	// Enabled reports whether the Egress Feature switch is on; nil means
-	// always. While it is off, every job goes direct, as on a Host with no
-	// Egress.
-	Enabled func(ctx context.Context) (bool, error)
+	// Features tells whether the Egress Feature switch is on. While it is
+	// off, every job goes direct, as on a Host with no Egress.
+	Features feature.Check
 	// Wait is how long a job waits for one of its User's Egresses to come
 	// online before it fails; DefaultWait if 0.
 	Wait time.Duration
@@ -245,11 +245,9 @@ func (rt *Router) Route(ctx context.Context, job Job) (*Route, error) {
 // inUse reports whether yt-dlp jobs leave through Egresses: one is paired
 // and the Egress Feature switch is on. Otherwise they go direct.
 func (rt *Router) inUse(ctx context.Context) (bool, error) {
-	if rt.o.Enabled != nil {
-		on, err := rt.o.Enabled(ctx)
-		if err != nil || !on {
-			return false, err
-		}
+	on, err := rt.o.Features.On(ctx, feature.Egress)
+	if err != nil || !on {
+		return false, err
 	}
 	return rt.o.Store.AnyEgress(ctx)
 }

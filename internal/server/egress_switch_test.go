@@ -141,7 +141,7 @@ func TestEgressesForcedOffStayOffWhateverTheSavedChoice(t *testing.T) {
 		o.Features = feature.Overrides{feature.Egress: feature.ForcedOff}
 	})
 	f := h.owner.features()["egress"]
-	if f.On || !f.Saved || !f.Forced || f.Env != "ACOUSTIC_BOT_EGRESS_ENABLED" || f.Name != "Egresses" {
+	if f.On || !f.Saved || !f.Forced || len(f.Notes) != 1 || f.Notes[0] != "Set by ACOUSTIC_BOT_EGRESS_ENABLED on this Host." || f.Name != "Egresses" {
 		t.Errorf("forced off: %+v, want off, forced by ACOUSTIC_BOT_EGRESS_ENABLED, saved on", f)
 	}
 	res := h.owner.do(http.MethodGet, "/api/v1/egresses", "")
@@ -150,18 +150,12 @@ func TestEgressesForcedOffStayOffWhateverTheSavedChoice(t *testing.T) {
 
 func TestTheWebUILearnsWhichFeaturesAreOn(t *testing.T) {
 	h := newHost(t)
-	type aboutBody struct {
-		Features map[string]bool `json:"features"`
-	}
-	about := func() map[string]bool {
-		res := newClient(t, h.h).do(http.MethodGet, "/api/v1/about", "")
-		return decodeAs[aboutBody](t, res).Features
-	}
-	if got := about(); !got["egress"] || !got["password-reset"] {
+	about := func() map[string]switchBody { return aboutSwitches(t, newClient(t, h.h)) }
+	if got := about(); !got["egress"].On || !got["password-reset"].On {
 		t.Errorf("fresh Host: features = %v, want every one on", got)
 	}
 	h.egressesOn(false)
-	if got := about(); got["egress"] || !got["password-reset"] {
+	if got := about(); got["egress"].On || !got["password-reset"].On {
 		t.Errorf("Egresses off: features = %v", got)
 	}
 }

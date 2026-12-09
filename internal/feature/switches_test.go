@@ -101,3 +101,12 @@ func TestTheEnvironmentWinsAndTheSavedChoiceStaysUnderneath(t *testing.T) {
 		t.Error("unforced, the saved choice (on) doesn't apply")
 	}
 }
+
+func TestWithoutACheckEveryFeatureIsOn(t *testing.T) {
+	var none feature.Check
+	for _, sw := range feature.All() {
+		if ok, err := none.On(t.Context(), sw.ID); !ok || err != nil {
+			t.Errorf("%s: on = %v, err = %v; want on", sw.Key, ok, err)
+		}
+	}
+}

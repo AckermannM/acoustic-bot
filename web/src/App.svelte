@@ -24,6 +24,7 @@
   import HostSettings from "$lib/components/host-settings.svelte";
   import TokenPage from "$lib/components/token-page.svelte";
   import { mayOpen, pageInfo, type Page } from "$lib/pages";
+  import { isOn, type Features } from "$lib/features";
   import { tokenLink, type TokenLink } from "$lib/token-links";
   import { Navigation, follow, pageView } from "$lib/navigation.svelte";
   import { defaultSort, type Sort } from "$lib/router";
@@ -53,7 +54,7 @@
   const emailEnabled = $derived(about?.emailEnabled ?? false);
   const resetByEmail = $derived(about?.passwordResetByEmail ?? false);
   // Which Feature switches are on; what is off is hidden.
-  const features = $derived(about?.features ?? {});
+  const features: Features = $derived(about?.features ?? {});
 
   // undefined while loading; null when signed out.
   let session = $state<Session | null | undefined>(undefined);
@@ -218,8 +219,8 @@
                 onclick={(e) => follow(e, () => open("library"))}>Go to the Library</a
               >
             </section>
-          {:else if info.feature && features[info.feature] === false}
-            <p class="text-muted-foreground" role="status">An Owner turned off {info.title} in Host settings.</p>
+          {:else if info.feature && !isOn(features, info.feature)}
+            <p class="text-muted-foreground" role="status">{features[info.feature]?.reason}</p>
           {:else if !may(session, page)}
             <p class="text-muted-foreground" role="status">
               You don't have the Permission to open {info.title}.

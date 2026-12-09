@@ -24,7 +24,8 @@ import (
 // "https://x/none" is refused as no Egress would take it, "https://x/off"
 // as if downloading links went off before it started, "https://x/stopped"
 // is a playlist that saved one item and didn't start two as it went off
-// meanwhile, and any other link becomes a new Track named after it.
+// meanwhile, "https://x/nothing" one whose only item tried failed before
+// it went off, and any other link becomes a new Track named after it.
 type downloader struct {
 	mu    sync.Mutex
 	asked []int64
@@ -53,6 +54,8 @@ func (d *downloader) Download(_ context.Context, link string, user int64, perms 
 			Playlist: &store.Playlist{ID: 9, Name: "The Mix", Length: 1}, Added: 1, Stopped: 2,
 			Tracks: []store.Track{{ID: 50, Blob: blob, TrackMeta: store.TrackMeta{Title: "Item 0"}}},
 		}, nil
+	case "https://x/nothing":
+		return downloads.Result{Failed: 1, Stopped: 2}, nil
 	case "https://x/old":
 		return downloads.Result{Tracks: []store.Track{{ID: 41, Blob: blob, TrackMeta: store.TrackMeta{Title: "Old", Artist: "Band"}}}}, nil
 	case "https://x/mix":
@@ -93,7 +96,7 @@ func newDownloadBot(t *testing.T, perms ...access.Permission) (*bot, *player, *d
 		Player:    p,
 		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
 		Downloads: d,
-		FeatureOn: d.featureOn,
+		Features:  d.featureOn,
 		LinkWait:  time.Second,
 	})
 	return b, p, d
@@ -259,5 +262,9 @@ func TestYTStoppedBySwitchingDownloadingOffSaysWhy(t *testing.T) {
 	}
 	if got := b.say(bobTS, "!yt https://x/off"); got != downloadsOff {
 		t.Errorf("off before it started: !yt = %q", got)
+	}
+	const nothing = "Nothing was saved: 1 item couldn't be downloaded, 2 items weren't started: " + downloadsOff
+	if got := b.say(bobTS, "!yt https://x/nothing"); got != nothing {
+		t.Errorf("nothing saved: !yt = %q, want %q", got, nothing)
 	}
 }

@@ -13,6 +13,7 @@ import ShieldIcon from "@lucide/svelte/icons/shield";
 import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
 import UserIcon from "@lucide/svelte/icons/user";
 import UsersIcon from "@lucide/svelte/icons/users";
+import { isOn, type FeatureKey, type Features } from "./features";
 
 export type Page =
   | "instance"
@@ -40,11 +41,8 @@ export type PageInfo = {
   /** Whether only an Owner may open it, whatever their Grants. */
   ownerOnly?: boolean;
   /** The Feature switch it belongs to, if any: while off, no one may open it. */
-  feature?: string;
+  feature?: FeatureKey;
 };
-
-/** Which Feature switches are on, by key; a switch not listed counts as on. */
-export type Features = Record<string, boolean>;
 
 export const pages: PageInfo[] = [
   { page: "instance", title: "Instance", section: "Music", icon: DiscIcon },
@@ -71,7 +69,7 @@ export const mayOpen = (
   s: { user: { owner: boolean }; permissions: string[] },
   features: Features = {},
 ) =>
-  (!p.feature || features[p.feature] !== false) &&
+  (!p.feature || isOn(features, p.feature)) &&
   (!p.ownerOnly || s.user.owner) &&
   (!p.needs || s.permissions.includes(p.needs));
 

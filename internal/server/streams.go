@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 )
 
@@ -55,6 +56,11 @@ func (a *api) streamLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		}
 		slog.InfoContext(r.Context(), "a link didn't play", "url", req.URL, "err", err)
 		writeError(w, http.StatusUnprocessableEntity, "Can't play that link: "+strings.TrimSuffix(err.Error(), ".")+".")
+		return
+	}
+	// Streaming may have been switched off, and the Queues emptied of
+	// Streams, while the link was looked up.
+	if !a.featureOn(w, r, feature.Streaming) {
 		return
 	}
 	items := queueItems(c, tracks)

@@ -16,7 +16,7 @@
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
-  import type { Features } from "$lib/pages";
+  import { isOn, type Features } from "$lib/features";
   import {
     createPlaylist,
     deletePlaylist,
@@ -131,7 +131,7 @@
   // A Playlist saved from a link fetches its link's new items on demand,
   // with Download to Library; nothing syncs on its own.
   const mayRefresh = (p: Playlist) =>
-    p.sourceUrl !== null && features.downloads !== false && can("links.download") && mayEdit(p);
+    p.sourceUrl !== null && isOn(features, "downloads") && can("links.download") && mayEdit(p);
   let refreshing = $state<number | null>(null);
   async function refreshFromLink(p: Playlist) {
     refreshing = p.id;

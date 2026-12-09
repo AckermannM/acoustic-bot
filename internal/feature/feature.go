@@ -7,7 +7,12 @@
 // of the Host asks Switches.On whether a feature is on.
 //
 // To add a switch, add its ID before count and its Switch to switches;
-// config reads its variable and the API and web UI list it from there.
+// config reads its variable, and the API and web UI list it, with its
+// reason, from there. Then, as the feature needs: refuse its routes with
+// need.when and its chat commands with Command.When; list its setup and
+// the work dropped while it is off in the server's serving table; and add
+// its key to FeatureKey in web/src/lib/features.ts to hide it in the web
+// UI.
 package feature
 
 import (
@@ -113,6 +118,9 @@ func ByKey(key string) (Switch, bool) {
 func (s Switch) Reason() string {
 	return "An Owner turned off " + s.Name + " in Host settings."
 }
+
+// Reason is the answer to a request for the feature id while it is off.
+func (id ID) Reason() string { return Get(id).Reason() }
 
 // ForcedNote says which variable forces the switch.
 func (s Switch) ForcedNote() string {

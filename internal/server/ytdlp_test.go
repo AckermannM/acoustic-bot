@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
@@ -38,9 +39,9 @@ func (fakePyPI) Extract(context.Context, string, string) (string, error) {
 	return "Me at the zoo", nil
 }
 
-// newYtDlp is the Host's yt-dlp Updater on db, with fakePyPI; egressOn
-// says whether the Egress Feature switch is on.
-func newYtDlp(t *testing.T, db server.Store, hub *egress.Hub, egressOn func(context.Context) (bool, error)) *ytdlp.Updater {
+// newYtDlp is the Host's yt-dlp Updater on db, with fakePyPI; features
+// tells whether the Egress Feature switch is on.
+func newYtDlp(t *testing.T, db server.Store, hub *egress.Hub, features feature.Check) *ytdlp.Updater {
 	t.Helper()
 	s, ok := db.(interface {
 		ytdlp.Store
@@ -50,12 +51,12 @@ func newYtDlp(t *testing.T, db server.Store, hub *egress.Hub, egressOn func(cont
 		t.Fatalf("%T can't keep yt-dlp's settings", db)
 	}
 	return ytdlp.NewUpdater(ytdlp.Options{
-		Dir:           filepath.Join(t.TempDir(), "yt-dlp"),
-		Env:           fakePyPI{},
-		Store:         s,
-		Router:        egress.NewRouter(egress.RouterOptions{Store: s, Hub: hub, Enabled: egressOn}).Routes(),
-		EgressEnabled: egressOn,
-		Log:           slog.New(slog.DiscardHandler),
+		Dir:      filepath.Join(t.TempDir(), "yt-dlp"),
+		Env:      fakePyPI{},
+		Store:    s,
+		Router:   egress.NewRouter(egress.RouterOptions{Store: s, Hub: hub, Features: features}).Routes(),
+		Features: features,
+		Log:      slog.New(slog.DiscardHandler),
 	})
 }
 

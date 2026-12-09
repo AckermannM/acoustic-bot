@@ -34,7 +34,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { db.Close() })
 	hub, _ := newHub(t)
 	switches := feature.New(db, feature.Overrides{})
-	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: hub, Enabled: switches.OnFunc(feature.Egress)})
+	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: hub, Features: switches.On})
 	return &fixture{t: t, db: db, hub: hub, router: router, switches: switches}
 }
 

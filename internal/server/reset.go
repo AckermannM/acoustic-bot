@@ -85,7 +85,7 @@ func (a *api) resetPassword(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	if errors.Is(err, store.ErrResetRefused) {
-		writeError(w, http.StatusConflict, feature.Get(feature.PasswordReset).Reason())
+		writeError(w, http.StatusConflict, feature.PasswordReset.Reason())
 		return
 	}
 	if err != nil {
@@ -113,7 +113,7 @@ func (a *api) emailPasswordReset(w http.ResponseWriter, r *http.Request, _ *call
 	if !readJSON(w, r, &req, "Send a JSON object with login: a username or email address.") {
 		return
 	}
-	if !a.featureOn(w, r, feature.PasswordReset) || !a.canEmail(w, r) {
+	if !a.canEmail(w, r) {
 		return
 	}
 	if !a.resetsPerClient.allow(clientIP(r), time.Now()) {

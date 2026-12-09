@@ -46,6 +46,22 @@ func TestSwitchingStreamingOffEmptiesQueuedStreamsAndThePlayingOnePlaysOn(t *tes
 	}
 }
 
+func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
+	h, l, base := newLinkHost(t)
+	l.resolving = func() {
+		if r := h.owner.setFeature("streaming", false); r.code != http.StatusOK {
+			t.Errorf("turn off: status = %d, body %s", r.code, r.msg)
+		}
+	}
+	res := h.owner.do(http.MethodPost, base+"/streams", `{"url":"https://x/mix","queue":true}`)
+	if res.Code != http.StatusConflict || decode(t, res)["error"] != streamingOff {
+		t.Errorf("queue a link: status = %d, body %s, want 409 %q", res.Code, res.Body, streamingOff)
+	}
+	if q := h.streamed(base).Status.Queue; len(q) != 0 {
+		t.Errorf("queue = %+v, want no Streams", q)
+	}
+}
+
 func TestAHostStartingWithStreamingOffEmptiesQueuedStreams(t *testing.T) {
 	h, _, base := newLinkHost(t)
 	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/song"}`)

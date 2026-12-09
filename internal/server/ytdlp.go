@@ -14,6 +14,9 @@ import (
 type YtDlp interface {
 	Status(ctx context.Context) (ytdlp.Status, error)
 	Configure(ctx context.Context, s ytdlp.Settings) error
+	// AfterUpdate has f run after each update, which may start or end
+	// a Host problem.
+	AfterUpdate(f func(ctx context.Context))
 }
 
 // ytdlpInfo is what Owners see of yt-dlp updates.

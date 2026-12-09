@@ -46,10 +46,17 @@ func (s *Switches) On(ctx context.Context, id ID) (bool, error) {
 	return st.On, err
 }
 
-// OnFunc returns On for the feature id alone, for packages that need to
-// know whether one feature is on without depending on Switches.
-func (s *Switches) OnFunc(id ID) func(ctx context.Context) (bool, error) {
-	return func(ctx context.Context) (bool, error) { return s.On(ctx, id) }
+// Check reports whether the feature id is on; (*Switches).On is one. It
+// is what packages outside the server are given, so they ask without
+// depending on Switches. A nil Check has every feature on.
+type Check func(ctx context.Context, id ID) (bool, error)
+
+// On reports whether the feature id is on: always, if c is nil.
+func (c Check) On(ctx context.Context, id ID) (bool, error) {
+	if c == nil {
+		return true, nil
+	}
+	return c(ctx, id)
 }
 
 // State returns where the switch id stands.

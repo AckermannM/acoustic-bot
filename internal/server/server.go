@@ -216,8 +216,8 @@ type Options struct {
 	YtDlp YtDlp
 	// Features is what the environment forces, per Feature switch.
 	Features feature.Overrides
-	// Log is the server log, which warns of Host problems as they start;
-	// nil means slog.Default().
+	// Log is the server log, which warns of Host problems as they start
+	// and records Feature switch changes; nil means slog.Default().
 	Log *slog.Logger
 }
 
@@ -235,12 +235,15 @@ func newHandler(o Options, extra ...route) http.Handler {
 		features:        feature.New(o.Store, o.Features),
 		resetsPerClient: newRateLimit(20, time.Hour),
 		resetsPerUser:   newRateLimit(3, time.Hour),
-		problemLog:      &problemLog{log: o.Log},
+		lastProblems:    &lastProblems{},
 	}
 	// Problems that start with the Host are warned of now, and work
 	// queued for a feature that is off is dropped.
 	a.recheckProblems(context.Background())
 	a.dropWorkOfFeaturesOff(context.Background())
+	if o.YtDlp != nil {
+		o.YtDlp.AfterUpdate(a.recheckProblems)
+	}
 	mux := http.NewServeMux()
 	for _, rt := range append(a.routes(), extra...) {
 		h := a.guard(rt)
@@ -265,8 +268,8 @@ type api struct {
 	// the client asking and by the User they go to.
 	resetsPerClient *rateLimit
 	resetsPerUser   *rateLimit
-	// problemLog warns of Host problems as they start.
-	problemLog *problemLog
+	// lastProblems has each Host problem warned of as it starts.
+	lastProblems *lastProblems
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
@@ -288,7 +291,7 @@ func (a *api) routes() []route {
 		{"POST /api/v1/email/confirm", public, a.confirmEmail},
 		{"POST /api/v1/invites/accept", public, a.acceptInvite},
 		{"POST /api/v1/password-reset", public, a.resetPassword},
-		{"POST /api/v1/password-reset/email", public, a.emailPasswordReset},
+		{"POST /api/v1/password-reset/email", public.when(feature.PasswordReset), a.emailPasswordReset},
 
 		{"GET /api/v1/instances", signedIn, a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
@@ -410,17 +413,10 @@ func (a *api) health(w http.ResponseWriter, r *http.Request, _ *caller) {
 func (a *api) about(w http.ResponseWriter, r *http.Request, _ *caller) {
 	email, err := a.emailEnabled(r.Context())
 	if err != nil {
-		slog.WarnContext(r.Context(), "read SMTP settings", "err", err)
+		a.o.Log.WarnContext(r.Context(), "read SMTP settings", "err", err)
 	}
-	features := map[string]bool{}
-	for _, sw := range feature.All() {
-		on, err := a.features.On(r.Context(), sw.ID)
-		if err != nil {
-			slog.WarnContext(r.Context(), "read Feature switch", "feature", sw.Key, "err", err)
-		}
-		features[sw.Key] = on
-	}
-	resetByEmail := features[feature.Get(feature.PasswordReset).Key]
+	features := a.switchStates(r.Context())
+	resetByEmail := features[feature.Get(feature.PasswordReset).Key].On
 	writeJSON(w, http.StatusOK, about{
 		Name:         "acoustic-bot",
 		Version:      a.o.Version,
@@ -479,9 +475,9 @@ type about struct {
 	// password?" by email: its Feature switch is on and the Host can send
 	// email.
 	PasswordResetByEmail bool `json:"passwordResetByEmail"`
-	// Features tells the web UI which Feature switches are on, by key, so
-	// it hides what is off.
-	Features map[string]bool `json:"features"`
+	// Features tells the web UI about every Feature switch, by key, so it
+	// hides what is off and says why.
+	Features map[string]switchState `json:"features"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

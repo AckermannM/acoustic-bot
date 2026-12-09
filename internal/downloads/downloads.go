@@ -19,6 +19,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/weblink"
@@ -85,10 +86,10 @@ type Options struct {
 	Cached func(link string) (string, bool)
 	// Dir is where downloads land before they go into the blob store.
 	Dir string
-	// On reports whether downloading links is on, its Feature switch;
-	// it's asked before every download starts, so switching it off stops
-	// a playlist between items. Always on if nil.
-	On func(ctx context.Context) (bool, error)
+	// Features tells whether downloading links is on. It's asked before
+	// every download starts, so switching it off stops a playlist between
+	// items.
+	Features feature.Check
 	// Now is the clock; time.Now if nil.
 	Now func() time.Time
 	Log *slog.Logger
@@ -107,15 +108,12 @@ func New(o Options) *Downloader {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	if o.On == nil {
-		o.On = func(context.Context) (bool, error) { return true, nil }
-	}
 	return &Downloader{o: o}
 }
 
 // on returns ErrOff unless downloading links is on.
 func (d *Downloader) on(ctx context.Context) error {
-	on, err := d.o.On(ctx)
+	on, err := d.o.Features.On(ctx, feature.Downloads)
 	switch {
 	case err != nil:
 		return fmt.Errorf("read the downloading links Feature switch: %w", err)
@@ -131,7 +129,7 @@ type Result struct {
 	// the Playlist's. A refresh gives those it added to the Playlist.
 	Tracks []store.Track
 	// Playlist is the Library Playlist of a playlist link, nil for one
-	// video.
+	// video or if none of a playlist's items was saved.
 	Playlist *store.Playlist
 	// Added is how many of the Tracks are new to the Library.
 	Added int
@@ -251,11 +249,17 @@ func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source strin
 		return Result{}, ytdlp.ErrEmptyPlaylist
 	}
 	res := d.items(ctx, entries, folder, egress.Job{User: user}, user)
-	if len(res.Tracks) == 0 && res.Stopped > 0 {
-		return Result{}, ErrOff
-	}
-	if len(res.Tracks) == 0 {
+	switch {
+	case len(res.Tracks) > 0:
+	case res.Stopped == 0:
 		return Result{}, ErrNoneSaved
+	case res.Failed == 0:
+		// Switched off before anything was tried.
+		return Result{}, ErrOff
+	default:
+		// Nothing saved, so no Playlist, but the caller hears what
+		// failed and what wasn't started.
+		return res, nil
 	}
 	ids := make([]int64, len(res.Tracks))
 	for i, t := range res.Tracks {

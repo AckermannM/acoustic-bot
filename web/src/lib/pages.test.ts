@@ -28,9 +28,10 @@ describe("mayOpen", () => {
 
   it("opens no page of a feature switched off, Owners included", () => {
     const owner = session(true, ["egress.pair"]);
-    expect(mayOpen(pageInfo("egresses"), owner, { egress: true })).toBe(true);
-    expect(mayOpen(pageInfo("egresses"), owner, { egress: false })).toBe(false);
-    expect(mayOpen(pageInfo("egresses"), session(false), { egress: true })).toBe(false);
+    const egress = (on: boolean) => ({ egress: { on, name: "Egresses", reason: "" } });
+    expect(mayOpen(pageInfo("egresses"), owner, egress(true))).toBe(true);
+    expect(mayOpen(pageInfo("egresses"), owner, egress(false))).toBe(false);
+    expect(mayOpen(pageInfo("egresses"), session(false), egress(true))).toBe(false);
   });
 
   it("opens the SinusBot import report to Owners only, whatever their Permissions", () => {
