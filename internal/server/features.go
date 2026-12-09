@@ -31,9 +31,8 @@ type featureInfo struct {
 // switch is on, or "" if nothing does. A switch allows a feature; it never
 // supplies its setup.
 func (a *api) unusable(ctx context.Context, id feature.ID) (string, error) {
-	switch id {
-	case feature.PasswordReset:
-		return a.cantEmail(ctx)
+	if s, ok := setups[id]; ok {
+		return s.missing(a, ctx)
 	}
 	return "", nil
 }

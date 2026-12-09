@@ -17,6 +17,7 @@
   import { toast } from "svelte-sonner";
 
   let {
+    id,
     title,
     description,
     load,
@@ -28,6 +29,8 @@
     children,
     formClass = "grid gap-4",
   }: {
+    /** The card's element id, for links to it such as the Health card's. */
+    id?: string;
     title: string;
     description: Snippet;
     /** Reads the setting into the fields' state. */
@@ -81,7 +84,7 @@
   const belowContext = $derived({ busy, loaded, run: runAt(true) });
 </script>
 
-<Card.Root>
+<Card.Root {id} class="scroll-mt-4">
   <Card.Header>
     <Card.Title>{title}</Card.Title>
     <Card.Description>{@render description()}</Card.Description>

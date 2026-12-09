@@ -216,6 +216,9 @@ type Options struct {
 	YtDlp YtDlp
 	// Features is what the environment forces, per Feature switch.
 	Features feature.Overrides
+	// Log is the server log, which warns of Host problems as they start;
+	// nil means slog.Default().
+	Log *slog.Logger
 }
 
 // New returns the root handler.
@@ -224,15 +227,25 @@ func New(o Options) http.Handler {
 }
 
 func newHandler(o Options, extra ...route) http.Handler {
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
 	a := &api{
 		o:               o,
 		features:        feature.New(o.Store, o.Features),
 		resetsPerClient: newRateLimit(20, time.Hour),
 		resetsPerUser:   newRateLimit(3, time.Hour),
+		problemLog:      &problemLog{log: o.Log},
 	}
+	// Problems that start with the Host are warned of now.
+	a.recheckProblems(context.Background())
 	mux := http.NewServeMux()
 	for _, rt := range append(a.routes(), extra...) {
-		mux.Handle(rt.pattern, a.guard(rt))
+		h := a.guard(rt)
+		if changesSettings(rt.pattern) {
+			h = a.rechecking(h)
+		}
+		mux.Handle(rt.pattern, h)
 	}
 	root := http.NewServeMux()
 	// Refuse writes from other sites (CSRF), using Sec-Fetch-Site or Origin.
@@ -250,6 +263,8 @@ type api struct {
 	// the client asking and by the User they go to.
 	resetsPerClient *rateLimit
 	resetsPerUser   *rateLimit
+	// problemLog warns of Host problems as they start.
+	problemLog *problemLog
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
@@ -338,6 +353,7 @@ func (a *api) routes() []route {
 		{"PUT /api/v1/settings/ytdlp", ownerOnly, a.putYtDlp},
 		{"GET /api/v1/settings/features", requires(access.EditHostSettings), a.listFeatures},
 		{"PUT /api/v1/settings/features/{key}", requires(access.EditHostSettings), a.setFeature},
+		{"GET /api/v1/settings/problems", requires(access.EditHostSettings), a.listProblems},
 		{"GET /api/v1/settings/ytdlp/cookies", ownerOnly, a.getCookies},
 		{"PUT /api/v1/settings/ytdlp/cookies", ownerOnly, a.putCookies},
 		{"DELETE /api/v1/settings/ytdlp/cookies", ownerOnly, a.deleteCookies},
