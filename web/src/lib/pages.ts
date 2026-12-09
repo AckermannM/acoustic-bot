@@ -5,6 +5,7 @@ import DiscIcon from "@lucide/svelte/icons/disc-3";
 import FileInputIcon from "@lucide/svelte/icons/file-input";
 import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
 import InfoIcon from "@lucide/svelte/icons/info";
+import LinkIcon from "@lucide/svelte/icons/link";
 import KeyRoundIcon from "@lucide/svelte/icons/key-round";
 import HouseWifiIcon from "@lucide/svelte/icons/house-wifi";
 import LibraryIcon from "@lucide/svelte/icons/library";
@@ -32,6 +33,7 @@ export type Page =
   | "account"
   | "voice"
   | "apps"
+  | "pair"
   | "about";
 
 export type PageInfo = {
@@ -48,6 +50,8 @@ export type PageInfo = {
   ownerOnly?: boolean;
   /** The Feature switch it belongs to, if any: while off, no one may open it. */
   feature?: FeatureKey;
+  /** Whether it is reached by a link only, not listed in the menus. */
+  unlisted?: boolean;
 };
 
 export const pages: PageInfo[] = [
@@ -80,11 +84,20 @@ export const pages: PageInfo[] = [
     needs: "companion.authorise",
     feature: "companion-apps",
   },
+  {
+    page: "pair",
+    title: "Pair an app",
+    section: "Profile",
+    icon: LinkIcon,
+    needs: "companion.authorise",
+    feature: "companion-apps",
+    unlisted: true,
+  },
   { page: "about", title: "About", section: "Help", icon: InfoIcon },
 ];
 
 /** The pages under the User's own menu. */
-export const profilePages = pages.filter((p) => p.section === "Profile");
+export const profilePages = pages.filter((p) => p.section === "Profile" && !p.unlisted);
 
 /**
  * Whether someone signed in may open a page, with the Feature switches as

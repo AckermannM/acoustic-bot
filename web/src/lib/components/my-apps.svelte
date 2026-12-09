@@ -3,6 +3,7 @@
   // scopes, Instances and last use, each revoked on its own; and a
   // personal token for a script or a generic HTTP tool, shown once.
   import { formatWhen } from "$lib/format";
+  import { follow } from "$lib/navigation.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
@@ -11,15 +12,10 @@
   import { toast } from "svelte-sonner";
   import { createPersonalToken, listApps, revokeApp, type App, type Scope } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import { scopeLabels as scopes } from "$lib/scopes";
 
-  let { instances }: { instances: Instances } = $props();
+  let { instances, onPair }: { instances: Instances; onPair: () => void } = $props();
 
-  const scopes: { scope: Scope; label: string }[] = [
-    { scope: "sounds:read", label: "List the Sounds" },
-    { scope: "sounds:play", label: "Play and stop Sounds" },
-    { scope: "playback:read", label: "See the Instances, what plays and the Queue" },
-    { scope: "playback:control", label: "Pause, skip, seek, set volume and queue Tracks" },
-  ];
   const apiDocs = "https://github.com/AckermannM/acoustic-bot/blob/main/docs/companion-app-api.md";
 
   let apps = $state<App[] | null>(null);
@@ -122,7 +118,8 @@
       <Card.Title>My apps</Card.Title>
       <Card.Description>
         Apps such as a Stream Deck act for you with these grants, never with more than your own
-        Permissions. Revoke one you no longer use. <a class="underline" href={apiDocs} target="_blank" rel="noreferrer">API docs</a>
+        Permissions. Revoke one you no longer use. To pair an app, open the link it shows, or
+        <a class="underline" href="/pair" onclick={(e) => follow(e, onPair)}>enter its code</a>. <a class="underline" href={apiDocs} target="_blank" rel="noreferrer">API docs</a>
       </Card.Description>
     </Card.Header>
     <Card.Content class="grid gap-4">

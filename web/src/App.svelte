@@ -12,6 +12,7 @@
   import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
   import MyApps from "$lib/components/my-apps.svelte";
+  import PairApp from "$lib/components/pair-app.svelte";
   import Egresses from "$lib/components/egresses.svelte";
   import Sounds from "$lib/components/sounds.svelte";
   import ImportReport from "$lib/components/import-report.svelte";
@@ -246,7 +247,14 @@
           {:else if view.page === "voice"}
             <VoiceIdentities />
           {:else if view.page === "apps"}
-            <MyApps {instances} />
+            <MyApps {instances} onPair={() => open("pair")} />
+          {:else if view.page === "pair"}
+            <PairApp
+              code={view.code}
+              {instances}
+              onCode={(code) => nav.go({ ...nav.route, view: { page: "pair", code } }, "redirect")}
+              onApproved={() => open("apps")}
+            />
           {:else if view.page === "about"}
             <AboutPage {about} sourceUrl={upstreamSourceUrl} />
           {:else if view.page === "queue"}

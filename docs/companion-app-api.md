@@ -4,6 +4,46 @@ A **Companion App** (a Stream Deck plugin, a script, a generic HTTP tool) acts f
 
 ## Getting a token
 
+An app gets its token by pairing, or the User creates a personal token for it.
+
+### Pairing
+
+Pairing follows the device-code flow of [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628): the app shows a short code and a link, the User approves it in the web UI, and the app receives its token. Nothing secret is copied by hand. The two calls the app makes need no token.
+
+1. Ask for a code, naming the app and the scopes it wants:
+
+   ```sh
+   curl -X POST -H "Content-Type: application/json" \
+     -d '{"name":"Stream Deck","scopes":["sounds:read","sounds:play"]}' "$HOST/api/v1/apps/device-codes"
+   ```
+
+   ```json
+   {"deviceCode":"…","userCode":"BCDF-GHJK","verificationUrl":"https://music.example.org/pair?code=BCDF-GHJK","expiresIn":600,"interval":5}
+   ```
+
+   Keep `deviceCode` secret. Show the User `userCode` and `verificationUrl`, which opens the web UI's **Pair an app** page with the code filled in (`/pair` without it asks for the code). The code lasts `expiresIn` seconds (10 minutes). One client may ask for 20 codes an hour; more get `429`.
+
+2. Poll, waiting `interval` seconds before the first poll and between polls:
+
+   ```sh
+   curl -X POST -H "Content-Type: application/json" \
+     -d '{"deviceCode":"…"}' "$HOST/api/v1/apps/device-codes/token"
+   ```
+
+   The answer is always `200` with a `status`:
+
+   | `status` | Means | What the app does |
+   |----------|-------|-------------------|
+   | `pending` | The User hasn't answered yet. | Poll again after `interval` seconds. |
+   | `slow_down` | It polled too soon. `interval` is now 5 s longer. | Wait the new `interval` from now on. |
+   | `approved` | Approved: `token` holds the token, handed out this once. The device code is spent. | Keep the token. |
+   | `denied` | The User denied it. | Stop; start again only if asked. |
+   | `expired` | The code ran out, was already spent, or was dropped (Companion Apps were switched off). | Stop; ask for a new code. |
+
+The User may keep fewer scopes than the app asked for and limit it to some Instances; the app learns what it got from what its token may do. The paired app is listed under **My apps** as *Paired*. Approving needs the *authorise my own* Permission. The web UI's calls behind the page are `GET /api/v1/apps/device-codes/{userCode}` (the app and its scopes), `POST …/{userCode}/approve` with `{"scopes":[…],"instances":[…]}` (`instances` optional, none for all; scopes not asked for are refused with `400`) and `POST …/{userCode}/deny`. A User who enters 10 wrong codes in 10 minutes is refused with `429` for a while.
+
+### A personal token
+
 Open **My apps** from the account menu in the web UI and choose **Create a personal token**. Name it, tick its scopes and, optionally, the Instances it may use (none ticked: every Instance). The token, starting `acb_`, is shown **once**: copy it then. The Host keeps only its hash.
 
 Creating a token needs the *authorise my own* Permission (the Listener Role has it). My apps lists each app with its scopes, Instances, when you authorised it and when it was last used (to the minute), and **Revoke** stops its token at once.
@@ -96,6 +136,6 @@ Errors are JSON, `{"error": "…"}`, with a sentence fit to show the User.
 | `403` | The token lacks the route's scope, the User lacks the Permission, the Instance is outside the grant, or no token may call the route. | Show the reason; don't retry. |
 | `404` | No such Sound, Track or Instance. | Show the reason. |
 | `409` | Companion Apps, or a feature such as the soundboard, are switched off on the Host; or the Instance isn't connected, nothing plays, or "where I am" found no Instance. | Keep the token; show the reason and try again later. |
-| `429` | The Sound cooldown applies; `Retry-After` says how many seconds are left. | Wait that long. |
+| `429` | The Sound cooldown applies; `Retry-After` says how many seconds are left. Or, when pairing, too many codes were asked for from here. | Wait that long; for pairing, try again in an hour. |
 
-While an Owner has Companion Apps switched off (or `ACOUSTIC_BOT_COMPANION_APPS_ENABLED=false`), every request with a token gets `409` with the reason instead of `401`, so an app keeps its token for when they are back on.
+While an Owner has Companion Apps switched off (or `ACOUSTIC_BOT_COMPANION_APPS_ENABLED=false`), every request with a token gets `409` with the reason instead of `401`, so an app keeps its token for when they are back on. Pairing answers `409` too, and codes asked for before are dropped: once back on, polling with one answers `expired`.

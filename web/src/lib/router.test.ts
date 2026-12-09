@@ -51,6 +51,11 @@ describe("parse", () => {
     expect(parse("/users?instance=4")).toStrictEqual({ view: { page: "users" }, instance: 4 });
   });
 
+  it("reads the pair page with the code an app links to", () => {
+    expect(parse("/pair?code=BCDF-GHJK")).toStrictEqual({ view: { page: "pair", code: "BCDF-GHJK" }, instance: null });
+    expect(parse("/pair")).toStrictEqual({ view: { page: "pair", code: "" }, instance: null });
+  });
+
   it("tolerates a trailing slash", () => {
     expect(parse("/library/")).toStrictEqual(library());
     expect(parse("/library/folders/5/")).toStrictEqual(library(5));
@@ -102,6 +107,8 @@ describe("format", () => {
     expect(format({ view: { page: "queue" }, instance: 3 })).toBe("/queue?instance=3");
     expect(format({ view: { page: "playlists", playlist: null }, instance: null })).toBe("/playlists");
     expect(format({ view: { page: "playlists", playlist: 6 }, instance: null })).toBe("/playlists/6");
+    expect(format({ view: { page: "pair", code: "BCDF-GHJK" }, instance: null })).toBe("/pair?code=BCDF-GHJK");
+    expect(format({ view: { page: "pair", code: "" }, instance: null })).toBe("/pair");
   });
 
   it("adds the search and the picked Instance as parameters", () => {

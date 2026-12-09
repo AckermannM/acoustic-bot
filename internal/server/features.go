@@ -39,8 +39,14 @@ var ytdlpRuns = &setup{missing: (*api).cantRunYtDlp, card: cardYtDlp}
 var serving = map[feature.ID]serves{
 	feature.PasswordReset: {setup: &setup{missing: (*api).cantEmail, card: cardSMTP}},
 	// Queued Streams go, so yt-dlp doesn't run for them later.
-	feature.Streaming: {setup: ytdlpRuns, drop: func(a *api) { a.o.Instances.ForgetStreams() }},
+	feature.Streaming: {setup: ytdlpRuns, drop: func(a *api) {
+		if a.o.Instances != nil {
+			a.o.Instances.ForgetStreams()
+		}
+	}},
 	feature.Downloads: {setup: ytdlpRuns},
+	// Apps waiting to pair have to ask again once Companion Apps are back.
+	feature.CompanionApps: {drop: func(a *api) { a.pairings.drop() }},
 }
 
 // featureInfo is a Feature switch as the Features card shows it.
@@ -174,7 +180,7 @@ func (a *api) featureOn(w http.ResponseWriter, r *http.Request, id feature.ID) b
 
 // dropWork drops the work queued for the feature id, which is off.
 func (a *api) dropWork(id feature.ID) {
-	if drop := serving[id].drop; drop != nil && a.o.Instances != nil {
+	if drop := serving[id].drop; drop != nil {
 		drop(a)
 	}
 }
