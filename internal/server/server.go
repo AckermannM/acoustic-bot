@@ -237,8 +237,10 @@ func newHandler(o Options, extra ...route) http.Handler {
 		resetsPerUser:   newRateLimit(3, time.Hour),
 		problemLog:      &problemLog{log: o.Log},
 	}
-	// Problems that start with the Host are warned of now.
+	// Problems that start with the Host are warned of now, and work
+	// queued for a feature that is off is dropped.
 	a.recheckProblems(context.Background())
+	a.dropWorkOfFeaturesOff(context.Background())
 	mux := http.NewServeMux()
 	for _, rt := range append(a.routes(), extra...) {
 		h := a.guard(rt)
@@ -308,7 +310,7 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/playlist", onInstance(access.PlaybackControl), a.playPlaylist},
 		// Playing a link starts playback, which needs control; going
 		// through an Egress needs Stream from links.
-		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl), a.streamLink},
+		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl).when(feature.Streaming), a.streamLink},
 		// Play & save starts playback too.
 		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.downloadLink},
 		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary).when(feature.Downloads), a.saveNowPlaying},

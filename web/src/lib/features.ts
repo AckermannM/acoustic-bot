@@ -9,3 +9,4 @@ export function featureNotes(f: Pick<FeatureSwitch, "on" | "forced" | "env" | "u
   if (f.on && f.unusable) notes.push(`On, but ${f.unusable}.`);
   return notes;
 }
+

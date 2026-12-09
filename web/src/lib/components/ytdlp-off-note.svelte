@@ -7,7 +7,10 @@
   let { features }: { features: Features } = $props();
 
   /** The Feature switches whose feature runs yt-dlp, by key. */
-  const uses: { key: string; name: string }[] = [{ key: "downloads", name: "downloading links" }];
+  const uses: { key: string; name: string }[] = [
+    { key: "streaming", name: "streaming links" },
+    { key: "downloads", name: "downloading links" },
+  ];
 
   const off = $derived(uses.filter((u) => features[u.key] === false).map((u) => u.name));
   const them = $derived(off.length > 1 ? "them" : "it");

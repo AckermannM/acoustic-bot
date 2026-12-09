@@ -11,6 +11,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/chat"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -93,6 +94,7 @@ func newLinkBot(t *testing.T, perms ...access.Permission) (*bot, *player, *linke
 		Links:     l,
 		Later:     lt.send,
 		LinkWait:  time.Second,
+		FeatureOn: feature.New(b.db, feature.Overrides{}).On,
 	})
 	return b, p, l, lt
 }
@@ -115,6 +117,30 @@ func TestYTStreamPlaysALinkNowAsTheRequestersStream(t *testing.T) {
 	}
 	if len(p.queue) != 0 {
 		t.Errorf("queue = %+v, want the Queue untouched", p.queue)
+	}
+}
+
+func TestWithStreamingOffTheLinkCommandsSayWhyEvenToAnOwner(t *testing.T) {
+	b, p, l, _ := newLinkBot(t)
+	b.link(aliceTS)
+	if err := feature.New(b.db, feature.Overrides{}).Set(t.Context(), feature.Streaming, false); err != nil {
+		t.Fatal(err)
+	}
+	const want = "An Owner turned off streaming links in Host settings."
+	for _, cmd := range []string{"!ytstream https://x/song", "!qytstream https://x/song"} {
+		if got := b.say(aliceTS, cmd); got != want {
+			t.Errorf("Owner sends %s: %q, want %q", cmd, got, want)
+		}
+	}
+	// The switch comes before the Permission.
+	if got := b.say(bobTS, "!ytstream https://x/song"); got != want {
+		t.Errorf("bob without the Permissions: %q, want %q", got, want)
+	}
+	if p.playing != nil || len(p.queue) != 0 || len(l.asked) != 0 {
+		t.Errorf("playing %+v, queue %+v, asked %v; want nothing", p.playing, p.queue, l.asked)
+	}
+	if got := b.say(aliceTS, "!help"); strings.Contains(got, "ytstream") {
+		t.Errorf("!help = %q, want no link commands while off", got)
 	}
 }
 

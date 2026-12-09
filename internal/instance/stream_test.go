@@ -11,6 +11,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -121,6 +122,45 @@ func TestAStreamIsNeverForgottenAsATrack(t *testing.T) {
 		m.RenameTrack(0, "Renamed", "")
 		if q := m.Status(7).Queue; len(q) != 1 || q[0].Track.Title != "A" {
 			t.Errorf("queue = %+v, want the Stream as it was", q)
+		}
+	})
+}
+
+func TestForgettingStreamsEmptiesThemFromEveryQueueWhileThePlayingOneFinishes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, l := newLinkManager(t)
+		other := cfg
+		other.Address = "ts.example.com"
+		m.Connect(7, cfg)
+		m.Connect(8, other)
+		synctest.Wait()
+		if err := m.Play(7, stream("https://youtu.be/a", "A")); err != nil {
+			t.Fatal(err)
+		}
+		mustEnqueue(t, m, 7, item(stream("https://youtu.be/b", "B"), 0), false)
+		mustEnqueue(t, m, 7, item(tr(1, "Song"), 0), false)
+		mustEnqueue(t, m, 8, item(tr(2, "Other"), 0), false)
+		mustEnqueue(t, m, 8, item(stream("https://youtu.be/c", "C"), 0), false)
+		m.SetRepeat(7, store.RepeatOne)
+		synctest.Wait()
+
+		m.ForgetStreams()
+		if q := m.Status(7).Queue; len(q) != 1 || q[0].Track.Title != "Song" {
+			t.Errorf("Instance 7 queue = %+v, want only the Track", q)
+		}
+		if q := m.Status(8).Queue; len(q) != 0 {
+			t.Errorf("Instance 8 queue = %+v, want it empty", q)
+		}
+		if p := m.Status(7).Playing; p == nil || p.Title != "A" {
+			t.Errorf("playing %+v, want A to play on", p)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		if p := m.Status(7).Playing; p == nil || p.Title != "Song" {
+			t.Errorf("after A ended: playing %+v, want the Track, not A again", p)
+		}
+		if opened, _, _ := l.got(); !slices.Equal(opened, []string{"https://youtu.be/a"}) {
+			t.Errorf("opened %v, want only A, once", opened)
 		}
 	})
 }

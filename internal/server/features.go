@@ -100,6 +100,9 @@ func (a *api) setFeature(w http.ResponseWriter, r *http.Request, c *caller) {
 		internalError(w, r, "save Feature switch", err)
 		return
 	}
+	if !*req.On {
+		a.dropWork(sw.ID)
+	}
 	if before.Saved != *req.On {
 		slog.InfoContext(r.Context(), "Feature switch saved", "feature", sw.Key, "on", *req.On, "by", c.user.ID)
 		action := activity.FeatureTurnedOff
@@ -128,4 +131,34 @@ func (a *api) featureOn(w http.ResponseWriter, r *http.Request, id feature.ID) b
 		writeError(w, http.StatusConflict, feature.Get(id).Reason())
 	}
 	return on
+}
+
+// whenOff lists, per Feature switch, the work queued for its feature that
+// is dropped when it is switched off and when the Host starts with it
+// off. Work already started finishes.
+var whenOff = map[feature.ID]func(a *api){
+	// Queued Streams go, so yt-dlp doesn't run for them later.
+	feature.Streaming: func(a *api) { a.o.Instances.ForgetStreams() },
+}
+
+// dropWork drops the work queued for the feature id, which is off.
+func (a *api) dropWork(id feature.ID) {
+	if drop, ok := whenOff[id]; ok && a.o.Instances != nil {
+		drop(a)
+	}
+}
+
+// dropWorkOfFeaturesOff drops the work queued for every feature that is
+// off.
+func (a *api) dropWorkOfFeaturesOff(ctx context.Context) {
+	for id := range whenOff {
+		on, err := a.features.On(ctx, id)
+		if err != nil {
+			a.problemLog.log.ErrorContext(ctx, "read Feature switch", "feature", feature.Get(id).Key, "err", err)
+			continue
+		}
+		if !on {
+			a.dropWork(id)
+		}
+	}
 }

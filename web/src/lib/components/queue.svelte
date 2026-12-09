@@ -4,6 +4,7 @@
   // trimmed and cleared here; without, it is read-only. With Stream from
   // links as well, a link plays, or is queued, as a Stream from here; with
   // Download to Library, Play & save saves it to the Library and plays it.
+  // While streaming links is switched off, no link plays as a Stream.
   // What plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
@@ -50,11 +51,14 @@
     return t.station ? `${t.title} (Station)` : t.stream ? `${name} (Stream)` : name;
   };
 
-  // A link to play as a Stream: it needs Stream from links and playback control.
+  // A link to play as a Stream: it needs streaming links on, and Stream
+  // from links and playback control.
   let link = $state("");
   let fetching = $state(false);
   const canStream = (i: Instance) =>
-    i.permissions.includes("links.stream") && i.permissions.includes("playback.control");
+    features.streaming !== false &&
+    i.permissions.includes("links.stream") &&
+    i.permissions.includes("playback.control");
 
   // Play & save needs Download to Library and playback control, and
   // downloading links on.
