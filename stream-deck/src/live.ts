@@ -5,14 +5,14 @@
 // token when the Host closes it as revoked, and keeps it otherwise.
 //
 // The playback routes name their Instance, so "where I am" is looked up
-// (GET /api/v1/instances/where-i-am): on every press that needs it, and
-// every hereRefreshMs while a key shows what plays there, as the WebSocket
-// doesn't say when the User moves to another channel.
+// (GET /api/v1/instances/where-i-am): for=control on every press that needs
+// it, and for=read every hereRefreshMs while a key shows what plays there, as
+// the WebSocket doesn't say when the User moves to another channel.
 //
 // Node 20 has no WebSocket of its own (without a flag), and a browser-style
 // one can't send the token header: the ws package does both.
 import WebSocket from "ws";
-import { ApiError, instanceStatus, type InstanceStatus } from "./api";
+import { ApiError, instanceStatus, type InstanceStatus, type WhereIAmPurpose } from "./api";
 import type { Clock } from "./clock";
 import { revokedReason, type Session } from "./session";
 
@@ -22,8 +22,14 @@ export const reconnectDelaysMs = [1000, 2000, 5000, 10_000, 30_000];
 /** How often "where I am" is looked up again while a key shows it. */
 export const hereRefreshMs = 15_000;
 
-/** The close code with which the Host says the token was revoked. */
-const revokedClose = 4401;
+/**
+ * The close codes of the events WebSocket, part of the Host's API contract
+ * (docs/companion-app-api.md, "Live updates (WebSocket)"): the token was
+ * revoked, so forget it; or Companion Apps are off, so keep it and reconnect
+ * later, as after any other close.
+ */
+export const revokedClose = 4401;
+export const appsOffClose = 4409;
 
 type Ended = { revoked: boolean };
 
@@ -93,16 +99,18 @@ export class Live {
   }
 
   /**
-   * Looks up the Instance "where I am", keeping it for the keys that show it.
-   * Throws as Session.call does, the Host's 409 when there is none.
+   * Looks up the Instance "where I am" for purpose. One for "read" is kept for
+   * the keys that show it; one for "control", where a press acts, may be
+   * another, as the User may control playback on fewer Instances than they
+   * see. Throws as Session.call does, the Host's 409 when there is none.
    */
-  async lookUpWhereIAm(): Promise<InstanceStatus> {
+  async lookUpWhereIAm(purpose: WhereIAmPurpose): Promise<InstanceStatus> {
     try {
-      const status = await this.session.call((api) => api.whereIAm());
-      this.here = status.id;
+      const status = await this.session.call((api) => api.whereIAm(purpose));
+      if (purpose === "read") this.here = status.id;
       return this.update(status);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && this.here !== null) {
+      if (purpose === "read" && e instanceof ApiError && e.status === 409 && this.here !== null) {
         this.here = null;
         this.changed();
       }
@@ -134,7 +142,7 @@ export class Live {
     const loop = new AbortController();
     this.hereLoop = loop;
     while (!loop.signal.aborted) {
-      if (this.session.credentials) await this.lookUpWhereIAm().catch(() => undefined);
+      if (this.session.credentials) await this.lookUpWhereIAm("read").catch(() => undefined);
       if (loop.signal.aborted) return;
       const wake = new AbortController();
       this.hereWake = wake;

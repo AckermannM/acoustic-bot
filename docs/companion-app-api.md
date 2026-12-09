@@ -70,8 +70,8 @@ What the token may do is, at the time of each request:
 |-------|--------|
 | `sounds:read` | `GET /api/v1/sounds`; `sounds` events on the [WebSocket](#live-updates-websocket) |
 | `sounds:play` | `POST /api/v1/sounds/{id}/play`, `POST /api/v1/sounds/stop` |
-| `playback:read` | `GET /api/v1/instances`, `GET /api/v1/instances/{id}` (its status, with the Queue), `GET /api/v1/instances/where-i-am`; Instance events on the [WebSocket](#live-updates-websocket) |
-| `playback:control` | `POST /api/v1/instances/{id}/pause`, `/resume`, `/next`, `/previous`, `/seek`, `/volume`, `PUT /api/v1/instances/{id}/repeat`, `POST /api/v1/instances/{id}/queue` and `/queue/front` |
+| `playback:read` | `GET /api/v1/instances`, `GET /api/v1/instances/{id}` (its status, with the Queue), `GET /api/v1/instances/where-i-am?for=read`; Instance events on the [WebSocket](#live-updates-websocket) |
+| `playback:control` | `GET /api/v1/instances/where-i-am?for=control`, `POST /api/v1/instances/{id}/pause`, `/resume`, `/next`, `/previous`, `/seek`, `/volume`, `PUT /api/v1/instances/{id}/repeat`, `POST /api/v1/instances/{id}/queue` and `/queue/front` |
 
 Every other route refuses every token with `403`: Streams, downloads, Playlists, removing from the Queue, Library and Sound changes, settings, administration, and My apps itself (an app can't list or revoke apps).
 
@@ -107,11 +107,19 @@ List the Instances and what they play (`playback:read`); one Instance, with its 
 curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances"
 ```
 
-Find the Instance "where I am" (`playback:read`), as `GET /api/v1/instances/{id}` shows it. Of the connected Instances in a channel with one of your linked Voice identities, and that the token may use, the one with the lowest ID; with none, `409`. The playback calls below name their Instance, so an app that controls playback "where I am" looks it up first:
+Find the Instance "where I am", as `GET /api/v1/instances/{id}` shows it. Of the connected Instances in a channel with one of your linked Voice identities, and that the token may use for what `for` names, the one with the lowest ID; with none, `409` with the code `not-where-i-am`. `for` is:
+
+- `read` (the default, `playback:read`): to show what plays there. Any Instance the token may use counts.
+- `control` (`playback:control`): to control playback there. Only Instances where the User has *control playback* count, so with two Instances in the channel it may find a different one from `read`.
+
+The playback calls below name their Instance, so an app that controls playback "where I am" looks it up with `for=control` first:
 
 ```sh
-curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances/where-i-am"
+curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances/where-i-am?for=read"
+curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances/where-i-am?for=control"
 ```
+
+Another value of `for` is refused with `400`; a token without the scope its `for` needs, with `403`.
 
 Control playback (`playback:control`):
 
@@ -161,7 +169,7 @@ The app sends nothing. The Host sends JSON text messages, each with a `type`:
 
 (The Instance objects are cut short here.) An app hears only of the Instances its grant covers, and the User's Permissions apply as they are at each event. It never hears of Library changes.
 
-The Host closes the connection when the app may no longer listen:
+The Host closes the connection when the app may no longer listen, with one of these close codes. They are part of the API: an app may rely on them, and they keep their meaning.
 
 | Close code | Means | What an app should do |
 |------------|-------|-----------------------|
@@ -172,7 +180,7 @@ Any other close (the Host restarting, the network) is worth a reconnect after a 
 
 ## Errors
 
-Errors are JSON, `{"error": "…"}`, with a sentence fit to show the User.
+Errors are JSON, `{"error": "…"}`, with a sentence fit to show the User. The sentence may change from one version to the next; to act on a refusal, read its `code`, which some refusals carry next to `error` and which keeps its meaning (see [Refusal codes](#refusal-codes)).
 
 | Status | Means | What an app should do |
 |--------|-------|-----------------------|
@@ -183,3 +191,22 @@ Errors are JSON, `{"error": "…"}`, with a sentence fit to show the User.
 | `429` | The Sound cooldown applies; `Retry-After` says how many seconds are left. Or, when pairing, too many codes were asked for from here. | Wait that long; for pairing, try again in an hour. |
 
 While an Owner has Companion Apps switched off (or `ACOUSTIC_BOT_COMPANION_APPS_ENABLED=false`), every request with a token gets `409` with the reason instead of `401`, so an app keeps its token for when they are back on. Pairing answers `409` too, and codes asked for before are dropped: once back on, polling with one answers `expired`.
+
+### Refusal codes
+
+| `code` | Status | Means |
+|--------|--------|-------|
+| `not-where-i-am` | `409` | "Where I am" found no Instance: none of your linked Voice identities is in a channel with a connected Instance the token may use (for that purpose). |
+| `instance-offline` | `409` | The Instance isn't connected. |
+| `nothing-playing` | `409` | Nothing plays, so there is nothing to pause or seek in. |
+| `nothing-paused` | `409` | Nothing is paused to resume. |
+| `not-seekable` | `409` | What plays is live audio, which can't be sought in. |
+| `nothing-before` | `409` | There is nothing to go back to. |
+| `feature-off` | `409` | A Feature switch is off on the Host. `feature` names it: `companion-apps`, `soundboard`, `streaming`, `downloads`, `egress` or `password-reset`. |
+| `sound-cooldown` | `429` | The Sound cooldown applies; `Retry-After` says how many seconds are left. |
+
+```json
+{"error":"An Owner turned off the soundboard in Host settings.","code":"feature-off","feature":"soundboard"}
+```
+
+A refusal without a `code`, or with one not listed here, is still a refusal: show its `error`.

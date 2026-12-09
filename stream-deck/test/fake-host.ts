@@ -7,8 +7,9 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 
-export type Asked = { method: string; path: string; token: string | null; body: unknown };
-export type Answer = { status: number; error: string; retryAfter?: number };
+/** A request; query is its search string without the "?", "" for none. */
+export type Asked = { method: string; path: string; query: string; token: string | null; body: unknown };
+export type Answer = { status: number; error: string; code?: string; retryAfter?: number };
 
 /** An Instance of the fake Host, with what it plays. */
 export type FakeInstance = {
@@ -68,6 +69,11 @@ export class FakeHost {
   refuseEvents: Answer | null = null;
   /** Where "where I am" finds the User, or null when in no such channel. */
   whereIAm: number | null = 1;
+  /**
+   * Where "where I am" finds the User for ?for=control, when the User may
+   * control playback elsewhere than they may read it; undefined for the same.
+   */
+  controlWhereIAm: number | null | undefined = undefined;
   /** Set to refuse the next calls of a route ("METHOD /path" with ids as {id}). */
   readonly refuse = new Map<string, Answer>();
 
@@ -150,11 +156,12 @@ export class FakeHost {
   private async serve(req: IncomingMessage, res: ServerResponse) {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    const path = new URL(req.url ?? "/", this.url).pathname;
+    const url = new URL(req.url ?? "/", this.url);
+    const path = url.pathname;
     const auth = req.headers.authorization ?? "";
     const token = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
     const body = raw ? JSON.parse(raw) : null;
-    this.asked.push({ method: req.method ?? "", path, token, body });
+    this.asked.push({ method: req.method ?? "", path, query: url.search.slice(1), token, body });
 
     const send = (status: number, value: unknown, headers: Record<string, string> = {}) => {
       res.writeHead(status, { "Content-Type": "application/json", ...headers });
@@ -192,7 +199,7 @@ export class FakeHost {
     if (refusal) {
       const headers: Record<string, string> = {};
       if (refusal.retryAfter !== undefined) headers["Retry-After"] = String(refusal.retryAfter);
-      return send(refusal.status, { error: refusal.error }, headers);
+      return send(refusal.status, { error: refusal.error, code: refusal.code }, headers);
     }
     switch (route) {
       case "GET /api/v1/sounds":
@@ -202,8 +209,13 @@ export class FakeHost {
       case "GET /api/v1/instances/where-i-am":
       case "POST /api/v1/sounds/{id}/play":
       case "POST /api/v1/sounds/stop": {
-        const id = route.startsWith("GET") ? this.whereIAm : (body?.instance ?? this.whereIAm);
-        if (id === null) return send(409, { error: notWhereIAm });
+        const purpose = url.searchParams.get("for") ?? "read";
+        if (route.startsWith("GET") && purpose !== "read" && purpose !== "control") {
+          return send(400, { error: 'Set for to "read" or "control".' });
+        }
+        const here = purpose === "control" && this.controlWhereIAm !== undefined ? this.controlWhereIAm : this.whereIAm;
+        const id = route.startsWith("GET") ? here : (body?.instance ?? this.whereIAm);
+        if (id === null) return send(409, { error: notWhereIAm, code: "not-where-i-am" });
         const instance = this.instance(id);
         return instance ? send(200, instanceInfo(instance)) : send(404, { error: "No such Instance." });
       }
@@ -218,11 +230,11 @@ export class FakeHost {
       case "GET /api/v1/instances/{id}":
         return send(200, instanceInfo(instance));
       case "POST /api/v1/instances/{id}/pause":
-        if (!instance.playing) return send(409, { error: "Nothing is playing." });
+        if (!instance.playing) return send(409, { error: "Nothing is playing.", code: "nothing-playing" });
         instance.paused = true;
         return answer();
       case "POST /api/v1/instances/{id}/resume":
-        if (!instance.paused) return send(409, { error: "Nothing is paused." });
+        if (!instance.paused) return send(409, { error: "Nothing is paused.", code: "nothing-paused" });
         instance.paused = false;
         return answer();
       case "POST /api/v1/instances/{id}/next":

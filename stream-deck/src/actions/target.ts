@@ -1,6 +1,6 @@
 // What the playback keys share: their target, "where I am" or a pinned
 // Instance, and an inspector that offers the Instances to pin.
-import type { ApiClient, InstanceStatus } from "../api";
+import type { ApiClient, InstanceStatus, WhereIAmPurpose } from "../api";
 import type { Choices } from "../inspector-protocol";
 import type { KeyContext } from "../key-action";
 import type { Live } from "../live";
@@ -17,12 +17,18 @@ export function targetSettings(stored: JsonObject): TargetSettings {
 }
 
 /**
- * The target Instance as it is now: from the WebSocket while it is open,
- * else asked of the Host. "where I am" is always looked up afresh, as the
- * User may have moved.
+ * The target Instance as it is now, for purpose: from the WebSocket while it
+ * is open, else asked of the Host. "where I am" is always looked up afresh,
+ * as the User may have moved, among the Instances the app may use for
+ * purpose: a press that controls playback asks "control".
  */
-export async function target(session: Session, live: Live, instance: number | null): Promise<InstanceStatus> {
-  if (instance === null) return live.lookUpWhereIAm();
+export async function target(
+  session: Session,
+  live: Live,
+  instance: number | null,
+  purpose: WhereIAmPurpose,
+): Promise<InstanceStatus> {
+  if (instance === null) return live.lookUpWhereIAm(purpose);
   const known = live.connected ? live.instance(instance) : undefined;
   return known ?? live.update(await session.call((api) => api.instance(instance)));
 }

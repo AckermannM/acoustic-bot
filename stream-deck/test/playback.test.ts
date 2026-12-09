@@ -36,6 +36,8 @@ const pinned = (id: number) => ({ instance: id });
 const bodies = (route: string) => host.requests(route).map((r) => r.body);
 /** The routes the plugin called besides listing Instances, oldest first. */
 const calls = () => host.asked.map((r) => `${r.method} ${r.path}`);
+/** What each "where I am" lookup was for, oldest first. */
+const whereIAmPurposes = () => host.requests("GET /api/v1/instances/where-i-am").map((r) => r.query);
 
 function shown(key: FakeKey): InspectorState {
   return key.inspector as InspectorState;
@@ -72,7 +74,17 @@ describe("a Skip key", () => {
     await deck.press(key);
 
     expect(calls()).toEqual(["GET /api/v1/instances/where-i-am", "POST /api/v1/instances/1/next"]);
+    expect(whereIAmPurposes()).toEqual(["for=control"]);
     expect(key.oks).toBe(1);
+  });
+
+  it("skips where the User may control playback", async () => {
+    host.controlWhereIAm = 2;
+    const key = await deck.addKey(skipAction, whereIAm);
+
+    await deck.press(key);
+
+    expect(host.requests("POST /api/v1/instances/2/next")).toHaveLength(1);
   });
 
   it("skips on its pinned Instance", async () => {
@@ -132,6 +144,19 @@ describe("a Pause/Resume key", () => {
     await deck.press(key);
     expect(host.requests("POST /api/v1/instances/1/resume")).toHaveLength(1);
     expect(key.state).toBe(0);
+  });
+
+  it("shows the state where the User may read it, and presses where they may control it", async () => {
+    host.instances[1].playing = { title: "Tune", artist: "" };
+    host.controlWhereIAm = 2;
+    const key = await deck.addKey(pauseResumeAction, whereIAm);
+    await vi.waitFor(() => expect(whereIAmPurposes()).toEqual(["for=read"]));
+
+    await deck.press(key);
+
+    expect(whereIAmPurposes()).toEqual(["for=read", "for=control"]);
+    expect(host.requests("POST /api/v1/instances/2/pause")).toHaveLength(1);
+    expect(host.requests("POST /api/v1/instances/1/pause")).toEqual([]);
   });
 
   it("pauses on its pinned Instance", async () => {
@@ -203,6 +228,8 @@ describe("a Now playing key", () => {
     const key = await deck.addKey(nowPlayingAction, whereIAm);
 
     await vi.waitFor(() => expect(key.title).toBe("Gamer – Tune"));
+    await deck.press(key);
+    expect(whereIAmPurposes()).toEqual(["for=read", "for=read"]);
   });
 
   it("shows nothing when the User isn't in a channel with an Instance", async () => {
@@ -234,6 +261,7 @@ describe("a Volume key", () => {
     await deck.press(down);
 
     expect(bodies("POST /api/v1/instances/1/volume")).toEqual([{ volume: 60 }, { volume: 35 }]);
+    expect(whereIAmPurposes()).toEqual(["for=control", "for=control"]);
     expect(up.oks).toBe(1);
   });
 

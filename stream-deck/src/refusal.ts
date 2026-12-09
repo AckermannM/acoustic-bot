@@ -10,16 +10,17 @@ export type Refusal = {
   title: string;
 };
 
-/** The Host's 409 sentences the key can name in a word or two. */
-const conflictTitles: [RegExp, string][] = [
-  [/^You aren't in a channel with an Instance/, "Not in a\nchannel"],
-  [/^The Instance isn't connected\./, "Offline"],
-  [/^Nothing is playing\./, "Nothing\nplays"],
-  [/^Nothing is paused\./, "Not\npaused"],
-  // A Feature switch: "An Owner turned off … in Host settings." or
-  // "ACOUSTIC_BOT_… turns off … on this Host."
-  [/ turn(?:ed|s) off /, "Off"],
-];
+/**
+ * The Host's refusal codes the key can name in a word or two
+ * (docs/companion-app-api.md, Errors). Any other refusal is "Refused".
+ */
+const codeTitles = new Map<string, string>([
+  ["not-where-i-am", "Not in a\nchannel"],
+  ["instance-offline", "Offline"],
+  ["nothing-playing", "Nothing\nplays"],
+  ["nothing-paused", "Not\npaused"],
+  ["feature-off", "Off"],
+]);
 
 /** A refusal a key raises itself, before calling the Host. */
 export class KeyRefusal extends Error {
@@ -41,6 +42,11 @@ export function refusalFor(e: unknown): Refusal {
   if (!(e instanceof ApiError)) {
     return { reason: `Something went wrong: ${e instanceof Error ? e.message : String(e)}`, title: "Error" };
   }
+  if (e.code === "sound-cooldown") {
+    return { reason: e.message, title: e.retryAfter ? `Wait\n${e.retryAfter} s` : "Wait" };
+  }
+  const title = e.code === null ? undefined : codeTitles.get(e.code);
+  if (title) return { reason: e.message, title };
   switch (e.status) {
     case 0:
       return { reason: e.message, title: "No\nHost" };
@@ -49,12 +55,8 @@ export function refusalFor(e: unknown): Refusal {
     case 404:
       return { reason: e.message, title: "Not\nfound" };
     case 409:
-      for (const [pattern, title] of conflictTitles) {
-        if (pattern.test(e.message)) return { reason: e.message, title };
-      }
-      return { reason: e.message, title: "Refused" };
     case 429:
-      return { reason: e.message, title: e.retryAfter ? `Wait\n${e.retryAfter} s` : "Wait" };
+      return { reason: e.message, title: "Refused" };
   }
   return { reason: e.message, title: "Error" };
 }

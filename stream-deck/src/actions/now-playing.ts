@@ -24,7 +24,7 @@ export function nowPlaying(live: Live): KeyAction<TargetSettings> {
     title: (settings) => nowPlayingTitle(shownTarget(live, settings.instance)),
     watch: (settings) => watchTarget(live, settings.instance),
     async press({ settings, session }) {
-      await target(session, live, settings.instance);
+      await target(session, live, settings.instance, "read");
     },
     inspector: targetInspector,
   };

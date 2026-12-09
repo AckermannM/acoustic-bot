@@ -46,7 +46,7 @@ describe("a Play Sound key", () => {
     await deck.press(key);
 
     expect(plays()).toEqual([
-      { method: "POST", path: "/api/v1/sounds/1/play", token: host.token, body: { instance: null } },
+      { method: "POST", path: "/api/v1/sounds/1/play", query: "", token: host.token, body: { instance: null } },
     ]);
     expect(key.oks).toBe(1);
     expect(key.alerts).toBe(0);
@@ -85,14 +85,16 @@ describe("a Play Sound key", () => {
 
 describe("a refused Play Sound press", () => {
   it.each([
-    ["not in a channel with an Instance", 409, "You aren't in a channel with an Instance you may use.", undefined, "Not in a\nchannel"],
-    ["in its cooldown", 429, "Wait 2 s before playing another Sound.", 2, "Wait\n2 s"],
-    ["without the Permission", 403, "You lack the Permission sounds.play on the Instance.", undefined, "Not\nallowed"],
-    ["on an Instance that is offline", 409, "The Instance isn't connected.", undefined, "Offline"],
-    ["with the soundboard off", 409, "An Owner turned off the soundboard in Host settings.", undefined, "Off"],
-    ["with Companion Apps forced off", 409, "ACOUSTIC_BOT_COMPANION_APPS_ENABLED turns off Companion Apps on this Host.", undefined, "Off"],
-  ])("%s shows the alert, the reason briefly in the title and in the inspector", async (_, status, error, retryAfter, title) => {
-    host.refuse.set("POST /api/v1/sounds/{id}/play", { status, error, retryAfter });
+    ["not in a channel with an Instance", 409, "not-where-i-am", "You aren't in a channel with an Instance you may use.", undefined, "Not in a\nchannel"],
+    ["in its cooldown", 429, "sound-cooldown", "Wait 2 s before your next Sound.", 2, "Wait\n2 s"],
+    ["without the Permission", 403, undefined, "You lack the Permission sounds.play on the Instance.", undefined, "Not\nallowed"],
+    ["on an Instance that is offline", 409, "instance-offline", "The Instance isn't connected.", undefined, "Offline"],
+    ["with the soundboard off", 409, "feature-off", "An Owner turned off the soundboard in Host settings.", undefined, "Off"],
+    ["with Companion Apps forced off", 409, "feature-off", "ACOUSTIC_BOT_COMPANION_APPS_ENABLED turns off Companion Apps on this Host.", undefined, "Off"],
+    ["for a reason it has no code for", 409, "something-new", "The Instance isn't connected.", undefined, "Refused"],
+    ["for a reason without a code", 409, undefined, "The Instance isn't connected.", undefined, "Refused"],
+  ])("%s shows the alert, the reason briefly in the title and in the inspector", async (_, status, code, error, retryAfter, title) => {
+    host.refuse.set("POST /api/v1/sounds/{id}/play", { status, code, error, retryAfter });
     const key = await deck.addKey(playSoundAction, airhorn);
     await deck.openInspector(key);
 
@@ -109,7 +111,7 @@ describe("a refused Play Sound press", () => {
 
   it("still shows in the title and the inspector when the app has no alert", async () => {
     deck.alertsWork = false;
-    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, error: "The Instance isn't connected." });
+    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, code: "instance-offline", error: "The Instance isn't connected." });
     const key = await deck.addKey(playSoundAction, airhorn);
     await deck.openInspector(key);
 
@@ -120,7 +122,7 @@ describe("a refused Play Sound press", () => {
   });
 
   it("shows in an inspector opened after it", async () => {
-    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, error: "The Instance isn't connected." });
+    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, code: "instance-offline", error: "The Instance isn't connected." });
     const key = await deck.addKey(playSoundAction, airhorn);
     await deck.press(key);
 
@@ -130,7 +132,7 @@ describe("a refused Play Sound press", () => {
   });
 
   it("is cleared from the inspector by a press that plays", async () => {
-    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, error: "The Instance isn't connected." });
+    host.refuse.set("POST /api/v1/sounds/{id}/play", { status: 409, code: "instance-offline", error: "The Instance isn't connected." });
     const key = await deck.addKey(playSoundAction, airhorn);
     await deck.openInspector(key);
     await deck.press(key);
