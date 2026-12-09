@@ -42,6 +42,7 @@ type setup struct {
 // UI is not, as the Features card says why it can't work.
 var setups = map[feature.ID]setup{
 	feature.PasswordReset: {missing: (*api).cantEmail, card: "smtp"},
+	feature.Downloads:     {missing: (*api).cantRunYtDlp, card: "ytdlp"},
 }
 
 // forcedButUnusable finds the Feature switches forced on whose feature

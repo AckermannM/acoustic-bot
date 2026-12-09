@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/server"
+	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
 type problemBody struct {
@@ -150,5 +152,42 @@ func TestOnlyHostSettingsHoldersReadTheProblems(t *testing.T) {
 	h.grant(toUser(h.role("Admin"), bobUser))
 	if got := bob.problems(); len(got) != 1 {
 		t.Errorf("bob with edit Host settings: problems = %+v, want one", got)
+	}
+}
+
+// brokenYtDlp is a yt-dlp that doesn't run.
+type brokenYtDlp struct{}
+
+func (brokenYtDlp) Status(context.Context) (ytdlp.Status, error) {
+	return ytdlp.Status{Settings: ytdlp.Settings{Channel: ytdlp.Stable}}, nil
+}
+
+func (brokenYtDlp) Configure(context.Context, ytdlp.Settings) error { return nil }
+
+func TestDownloadingForcedOnWhileYtDlpDoesntRunIsAHostProblem(t *testing.T) {
+	const warning = `"Downloading links is forced on by ACOUSTIC_BOT_DOWNLOADS_ENABLED, but yt-dlp doesn't run." problem=downloads-forced-on`
+	h, log := newLoggedHost(t, func(o *server.Options) {
+		o.Features[feature.Downloads] = feature.ForcedOn
+		o.YtDlp = brokenYtDlp{}
+	})
+	if got := log.warnings(); len(got) != 1 || got[0] != warning {
+		t.Errorf("at startup, warned %q, want once %q", got, warning)
+	}
+	want := problemBody{
+		Kind:    "downloads-forced-on",
+		Message: "Downloading links is forced on by ACOUSTIC_BOT_DOWNLOADS_ENABLED, but yt-dlp doesn't run.",
+		Card:    "ytdlp",
+	}
+	if got := h.owner.problems(); len(got) != 1 || got[0] != want {
+		t.Errorf("problems = %+v, want [%+v]", got, want)
+	}
+	if got := log.warnings(); len(got) != 1 {
+		t.Errorf("while it lasts, warned %q, want only the first", got)
+	}
+
+	// A yt-dlp that runs is no problem.
+	h, _ = newLoggedHost(t, func(o *server.Options) { o.Features[feature.Downloads] = feature.ForcedOn })
+	if got := h.owner.problems(); len(got) != 0 {
+		t.Errorf("with yt-dlp running: problems = %+v, want none", got)
 	}
 }
