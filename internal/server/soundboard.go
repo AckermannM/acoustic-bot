@@ -23,25 +23,29 @@ var onSoundInstance = onInstance(access.PlaySound)
 
 // soundRequest names the Instance a Sound plays or stops on.
 type soundRequest struct {
-	// Instance is its ID. null is "where I am", which isn't served yet.
+	// Instance is its ID. null, or none, is "where I am".
 	Instance *int64 `json:"instance"`
 }
+
+// notWhereIAmMessage refuses a "where I am" request that finds no Instance.
+const notWhereIAmMessage = "You aren't in a channel with an Instance you may use."
 
 // soundInstance returns the Instance the request body names, once c may
 // play a Sound there, or answers. An unknown Instance is checked against
 // c's Permissions on the Host, as the guard does for a path's, so a
 // refusal doesn't tell whether it exists.
 //
-// It is the one place that picks the Instance for the soundboard: "where
-// I am" and token scopes belong here.
+// With no Instance named it is "where I am": see whereIAm.
+//
+// It is the one place that picks the Instance for the soundboard, and
+// maySound the one filter on it.
 func (a *api) soundInstance(w http.ResponseWriter, r *http.Request, c *caller) (store.Instance, bool) {
 	var req soundRequest
-	if !readJSON(w, r, &req, "Send a JSON object with instance, the Instance's ID.") {
+	if !readJSON(w, r, &req, "Send a JSON object with instance, the Instance's ID, or null for where you are.") {
 		return store.Instance{}, false
 	}
 	if req.Instance == nil {
-		writeError(w, http.StatusBadRequest, "Pick the Instance to play on.")
-		return store.Instance{}, false
+		return a.whereIAm(w, r, c)
 	}
 	in, err := a.o.Store.Instance(r.Context(), *req.Instance)
 	found := err == nil
@@ -49,11 +53,11 @@ func (a *api) soundInstance(w http.ResponseWriter, r *http.Request, c *caller) (
 		internalError(w, r, "look up Instance", err)
 		return store.Instance{}, false
 	}
-	perms := c.perms
+	allowed := onSoundInstance.allows(c.perms)
 	if found {
-		perms = c.on(in)
+		allowed = maySound(c, in)
 	}
-	if !onSoundInstance.allows(perms) {
+	if !allowed {
 		writeError(w, http.StatusForbidden, "You lack the Permission "+onSoundInstance.String()+".")
 		return store.Instance{}, false
 	}
@@ -62,6 +66,42 @@ func (a *api) soundInstance(w http.ResponseWriter, r *http.Request, c *caller) (
 		return store.Instance{}, false
 	}
 	return in, true
+}
+
+// whereIAm returns the Instance "where I am": of the connected Instances
+// in a channel with one of c's linked Voice identities, the one with the
+// lowest ID that c may play a Sound on. With none it answers 409.
+func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller) (store.Instance, bool) {
+	vis, err := a.o.Store.UserVoiceIdentities(r.Context(), c.user.ID)
+	if err != nil {
+		internalError(w, r, "list Voice identities", err)
+		return store.Instance{}, false
+	}
+	uids := make([]string, 0, len(vis))
+	for _, v := range vis {
+		uids = append(uids, v.UID)
+	}
+	for _, id := range a.o.Instances.Where(uids) {
+		in, err := a.o.Store.Instance(r.Context(), id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			internalError(w, r, "look up Instance", err)
+			return store.Instance{}, false
+		}
+		if maySound(c, in) {
+			return in, true
+		}
+	}
+	writeError(w, http.StatusConflict, notWhereIAmMessage)
+	return store.Instance{}, false
+}
+
+// maySound reports whether c may play or stop a Sound on in. It filters
+// both a picked Instance and the ones "where I am" finds.
+func maySound(c *caller, in store.Instance) bool {
+	return onSoundInstance.allows(c.on(in))
 }
 
 // playSound plays the Sound the path names on the Instance the body
