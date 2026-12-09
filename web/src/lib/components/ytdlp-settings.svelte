@@ -52,6 +52,7 @@
 </script>
 
 <SettingsCard
+  id="ytdlp"
   title="yt-dlp updates"
   saved="yt-dlp settings saved"
   {load}

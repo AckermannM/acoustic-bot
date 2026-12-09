@@ -250,6 +250,8 @@ func serve() error {
 			ImportReports: filepath.Join(cfg.DataDir, sinusbot.ReportsDir),
 			YtDlp:         ytdlpUpdater,
 			Features:      cfg.Features,
+			// Host problems that start with the Host are warned of here.
+			Log: log,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

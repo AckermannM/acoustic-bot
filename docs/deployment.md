@@ -44,7 +44,7 @@ Optional features each have a **Feature switch** that turns them off for everyon
 
 Each switch has a variable, `ACOUSTIC_BOT_<FEATURE>_ENABLED`, that forces it over the web UI. It takes only `true` or `false`, in any letter case; any other value stops the Host from starting. Unset or empty leaves the switch to the web UI. A forced switch shows locked on the Features card with its variable's name, and the choice saved in the web UI applies again once the variable is gone. The server log names each forced switch at startup.
 
-A switch only allows a feature: one that is on still needs its setup, and the Features card says what is missing.
+A switch only allows a feature: one that is on still needs its setup, and the Features card says what is missing. A switch forced on without its setup is a **Host problem**: the server log warns once when it starts (at startup, or when an Owner clears a setting it needs), and the **Health** card, first under Host settings, lists it with a link to the card that fixes it until it is fixed.
 
 | Switch | Variable | Off means |
 |---|---|---|
