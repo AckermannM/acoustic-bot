@@ -3,9 +3,13 @@
   // (PRD 3.1). Once saved they are never shown again, only replaced or
   // removed.
   import SettingsCard from "$lib/components/settings-card.svelte";
+  import YtDlpOffNote from "$lib/components/ytdlp-off-note.svelte";
+  import type { Features } from "$lib/pages";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import { getYtDlpCookies, removeYtDlpCookies, saveYtDlpCookies } from "$lib/api";
+
+  let { features }: { features: Features } = $props();
 
   let set = $state(false);
   let cookies = $state("");
@@ -27,6 +31,7 @@
     YouTube's checks.
   {/snippet}
   {#snippet intro({ loaded })}
+    <YtDlpOffNote {features} />
     <p class="rounded-md border border-destructive/50 p-3 text-sm" role="note">
       <strong>Throwaway account only, it can be banned.</strong> Never use your own Google account: acoustic-bot
       never asks for anyone's Google login. See

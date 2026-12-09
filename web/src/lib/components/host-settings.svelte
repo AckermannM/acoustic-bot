@@ -50,7 +50,7 @@
       <YtDlpSettings {session} {features} egressesOn={features.egress !== false} />
     {/key}
 
-    <YtDlpCookiesSettings />
+    <YtDlpCookiesSettings {features} />
 
     <StreamCacheSettings />
 

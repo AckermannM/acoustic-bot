@@ -301,6 +301,9 @@ export type Saved = {
   /** How many Tracks are new to the Library; how many of a playlist's items couldn't be downloaded. */
   added: number;
   failed: number;
+  /** How many of a playlist's items weren't started as downloading links was switched off meanwhile, and why ("" if none). */
+  stopped: number;
+  reason: string;
   /** The Library Playlist a playlist link became, or null for one video. */
   playlist: Playlist | null;
   tracks: Track[];
@@ -619,7 +622,10 @@ export const deletePlaylist = (id: number) => call<void>("DELETE", `/playlists/$
 
 /** Fetches the items of a Playlist's link that it doesn't hold yet and adds them to its end. */
 export const refreshPlaylist = (id: number) =>
-  call<Playlist & { added: number; failed: number }>("POST", `/playlists/${id}/refresh`);
+  call<Playlist & { added: number; failed: number; stopped: number; reason: string }>(
+    "POST",
+    `/playlists/${id}/refresh`,
+  );
 
 /** A Permission of the catalogue. */
 export type PermissionInfo = {

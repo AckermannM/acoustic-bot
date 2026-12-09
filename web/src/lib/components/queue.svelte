@@ -22,12 +22,13 @@
     type PlayingTrack,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import type { Features } from "$lib/pages";
   import { toast } from "svelte-sonner";
 
   let { instances, features, onCreateInstance }: {
     instances: Instances;
     /** Which Feature switches are on, by key. */
-    features: Record<string, boolean>;
+    features: Features;
     /** Opens the New Instance form; unset for whoever may not add one. */
     onCreateInstance?: () => void;
   } = $props();
@@ -59,9 +60,12 @@
     i.permissions.includes("links.stream") &&
     i.permissions.includes("playback.control");
 
-  // Play & save needs Download to Library and playback control.
+  // Play & save needs Download to Library and playback control, and
+  // downloading links on.
   const canSave = (i: Instance) =>
-    i.permissions.includes("links.download") && i.permissions.includes("playback.control");
+    features.downloads !== false &&
+    i.permissions.includes("links.download") &&
+    i.permissions.includes("playback.control");
 
   async function playLink(i: Instance, queue: boolean) {
     if (!link.trim()) return;
@@ -79,7 +83,9 @@
       const what = saved.playlist
         ? `the Playlist ${saved.playlist.name}`
         : saved.tracks.map((t) => (t.artist ? `${t.artist} – ${t.title}` : t.title)).join(", ");
-      const failures = saved.failed > 0 ? `; ${count(saved.failed)} couldn't be downloaded` : "";
+      const failures =
+        (saved.failed > 0 ? `; ${count(saved.failed)} couldn't be downloaded` : "") +
+        (saved.stopped > 0 ? `; ${count(saved.stopped)} weren't started. ${saved.reason}` : "");
       if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
       else toast.info(`${what} is in the Library already`);
       return saved.instance;

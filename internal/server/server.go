@@ -312,8 +312,8 @@ func (a *api) routes() []route {
 		// through an Egress needs Stream from links.
 		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl).when(feature.Streaming), a.streamLink},
 		// Play & save starts playback too.
-		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl), a.downloadLink},
-		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary), a.saveNowPlaying},
+		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.downloadLink},
+		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary).when(feature.Downloads), a.saveNowPlaying},
 		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
 		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.enqueue},
@@ -344,7 +344,7 @@ func (a *api) routes() []route {
 		{"GET /api/v1/playlists/{id}", requires(access.LibraryView), a.getPlaylist},
 		{"PATCH /api/v1/playlists/{id}", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.editPlaylist},
 		{"POST /api/v1/playlists/{id}/tracks", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.addToPlaylist},
-		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary), a.refreshPlaylist},
+		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary).when(feature.Downloads), a.refreshPlaylist},
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
 
 		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,17 +14,27 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/chat"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // downloader is a fake chat.Downloads: "https://x/mix" is a playlist of
 // three saved as Playlist 9, "https://x/old" is in the Library already,
-// "https://x/none" is refused as no Egress would take it, and any other
-// link becomes a new Track named after it.
+// "https://x/none" is refused as no Egress would take it, "https://x/off"
+// as if downloading links went off before it started, "https://x/stopped"
+// is a playlist that saved one item and didn't start two as it went off
+// meanwhile, and any other link becomes a new Track named after it.
 type downloader struct {
 	mu    sync.Mutex
 	asked []int64
 	perms []access.Set
+	// off turns the downloading links Feature switch off.
+	off atomic.Bool
+}
+
+func (d *downloader) featureOn(_ context.Context, id feature.ID) (bool, error) {
+	return id != feature.Downloads || !d.off.Load(), nil
 }
 
 func (d *downloader) Download(_ context.Context, link string, user int64, perms access.Set) (downloads.Result, error) {
@@ -35,6 +46,13 @@ func (d *downloader) Download(_ context.Context, link string, user int64, perms 
 	switch link {
 	case "https://x/none":
 		return downloads.Result{}, egress.ErrNoEgress
+	case "https://x/off":
+		return downloads.Result{}, downloads.ErrOff
+	case "https://x/stopped":
+		return downloads.Result{
+			Playlist: &store.Playlist{ID: 9, Name: "The Mix", Length: 1}, Added: 1, Stopped: 2,
+			Tracks: []store.Track{{ID: 50, Blob: blob, TrackMeta: store.TrackMeta{Title: "Item 0"}}},
+		}, nil
 	case "https://x/old":
 		return downloads.Result{Tracks: []store.Track{{ID: 41, Blob: blob, TrackMeta: store.TrackMeta{Title: "Old", Artist: "Band"}}}}, nil
 	case "https://x/mix":
@@ -75,6 +93,7 @@ func newDownloadBot(t *testing.T, perms ...access.Permission) (*bot, *player, *d
 		Player:    p,
 		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
 		Downloads: d,
+		FeatureOn: d.featureOn,
 		LinkWait:  time.Second,
 	})
 	return b, p, d
@@ -192,5 +211,53 @@ func TestARefusedDownloadSaysWhy(t *testing.T) {
 	}
 	if got := b.say(bobTS, "!yt"); !strings.Contains(got, "!yt <link>") {
 		t.Errorf("!yt alone = %q, want how to use it", got)
+	}
+}
+
+const downloadsOff = "An Owner turned off downloading links in Host settings."
+
+func TestWithDownloadingLinksOffYTRepliesWhyForOwnersToo(t *testing.T) {
+	b, p, d := newDownloadBot(t, downloadPerms...)
+	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, aliceTS.UID, now); err != nil {
+		t.Fatal(err)
+	}
+	d.off.Store(true)
+	for _, c := range []struct {
+		from voice.Speaker
+		text string
+	}{
+		{bobTS, "!yt https://x/song"},
+		{bobTS, "!qytdl https://x/song"},
+		{aliceTS, "!ytdl https://x/song"},
+		// The switch comes before the Permissions.
+		{stranger, "!yt https://x/song"},
+	} {
+		if got := b.say(c.from, c.text); got != downloadsOff {
+			t.Errorf("%s from %s = %q, want %q", c.text, c.from.Nickname, got, downloadsOff)
+		}
+	}
+	if len(d.asked) != 0 || p.playing != nil {
+		t.Errorf("asked %v, playing %+v; want nothing", d.asked, p.playing)
+	}
+	if help := b.say(bobTS, "!help"); strings.Contains(help, "!yt") {
+		t.Errorf("help = %q, want no !yt while off", help)
+	}
+	d.off.Store(false)
+	if help := b.say(bobTS, "!help"); !strings.Contains(help, "!yt") {
+		t.Errorf("help = %q, want !yt back", help)
+	}
+}
+
+func TestYTStoppedBySwitchingDownloadingOffSaysWhy(t *testing.T) {
+	b, p, _ := newDownloadBot(t, downloadPerms...)
+	got := b.say(bobTS, "!yt https://x/stopped")
+	if p.playing == nil || p.playing.ID != 50 {
+		t.Errorf("playing %+v, want the item saved", p.playing)
+	}
+	if !strings.Contains(got, "2 items weren't started: "+downloadsOff) {
+		t.Errorf("!yt = %q, want the items not started and why", got)
+	}
+	if got := b.say(bobTS, "!yt https://x/off"); got != downloadsOff {
+		t.Errorf("off before it started: !yt = %q", got)
 	}
 }

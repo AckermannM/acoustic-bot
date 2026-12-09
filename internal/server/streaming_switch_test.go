@@ -1,13 +1,11 @@
 package server_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/server"
-	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
 const streamingOff = "An Owner turned off streaming links in Host settings."
@@ -63,15 +61,6 @@ func TestAHostStartingWithStreamingOffEmptiesQueuedStreams(t *testing.T) {
 		t.Errorf("queue = %+v, want no Streams left", q)
 	}
 }
-
-// brokenYtDlp is yt-dlp updates whose yt-dlp doesn't run.
-type brokenYtDlp struct{}
-
-func (brokenYtDlp) Status(context.Context) (ytdlp.Status, error) {
-	return ytdlp.Status{Settings: ytdlp.Settings{Channel: ytdlp.Stable}}, nil
-}
-
-func (brokenYtDlp) Configure(context.Context, ytdlp.Settings) error { return nil }
 
 const streamingForcedWithoutYtDlp = `"Streaming links is forced on by ACOUSTIC_BOT_STREAMING_ENABLED, but yt-dlp doesn't run." problem=streaming-forced-on`
 

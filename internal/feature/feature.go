@@ -32,6 +32,9 @@ const (
 	// Streaming is playing links as Streams through yt-dlp. Saving the
 	// Stream that plays to the Library belongs to downloading.
 	Streaming
+	// Downloads is saving links to the Library with yt-dlp: links,
+	// playlists, the Stream that plays, and a Playlist's refresh.
+	Downloads
 
 	count
 )
@@ -69,6 +72,12 @@ var switches = [count]Switch{
 		Name:        "streaming links",
 		Description: "Links play as Streams through yt-dlp, without being added to the Library.",
 		Env:         "ACOUSTIC_BOT_STREAMING_ENABLED",
+	},
+	Downloads: {
+		Key:         "downloads",
+		Name:        "downloading links",
+		Description: "Links, playlists and the Stream that plays can be saved to the Library with yt-dlp.",
+		Env:         "ACOUSTIC_BOT_DOWNLOADS_ENABLED",
 	},
 }
 

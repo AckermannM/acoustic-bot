@@ -213,3 +213,18 @@ func passwordResetByEmail(t *testing.T, c *client) bool {
 	t.Helper()
 	return decode(t, c.do(http.MethodGet, "/api/v1/about", ""))["passwordResetByEmail"] == true
 }
+
+func TestTheWebUIIsToldWhichFeaturesAreOn(t *testing.T) {
+	h := newHost(t)
+	on := func() map[string]any {
+		f, _ := decode(t, h.owner.do(http.MethodGet, "/api/v1/about", ""))["features"].(map[string]any)
+		return f
+	}
+	if got := on(); got["downloads"] != true || got["password-reset"] != true {
+		t.Errorf("fresh Host: features = %v, want all on", got)
+	}
+	h.owner.setFeature("downloads", false)
+	if got := on(); got["downloads"] != false || got["password-reset"] != true {
+		t.Errorf("downloading off: features = %v", got)
+	}
+}

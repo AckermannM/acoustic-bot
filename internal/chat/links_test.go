@@ -94,7 +94,7 @@ func newLinkBot(t *testing.T, perms ...access.Permission) (*bot, *player, *linke
 		Links:     l,
 		Later:     lt.send,
 		LinkWait:  time.Second,
-		Features:  feature.New(b.db, feature.Overrides{}),
+		FeatureOn: feature.New(b.db, feature.Overrides{}).On,
 	})
 	return b, p, l, lt
 }

@@ -38,9 +38,9 @@ func (r *Router) links() []Command {
 	switches := []feature.ID{feature.Streaming}
 	return []Command{
 		{Name: "ytstream", Args: "<link>", Summary: "play a link now as a Stream, without adding it to the Library; a playlist's items are queued next",
-			NeedsAll: needs, Features: switches, Run: func(c Call) string { return r.streamLink(c, true) }},
+			NeedsAll: needs, When: switches, Run: func(c Call) string { return r.streamLink(c, true) }},
 		{Name: "qytstream", Args: "<link>", Summary: "add a link, or a playlist's items, to the Queue as Streams",
-			NeedsAll: needs, Features: switches, Run: func(c Call) string { return r.streamLink(c, false) }},
+			NeedsAll: needs, When: switches, Run: func(c Call) string { return r.streamLink(c, false) }},
 	}
 }
 
