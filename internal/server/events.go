@@ -27,6 +27,9 @@ const eventWriteTimeout = 10 * time.Second
 //   - "library": the contents of these folders changed, null for the top
 //     of the Library; sent only to Users who may view the Library. It
 //     carries no Library data: clients showing one of them fetch it again.
+//   - "sounds": a Sound was added, edited or deleted; sent only to Users
+//     who may list Sounds, while the soundboard is on. It carries no
+//     Sounds: clients showing them fetch GET /api/v1/sounds again.
 //
 // Instances are shown as GET /api/v1/instances/{id} shows them, with what
 // the User may do on each. instances is omitzero, not omitempty, so that
@@ -91,6 +94,15 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 		// change heard after one never overtakes it.
 		if folders := library.Changed(); len(folders) > 0 && c.perms.Has(access.LibraryView) {
 			if send(ctx, conn, libraryEvent(folders)) != nil {
+				return
+			}
+		}
+		if library.SoundsChanged() {
+			hear, err := a.mayHearOfSounds(ctx, c)
+			if err != nil {
+				slog.ErrorContext(ctx, "events: may list Sounds", "err", err)
+			}
+			if hear && send(ctx, conn, event{Type: "sounds"}) != nil {
 				return
 			}
 		}

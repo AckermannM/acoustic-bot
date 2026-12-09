@@ -362,7 +362,12 @@ export type LiveEvent =
    * Library. It carries no Library data: whoever shows one of them fetches
    * it again. Only Users who may view the Library get it.
    */
-  | { type: "library"; folders: (number | null)[] };
+  | { type: "library"; folders: (number | null)[] }
+  /**
+   * A Sound was added, edited or deleted. It carries no Sounds: whoever
+   * shows them fetches them again. Only Users who may list Sounds get it.
+   */
+  | { type: "sounds" };
 
 /**
  * Listens to the Host's live events over the /api/v1/events WebSocket,
@@ -417,6 +422,21 @@ export type Track = {
 
 /** Every Track. */
 export const listTracks = () => call<Track[]>("GET", "/tracks");
+
+/** A Sound: a short clip for the soundboard, metadata only, never its audio. */
+export type Sound = {
+  id: number;
+  name: string;
+  durationMs: number;
+  /** Its own volume in percent, null for the default. */
+  volume: number | null;
+  /** Who added it, null once that User is gone. */
+  addedBy: { id: number; username: string } | null;
+  createdAt: string;
+};
+
+/** Every Sound, by name. */
+export const listSounds = () => call<Sound[]>("GET", "/sounds");
 
 /**
  * What uploading one file did: the Track it added, or with duplicate the

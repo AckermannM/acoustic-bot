@@ -102,7 +102,11 @@
 
   // The Permissions of a feature switched off aren't offered; a Role
   // keeps them for when it is back on.
-  const featureOf: Record<string, FeatureKey> = { "egress.pair": "egress" };
+  const featureOf: Record<string, FeatureKey> = {
+    "egress.pair": "egress",
+    "sounds.play": "soundboard",
+    "sounds.manage": "soundboard",
+  };
   const offered = (p: string) => !(p in featureOf) || isOn(features, featureOf[p]);
 
   let catalogue = $state<PermissionInfo[]>([]);

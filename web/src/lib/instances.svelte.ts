@@ -5,6 +5,7 @@
 // one.
 import { listInstances, watchEvents, type Instance, type InstanceState } from "$lib/api";
 import { libraryChanged } from "$lib/library-events";
+import { soundsChanged } from "$lib/sound-events";
 
 /** The colour of the dot that shows an Instance's state. */
 export const stateDot: Record<InstanceState, string> = {
@@ -55,6 +56,9 @@ export class Instances {
     return find(this.#named()) ?? find(this.#remembered) ?? this.list?.[0] ?? null;
   });
 
+  /** The Permissions the User holds on at least one Instance, some more than once. */
+  permissions = $derived((this.list ?? []).flatMap((i) => i.permissions));
+
   select(id: number) {
     this.#remembered = id;
     try {
@@ -83,15 +87,18 @@ export class Instances {
       (l) => (this.list = l),
       (e) => (this.error = e instanceof Error ? e.message : String(e)),
     );
-    // Every connection but the first may follow Library changes missed
-    // while it was down.
+    // Every connection but the first may follow Library and Sound changes
+    // missed while it was down.
     let connected = false;
     const stop = watchEvents(
       (e) => {
         switch (e.type) {
           case "instances":
             this.list = e.instances;
-            if (connected) libraryChanged("all");
+            if (connected) {
+              libraryChanged("all");
+              soundsChanged();
+            }
             connected = true;
             break;
           case "instance":
@@ -102,6 +109,9 @@ export class Instances {
             break;
           case "library":
             libraryChanged(e.folders);
+            break;
+          case "sounds":
+            soundsChanged();
             break;
           // Events a newer Host sends are left alone.
         }

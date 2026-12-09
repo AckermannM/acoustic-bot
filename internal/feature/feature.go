@@ -40,6 +40,10 @@ const (
 	// Downloads is saving links to the Library with yt-dlp: links,
 	// playlists, the Stream that plays, and a Playlist's refresh.
 	Downloads
+	// Soundboard is playing and managing Sounds. Off, Sounds and their
+	// blobs are kept, and the SinusBot importer still imports SFX Tracks
+	// as Sounds.
+	Soundboard
 
 	count
 )
@@ -83,6 +87,12 @@ var switches = [count]Switch{
 		Name:        "downloading links",
 		Description: "Links, playlists and the Stream that plays can be saved to the Library with yt-dlp.",
 		Env:         "ACOUSTIC_BOT_DOWNLOADS_ENABLED",
+	},
+	Soundboard: {
+		Key:         "soundboard",
+		Name:        "the soundboard",
+		Description: "Users may play short Sounds over the music, and Curators may upload them. Off, Sounds are kept.",
+		Env:         "ACOUSTIC_BOT_SOUNDBOARD_ENABLED",
 	},
 }
 

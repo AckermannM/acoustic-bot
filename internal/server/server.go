@@ -87,6 +87,9 @@ type Store interface {
 	SetInstanceShuffle(ctx context.Context, id int64, on bool) error
 	DeleteInstance(ctx context.Context, id int64) error
 
+	// Sounds returns every Sound, by name.
+	Sounds(ctx context.Context) ([]store.Sound, error)
+
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
@@ -349,6 +352,8 @@ func (a *api) routes() []route {
 		{"POST /api/v1/playlists/{id}/tracks", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.addToPlaylist},
 		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary).when(feature.Downloads), a.refreshPlaylist},
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
+
+		{"GET /api/v1/sounds", listSoundsNeed, a.listSounds},
 
 		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},

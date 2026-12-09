@@ -39,7 +39,7 @@
     ["Music", "Administration"]
       .map((section) => ({
         section,
-        items: pages.filter((p) => p.section === section && mayOpen(p, session, about?.features)),
+        items: pages.filter((p) => p.section === section && mayOpen(p, session, about?.features, instances.permissions)),
       }))
       .filter((s) => s.items.length > 0),
   );

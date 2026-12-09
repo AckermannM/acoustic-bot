@@ -1,5 +1,6 @@
 // The pages of the web UI, as the sidebar lists them and the breadcrumbs
 // name them.
+import AudioLinesIcon from "@lucide/svelte/icons/audio-lines";
 import DiscIcon from "@lucide/svelte/icons/disc-3";
 import FileInputIcon from "@lucide/svelte/icons/file-input";
 import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
@@ -20,6 +21,7 @@ export type Page =
   | "queue"
   | "library"
   | "playlists"
+  | "sounds"
   | "users"
   | "roles"
   | "activity"
@@ -36,8 +38,10 @@ export type PageInfo = {
   /** The section it belongs to, the first breadcrumb. */
   section: string;
   icon: typeof DiscIcon;
-  /** The Host-wide Permission it needs, if any. */
-  needs?: string;
+  /** The Host-wide Permission it needs, if any; of several, any one. */
+  needs?: string | string[];
+  /** Whether needs also counts when held on any one Instance only. */
+  orOnAnInstance?: boolean;
   /** Whether only an Owner may open it, whatever their Grants. */
   ownerOnly?: boolean;
   /** The Feature switch it belongs to, if any: while off, no one may open it. */
@@ -49,6 +53,15 @@ export const pages: PageInfo[] = [
   { page: "queue", title: "Queue", section: "Music", icon: ListOrderedIcon },
   { page: "library", title: "Library", section: "Music", icon: LibraryIcon, needs: "library.view" },
   { page: "playlists", title: "Playlists", section: "Music", icon: ListMusicIcon, needs: "library.view" },
+  {
+    page: "sounds",
+    title: "Sounds",
+    section: "Music",
+    icon: AudioLinesIcon,
+    needs: ["sounds.play", "sounds.manage"],
+    orOnAnInstance: true,
+    feature: "soundboard",
+  },
   { page: "users", title: "Users", section: "Administration", icon: UsersIcon, needs: "users.manage" },
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
   { page: "activity", title: "Activity log", section: "Administration", icon: ScrollTextIcon, needs: "users.manage" },
@@ -63,15 +76,25 @@ export const pages: PageInfo[] = [
 /** The pages under the User's own menu. */
 export const profilePages = pages.filter((p) => p.section === "Profile");
 
-/** Whether someone signed in may open a page, with the Feature switches as features says. */
+/**
+ * Whether someone signed in may open a page, with the Feature switches as
+ * features says. onInstances are the Permissions they hold on at least one
+ * Instance, which count for pages that say so.
+ */
 export const mayOpen = (
   p: PageInfo,
   s: { user: { owner: boolean }; permissions: string[] },
   features: Features = {},
-) =>
-  (!p.feature || isOn(features, p.feature)) &&
-  (!p.ownerOnly || s.user.owner) &&
-  (!p.needs || s.permissions.includes(p.needs));
+  onInstances: string[] = [],
+) => {
+  const needs = p.needs === undefined ? [] : [p.needs].flat();
+  const held = p.orOnAnInstance ? [...s.permissions, ...onInstances] : s.permissions;
+  return (
+    (!p.feature || isOn(features, p.feature)) &&
+    (!p.ownerOnly || s.user.owner) &&
+    (needs.length === 0 || needs.some((n) => held.includes(n)))
+  );
+};
 
 export const pageInfo = (p: Page) => pages.find((x) => x.page === p) ?? pages[0];
 

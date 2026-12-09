@@ -6,7 +6,7 @@
 // Paths: / (the remembered Instance) and /instances/{id}; /library and
 // /library/folders/{id}, with ?q= for a search and ?sort=<column> plus
 // desc for a sort other than A–Z by name; /playlists and
-// /playlists/{id} for an open Playlist; /queue; /users, /roles, /activity,
+// /playlists/{id} for an open Playlist; /queue; /sounds; /users, /roles, /activity,
 // /settings, /egresses, /import (the last SinusBot import's report),
 // /account, /voice and /about. ?instance= names the picked Instance
 // anywhere but on the Instance page, whose path names it. Dialogs, the
@@ -27,7 +27,18 @@ export type View =
   /** playlist is the open Playlist, if any. */
   | { page: "playlists"; playlist: number | null }
   | {
-      page: "queue" | "users" | "roles" | "activity" | "settings" | "egresses" | "import" | "account" | "voice" | "about";
+      page:
+        | "queue"
+        | "sounds"
+        | "users"
+        | "roles"
+        | "activity"
+        | "settings"
+        | "egresses"
+        | "import"
+        | "account"
+        | "voice"
+        | "about";
     }
   /** A path the web UI doesn't know, kept as it was. */
   | { page: "notFound"; path: string };
@@ -48,6 +59,7 @@ export type Change = "visit" | "type" | "pick" | "redirect" | "sort";
 
 const simplePages = [
   "queue",
+  "sounds",
   "users",
   "roles",
   "activity",

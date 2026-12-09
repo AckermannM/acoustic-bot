@@ -4,7 +4,7 @@
 
 /** The Feature switches, by the key the API names them. */
 export type FeatureKey =
-  "password-reset" | "egress" | "streaming" | "downloads";
+  "password-reset" | "egress" | "streaming" | "downloads" | "soundboard";
 
 /** A Feature switch as /about tells of it. */
 export type SwitchState = {

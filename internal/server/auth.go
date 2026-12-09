@@ -39,6 +39,9 @@ type need struct {
 	// onInstance checks perms on the Instance named by the path's {id},
 	// so Grants for that Instance count.
 	onInstance bool
+	// anyInstance also counts perms held on any one Instance, through an
+	// Instance-scoped Grant, as well as on the Host.
+	anyInstance bool
 	// all asks for every one of perms, not any.
 	all bool
 	// owner asks for an Owner, whatever their Grants.
@@ -82,6 +85,12 @@ func onInstanceAll(ps ...access.Permission) need {
 	return need{signedIn: true, perms: ps, onInstance: true, all: true}
 }
 
+// anywhere asks for a session whose User holds any of ps on the Host or
+// on any one Instance.
+func anywhere(ps ...access.Permission) need {
+	return need{signedIn: true, perms: ps, anyInstance: true}
+}
+
 // allows reports whether perms meet n's Permissions.
 func (n need) allows(perms access.Set) bool {
 	if len(n.perms) == 0 {
@@ -113,8 +122,11 @@ func (n need) String() string {
 			sep = " and "
 		}
 		s := strings.Join(names, sep)
-		if n.onInstance {
+		switch {
+		case n.onInstance:
 			s += " on the Instance"
+		case n.anyInstance:
+			s += " on the Host or any Instance"
 		}
 		return s
 	case n.signedIn:
@@ -206,12 +218,32 @@ func (a *api) guard(rt route) http.Handler {
 				return
 			}
 		}
-		if !rt.need.allows(perms) {
+		allowed := rt.need.allows(perms)
+		if rt.need.anyInstance {
+			if allowed, err = a.allowedAnywhere(r.Context(), rt.need, c); err != nil {
+				internalError(w, r, "list Instances", err)
+				return
+			}
+		}
+		if !allowed {
 			writeError(w, http.StatusForbidden, "You lack the Permission "+rt.need.String()+".")
 			return
 		}
 		rt.h(w, r, c)
 	})
+}
+
+// allowedAnywhere reports whether c meets n's Permissions on the Host or,
+// for a need that counts them, on one of the Host's Instances.
+func (a *api) allowedAnywhere(ctx context.Context, n need, c *caller) (bool, error) {
+	if allowed := n.allows(c.perms); allowed || !n.anyInstance {
+		return allowed, nil
+	}
+	all, err := a.o.Store.Instances(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(all, func(in store.Instance) bool { return n.allows(c.on(in)) }), nil
 }
 
 // caller returns the User whose session cookie r carries, or
