@@ -1152,6 +1152,10 @@ type run struct {
 	followTried string
 	// here is the channel the Session was last seen in, "" until it is.
 	here string
+	// present are the UIDs of the clients last seen in that channel,
+	// sorted. Watchers hear when they change: that changes who may play
+	// a Sound there.
+	present []string
 	// asked is the last move the Instance was asked for, with the
 	// channel's password.
 	asked askedMove

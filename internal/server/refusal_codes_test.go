@@ -80,6 +80,7 @@ func TestASwitchedOffFeatureIsRefusedWithItsCodeAndKey(t *testing.T) {
 func TestTheSoundCooldownIsRefusedWithItsCode(t *testing.T) {
 	h := newSoundHost(t)
 	in := h.connected(inMusicJSON)
+	h.joinAs(h.owner, in)
 
 	if code := playSound(h.owner, h.rimshot, in.ID); code != http.StatusOK {
 		t.Fatalf("first play: status = %d, want 200", code)

@@ -16,6 +16,7 @@ export type Refusal = {
  */
 const codeTitles = new Map<string, string>([
   ["not-where-i-am", "Not in a\nchannel"],
+  ["not-in-that-channel", "Not in\nits\nchannel"],
   ["instance-offline", "Offline"],
   ["nothing-playing", "Nothing\nplays"],
   ["nothing-paused", "Not\npaused"],

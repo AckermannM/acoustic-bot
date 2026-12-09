@@ -94,7 +94,7 @@ The assignment of a **Role** to a **User**, a TeamSpeak server group or the **Gu
 _Avoid_: Binding, assignment
 
 **Voice identity**:
-A **User**'s identity on a **Voice platform** (e.g. a TeamSpeak UID) linked to their **User**, so the bot recognises them in voice-server chat.
+A **User**'s identity on a **Voice platform** (e.g. a TeamSpeak UID) linked to their **User**, so the bot recognises them in voice-server chat and knows which channel they are in: a **Sound** plays only on an **Instance** whose channel holds one of them.
 _Avoid_: UID binding, account link
 
 **Guest**:

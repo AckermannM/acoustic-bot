@@ -3,7 +3,8 @@
   // their length, own volume and who added them. Kept current through the
   // Host's live events. With play a Sound on the Instance picked in the
   // sidebar, each plays there. With manage Sounds, Users upload, rename, set
-  // the volume of and delete them.
+  // the volume of and delete them. A Sound plays only where the User is:
+  // Play waits, with a hint, until they are in the Instance's channel.
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlayIcon from "@lucide/svelte/icons/play";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
@@ -14,6 +15,7 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import type { Instances } from "$lib/instances.svelte";
   import { secondsLeft } from "$lib/retry-after";
+  import { whyNoSoundHere } from "$lib/sound-play";
   import { onSoundsChange } from "$lib/sound-events";
   import { formatTime } from "$lib/utils";
 
@@ -33,6 +35,9 @@
 
   // The Instance a Play button plays on, if the User may play a Sound there.
   const target = $derived(instances.selected?.permissions.includes("sounds.play") ? instances.selected : null);
+  // Why Play is off on the target now, or null; it changes live as the
+  // User joins or leaves its channel.
+  const blocked = $derived(target ? whyNoSoundHere(target) : null);
 
   // Why the last Play failed, apart from list errors. A cooldown refusal
   // counts down to when the next Sound may start, then goes.
@@ -51,7 +56,7 @@
   });
 
   async function play(s: Sound) {
-    if (!target) return;
+    if (!target || blocked) return;
     playError = null;
     cooldownUntil = null;
     try {
@@ -108,7 +113,9 @@
     {#if target}
       <!-- Play's own answers, apart from the list's errors above. -->
       <div aria-live="polite">
-        {#if cooldownLeft > 0}
+        {#if blocked}
+          <p class="text-sm text-muted-foreground">{blocked}</p>
+        {:else if cooldownLeft > 0}
           <p class="text-sm text-muted-foreground">Wait {cooldownLeft} s before your next Sound.</p>
         {:else if playError}
           <p class="text-sm text-destructive" role="alert">{playError}</p>
@@ -136,8 +143,8 @@
                     size="icon-sm"
                     variant="ghost"
                     aria-label={`Play ${s.name} on ${target.name}`}
-                    title={target.status.state === "disconnected" ? `${target.name} isn't connected` : `Play on ${target.name}`}
-                    disabled={target.status.state === "disconnected"}
+                    title={blocked ?? `Play on ${target.name}`}
+                    disabled={blocked !== null}
                     onclick={() => play(s)}
                   >
                     <PlayIcon />

@@ -66,9 +66,17 @@ func (a *api) soundInstance(w http.ResponseWriter, r *http.Request, c *caller) (
 	return in, true
 }
 
+// notHereMessage refuses a Sound played on an Instance whose channel
+// holds none of the User's linked Voice identities.
+const notHereMessage = "You must be in that Instance's channel to play a Sound there."
+
 // playSound plays the Sound the path names on the Instance the body
 // names, in place of any Sound that plays there. It answers with the
 // Instance.
+//
+// A Sound plays only where the User is: on an Instance whose channel
+// holds one of their linked Voice identities. Nobody skips that, Owners
+// included, so that nobody blasts a channel they aren't in.
 func (a *api) playSound(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.soundInstance(w, r, c)
 	if !ok {
@@ -76,6 +84,15 @@ func (a *api) playSound(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	s, ok := a.soundFromPath(w, r)
 	if !ok {
+		return
+	}
+	if !a.isHere(c, in.ID) {
+		// An Instance in no channel has nobody there: say why.
+		if a.o.Instances.Status(in.ID).State != instance.Connected {
+			a.answerControl(w, r, c, in, "play Sound", instance.ErrNotConnected)
+			return
+		}
+		writeRefusal(w, http.StatusConflict, codeNotInThatChannel, notHereMessage)
 		return
 	}
 	path, err := a.o.Blobs.Path(s.Blob)

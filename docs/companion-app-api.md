@@ -89,12 +89,14 @@ curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/sounds"
 
 Play a Sound (`sounds:play`). `instance` is the Instance's ID, or `null` for "where I am": the Instance in the TeamSpeak channel of one of your linked Voice identities. Instances the token may not use are skipped. The answer is the Instance it played on.
 
+A Sound plays only where you are: on an Instance whose channel holds one of your linked Voice identities. That holds for a named Instance too, and for everyone, Owners included. Naming an Instance whose channel you aren't in is refused with `409` and the code `not-in-that-channel`; nothing plays and the cooldown doesn't start. Without a linked Voice identity, no Sound plays. Each Instance's `youAreHere` says whether you are in its channel.
+
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"instance":null}' "$HOST/api/v1/sounds/3/play"
 ```
 
-Stop the Sound that plays, whoever started it (`sounds:play`):
+Stop the Sound that plays, whoever started it (`sounds:play`). Stopping works from anywhere:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -156,7 +158,7 @@ The app sends nothing. The Host sends JSON text messages, each with a `type`:
 | `type` | Scope | Carries |
 |--------|-------|---------|
 | `instances` | (always, first) | `instances`: every Instance the app may use, as `GET /api/v1/instances` lists them. Without `playback:read`, `[]`. |
-| `instance` | `playback:read` | `instance`: one Instance that changed or is new, as `GET /api/v1/instances/{id}` shows it: what it plays (`status.playing`, `status.sound`), its Queue (`status.queue`), paused, position, volume. |
+| `instance` | `playback:read` | `instance`: one Instance that changed or is new, as `GET /api/v1/instances/{id}` shows it: what it plays (`status.playing`, `status.sound`), its Queue (`status.queue`), paused, position, volume, and whether you are in its channel (`youAreHere`), which changes as you join or leave it and as you link or unlink a Voice identity. |
 | `instanceRemoved` | `playback:read` | `id`: an Instance the app was told of was deleted. |
 | `sounds` | `sounds:read` | Nothing else: a Sound was added, renamed or deleted. Fetch `GET /api/v1/sounds` again. |
 
@@ -197,6 +199,7 @@ While an Owner has Companion Apps switched off (or `ACOUSTIC_BOT_COMPANION_APPS_
 | `code` | Status | Means |
 |--------|--------|-------|
 | `not-where-i-am` | `409` | "Where I am" found no Instance: none of your linked Voice identities is in a channel with a connected Instance the token may use (for that purpose). |
+| `not-in-that-channel` | `409` | A Sound was played on a named Instance whose channel holds none of your linked Voice identities. A Sound plays only where you are. |
 | `instance-offline` | `409` | The Instance isn't connected. |
 | `nothing-playing` | `409` | Nothing plays, so there is nothing to pause or seek in. |
 | `nothing-paused` | `409` | Nothing is paused to resume. |

@@ -181,6 +181,11 @@ export type Instance = {
   };
   /** What the signed-in User may do on this Instance. */
   permissions: string[];
+  /**
+   * Whether one of the User's linked Voice identities is in the
+   * Instance's channel: a Sound plays only there.
+   */
+  youAreHere: boolean;
 };
 
 export type RepeatMode = "off" | "one" | "playlist";

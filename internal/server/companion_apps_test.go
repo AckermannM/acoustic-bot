@@ -44,6 +44,7 @@ func (h *host) app(token string) *client {
 func TestATokenDoesWhatItsScopesAdmit(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	base := fmt.Sprintf("/api/v1/instances/%d", lounge.ID)
 
 	board := h.app(h.owner.personalToken("Soundboard", []string{"sounds:play"}).Token)
@@ -139,6 +140,7 @@ func TestAGrantLimitedToAnInstanceWorksThereOnly(t *testing.T) {
 	h := newSoundHost(t)
 	a := h.connected(loungeJSON)
 	b := h.connected(`{"name":"Other","nickname":"Other Bot","serverAddress":"ts2.example.org"}`)
+	h.joinAs(h.owner, a)
 	app := h.app(h.owner.personalToken("Lounge deck", []string{"sounds:play", "playback:read", "playback:control"}, a.ID).Token)
 
 	if code := playSound(app, h.rimshot, a.ID); code != http.StatusOK {

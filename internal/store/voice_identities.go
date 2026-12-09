@@ -76,34 +76,47 @@ func (s *Store) RedeemLinkCode(ctx context.Context, code, uid string, now time.T
 	if len(code) != linkCodeLen || uid == "" {
 		return User{}, ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var u User
+	// changed are the Users who gained or lost uid: none if it was the
+	// User's already.
+	var changed []int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var userID int64
+		err := tx.QueryRowContext(ctx, `
+			DELETE FROM link_codes WHERE code_hash = ? AND expires_at > ? RETURNING user_id`,
+			linkCodeHash(code), now.Unix()).Scan(&userID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var previous int64
+		err = tx.QueryRowContext(ctx, `SELECT user_id FROM voice_identities WHERE uid = ?`, uid).Scan(&previous)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			changed = []int64{userID}
+		case err != nil:
+			return err
+		case previous != userID:
+			changed = []int64{userID, previous}
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO voice_identities (user_id, uid, created_at) VALUES (?, ?, ?)
+			ON CONFLICT (uid) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at
+			WHERE user_id <> excluded.user_id`,
+			userID, uid, now.Unix()); err != nil {
+			return err
+		}
+		u, err = scanUser(tx.QueryRowContext(ctx, `
+			SELECT id, username, password_hash, owner, created_at FROM users WHERE id = ?`, userID))
+		return err
+	})
 	if err != nil {
 		return User{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	var userID int64
-	err = tx.QueryRowContext(ctx, `
-		DELETE FROM link_codes WHERE code_hash = ? AND expires_at > ? RETURNING user_id`,
-		linkCodeHash(code), now.Unix()).Scan(&userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, ErrNotFound
-	}
-	if err != nil {
-		return User{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO voice_identities (user_id, uid, created_at) VALUES (?, ?, ?)
-		ON CONFLICT (uid) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at
-		WHERE user_id <> excluded.user_id`,
-		userID, uid, now.Unix()); err != nil {
-		return User{}, err
-	}
-	u, err := scanUser(tx.QueryRowContext(ctx, `
-		SELECT id, username, password_hash, owner, created_at FROM users WHERE id = ?`, userID))
-	if err != nil {
-		return User{}, err
-	}
-	return u, tx.Commit()
+	s.voiceIdentitiesChanged(changed...)
+	return u, nil
 }
 
 // normaliseLinkCode upper-cases code and drops what people type between
@@ -139,13 +152,18 @@ func (s *Store) LinkVoiceIdentity(ctx context.Context, userID int64, uid string,
 	if err != nil {
 		return VoiceIdentity{}, fkErr(err)
 	}
+	s.voiceIdentitiesChanged(userID)
 	return s.voiceIdentity(ctx, uid)
 }
 
 // UnlinkVoiceIdentity removes the User's Voice identity with that ID, or
 // returns ErrNotFound if the User has none such.
 func (s *Store) UnlinkVoiceIdentity(ctx context.Context, userID, id int64) error {
-	return deleteOne(ctx, s.db, `DELETE FROM voice_identities WHERE id = ? AND user_id = ?`, id, userID)
+	err := deleteOne(ctx, s.db, `DELETE FROM voice_identities WHERE id = ? AND user_id = ?`, id, userID)
+	if err == nil {
+		s.voiceIdentitiesChanged(userID)
+	}
+	return err
 }
 
 // UserByVoiceIdentity returns the User uid is linked to.

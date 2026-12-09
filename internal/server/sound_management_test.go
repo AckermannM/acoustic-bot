@@ -232,6 +232,7 @@ func TestTheMaximumSoundLengthIsValidatedAndBindsOnlyNewUploads(t *testing.T) {
 func TestASoundLongerThanALoweredMaximumStillPlays(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	_, up, body := h.owner.uploadSounds(upload{"Speech.ogg", "length:10s speech"})
 	if len(up.Added) != 1 {
 		t.Fatalf("upload: body %s; want the Speech added", body)
@@ -251,6 +252,7 @@ func TestASoundLongerThanALoweredMaximumStillPlays(t *testing.T) {
 func TestADeletedSoundThatIsPlayingPlaysOut(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	playSound(h.owner, h.rimshot, lounge.ID)
 	h.waitSound(lounge.ID, "Rimshot")
 

@@ -32,6 +32,7 @@ func (c *testClock) add(d time.Duration) {
 func TestASecondSoundWithinTheCooldownIsRefusedWithTheWait(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 
 	if code := playSound(h.owner, h.rimshot, lounge.ID); code != http.StatusOK {
 		t.Fatalf("first play: status = %d, want 200", code)
@@ -62,7 +63,9 @@ func TestASecondSoundWithinTheCooldownIsRefusedWithTheWait(t *testing.T) {
 func TestTheCooldownSpansInstances(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	other := h.connected(`{"name":"Other","nickname":"Other Bot","serverAddress":"ts2.example.org"}`)
+	h.joinAs(h.owner, other)
 
 	if code := playSound(h.owner, h.rimshot, lounge.ID); code != http.StatusOK {
 		t.Fatalf("play on the Lounge: status = %d, want 200", code)
@@ -78,8 +81,10 @@ func TestTheCooldownSpansInstances(t *testing.T) {
 func TestOneUsersCooldownNeverBlocksAnothers(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	pat, pu := h.addUser("pat")
 	h.grant(toUser(h.role("Listener"), pu))
+	h.joinAs(pat, lounge)
 
 	if code := playSound(h.owner, h.rimshot, lounge.ID); code != http.StatusOK {
 		t.Fatalf("the Owner's play: status = %d, want 200", code)
@@ -95,6 +100,7 @@ func TestOneUsersCooldownNeverBlocksAnothers(t *testing.T) {
 func TestStopIsNeverRefusedByTheCooldown(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 
 	playSound(h.owner, h.rimshot, lounge.ID)
 	h.waitSound(lounge.ID, "Rimshot")
@@ -116,6 +122,7 @@ func TestAPlayThatFailsStartsNoCooldown(t *testing.T) {
 	}
 	h.mustDo(http.MethodPost, fmt.Sprintf("/api/v1/instances/%d/connect", idle.ID), "")
 	h.waitFor(idle.ID, "connected")
+	h.joinAs(h.owner, idle)
 	if code := playSound(h.owner, h.rimshot, idle.ID); code != http.StatusOK {
 		t.Errorf("play once connected: status = %d, want 200", code)
 	}
@@ -124,6 +131,7 @@ func TestAPlayThatFailsStartsNoCooldown(t *testing.T) {
 func TestAChangedCooldownAppliesToTheNextPlay(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 
 	res := h.owner.do(http.MethodGet, "/api/v1/settings/soundboard", "")
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"cooldownSeconds":3`) {
@@ -158,6 +166,7 @@ func TestAChangedCooldownAppliesToTheNextPlay(t *testing.T) {
 func TestACompanionAppsPlayCountsTowardItsUsersCooldown(t *testing.T) {
 	h := newSoundHost(t)
 	lounge := h.connected(loungeJSON)
+	h.joinAs(h.owner, lounge)
 	deck := h.app(h.owner.personalToken("Deck", []string{"sounds:play"}).Token)
 
 	if code := playSound(deck, h.rimshot, lounge.ID); code != http.StatusOK {

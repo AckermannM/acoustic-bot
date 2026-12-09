@@ -3,7 +3,7 @@ package instance
 import "sync"
 
 // Watcher hears which Instances changed: their connection, what they play,
-// their Queue or their volume. Changes come together until they are
+// their Queue, their volume or the Voice identities in their channel. Changes come together until they are
 // collected, so a slow Watcher never holds anything up.
 type Watcher struct {
 	m *Manager
