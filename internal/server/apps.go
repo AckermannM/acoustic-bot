@@ -39,10 +39,7 @@ type appInfo struct {
 }
 
 func newAppInfo(g store.AppGrant) appInfo {
-	info := appInfo{ID: g.ID, Name: g.Name, Kind: g.Kind, Scopes: g.Scopes, Instances: g.Instances, CreatedAt: g.CreatedAt}
-	if g.AllInstances {
-		info.Instances = nil
-	}
+	info := appInfo{ID: g.ID, Name: g.Name, Kind: g.Kind, Scopes: g.Scopes, Instances: g.Instances.IDs(), CreatedAt: g.CreatedAt}
 	if !g.LastUsed.IsZero() {
 		info.LastUsedAt = &g.LastUsed
 	}
@@ -95,7 +92,7 @@ func readAppGrant(w http.ResponseWriter, r *http.Request, c *caller, kind store.
 	if !validScopes(w, req.Scopes) {
 		return store.AppGrant{}, false
 	}
-	return store.AppGrant{User: c.user.ID, Name: name, Kind: kind, Scopes: access.OrderedScopes(req.Scopes), Instances: req.Instances}, true
+	return store.AppGrant{User: c.user.ID, Name: name, Kind: kind, Scopes: access.OrderedScopes(req.Scopes), Instances: store.InstancesOrAll(req.Instances)}, true
 }
 
 // createPersonalToken authorises a personal token for the caller and

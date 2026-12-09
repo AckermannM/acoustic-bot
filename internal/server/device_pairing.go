@@ -407,7 +407,7 @@ func (a *api) approvePairing(w http.ResponseWriter, r *http.Request, c *caller) 
 	}
 	g, token, ok := a.createApp(w, r, c, store.AppGrant{
 		User: c.user.ID, Name: p.name, Kind: store.AppPaired,
-		Scopes: access.OrderedScopes(req.Scopes), Instances: req.Instances,
+		Scopes: access.OrderedScopes(req.Scopes), Instances: store.InstancesOrAll(req.Instances),
 	})
 	if ok {
 		writeJSON(w, http.StatusCreated, newAppInfo(g))

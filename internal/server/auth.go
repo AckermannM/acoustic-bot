@@ -66,11 +66,6 @@ func (n need) withScope(ss ...access.Scope) need {
 	return n
 }
 
-// admitsApp reports whether g holds one of the Scopes n admits apps by.
-func (n need) admitsApp(g *store.AppGrant) bool {
-	return slices.ContainsFunc(n.scopes, g.HasScope)
-}
-
 // when returns n that also needs the feature id on.
 func (n need) when(id feature.ID) need {
 	n.features = append(slices.Clip(n.features), id)
@@ -179,13 +174,13 @@ func (c *caller) principal() access.Principal {
 // it does.
 func (c *caller) on(in store.Instance) access.Set {
 	s := c.policy.On(c.principal(), access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress})
-	if c.app == nil {
-		return s
-	}
-	if !c.app.Covers(in.ID) {
-		return access.Set{}
-	}
-	return s.Admitted(c.app.Scopes)
+	return c.app.Cut(s, in.ID)
+}
+
+// mayAt reports whether c may use in and meets n's Permissions there. It
+// filters the Instances "where I am" finds.
+func (c *caller) mayAt(n need, in store.Instance) bool {
+	return c.mayUse(in.ID) && n.allows(c.on(in))
 }
 
 // onUnknown returns the Permissions to check c against for an Instance
@@ -200,20 +195,18 @@ func (c *caller) onUnknown() access.Set {
 }
 
 // limited reports whether c is an app limited to some Instances.
-func (c *caller) limited() bool { return c.app != nil && !c.app.AllInstances }
+func (c *caller) limited() bool { return c.app.Limited() }
 
 // mayUse reports whether c may use the Instance id at all: always for a
 // session, and for an app if its grant covers it. Listing Instances and
 // "where I am" keep only those c may use.
-func (c *caller) mayUse(id int64) bool {
-	return c.app == nil || c.app.Covers(id)
-}
+func (c *caller) mayUse(id int64) bool { return c.app.Covers(id) }
 
 // hearsOfInstance reports whether c hears of the Instance id on the
 // events WebSocket: a session always, an app with playback:read if its
 // grant covers it.
 func (c *caller) hearsOfInstance(id int64) bool {
-	return c.app == nil || (c.app.HasScope(access.ScopePlaybackRead) && c.app.Covers(id))
+	return c.app.Allows(access.ScopePlaybackRead) && c.app.Covers(id)
 }
 
 // callerFor looks up what u may do.
@@ -268,7 +261,7 @@ func (a *api) guard(rt route) http.Handler {
 			internalError(w, r, "look up session", err)
 			return
 		}
-		if c.app != nil && !rt.need.admitsApp(c.app) {
+		if !c.app.AllowsAny(rt.need.scopes) {
 			writeError(w, http.StatusForbidden, appRefusal(rt.need.scopes))
 			return
 		}

@@ -32,7 +32,7 @@ var manageSoundsNeed = requires(access.ManageSounds).when(feature.Soundboard)
 // they may list the Sounds now, and for an app, whether it holds
 // sounds:read.
 func (a *api) mayHearOfSounds(ctx context.Context, c *caller) (bool, error) {
-	if c.app != nil && !c.app.HasScope(access.ScopeSoundsRead) {
+	if !c.app.Allows(access.ScopeSoundsRead) {
 		return false, nil
 	}
 	on, err := a.features.On(ctx, feature.Soundboard)

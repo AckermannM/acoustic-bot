@@ -16,7 +16,7 @@ func TestAnAppTokensUseIsRecordedAtMostOnceAMinute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, token, err := s.CreateAppGrant(ctx, store.AppGrant{User: alice.ID, Name: "Deck", Kind: store.AppPaired, Scopes: []access.Scope{access.ScopeSoundsPlay}}, now)
+	_, token, err := s.CreateAppGrant(ctx, store.AppGrant{User: alice.ID, Name: "Deck", Kind: store.AppPaired, Scopes: []access.Scope{access.ScopeSoundsPlay}, Instances: store.AllInstances()}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestAGrantLimitedToDeletedInstancesCoversNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, token, err := s.CreateAppGrant(ctx, store.AppGrant{User: alice.ID, Name: "Deck", Kind: store.AppPersonal, Scopes: []access.Scope{access.ScopeSoundsPlay}, Instances: []int64{in.ID}}, now)
+	_, token, err := s.CreateAppGrant(ctx, store.AppGrant{User: alice.ID, Name: "Deck", Kind: store.AppPersonal, Scopes: []access.Scope{access.ScopeSoundsPlay}, Instances: store.OnlyInstances(in.ID)}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestAGrantLimitedToDeletedInstancesCoversNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.AllInstances || g.Covers(in.ID) || g.Covers(again.ID) {
+	if g.Instances.All() || g.Covers(in.ID) || g.Covers(again.ID) {
 		t.Errorf("grant = %+v covers Instances, want none once its only one is deleted", g)
 	}
 }
@@ -82,7 +82,7 @@ func TestDeletingAUserDeletesTheirAppGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, token, err := s.CreateAppGrant(ctx, store.AppGrant{User: bob.ID, Name: "Deck", Kind: store.AppPersonal, Scopes: []access.Scope{access.ScopeSoundsRead}}, now)
+	_, token, err := s.CreateAppGrant(ctx, store.AppGrant{User: bob.ID, Name: "Deck", Kind: store.AppPersonal, Scopes: []access.Scope{access.ScopeSoundsRead}, Instances: store.AllInstances()}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

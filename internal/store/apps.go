@@ -39,29 +39,88 @@ type AppGrant struct {
 	Kind AppKind
 	// Scopes are what it may call, in the PRD's order.
 	Scopes []access.Scope
-	// AllInstances is true for a grant that works on every Instance;
-	// otherwise it works only on Instances, which may be none once they
-	// are deleted.
-	AllInstances bool
-	Instances    []int64
-	CreatedAt    time.Time
+	// Instances are the Instances it works on.
+	Instances InstanceSet
+	CreatedAt time.Time
 	// LastUsed is when its token was last used, to the minute; zero if
 	// never.
 	LastUsed time.Time
 }
 
-// Covers reports whether g works on the Instance id.
-func (g AppGrant) Covers(id int64) bool {
-	return g.AllInstances || slices.Contains(g.Instances, id)
+// InstanceSet is the Instances a grant works on: all of them, or only
+// some, which may be none once they are deleted. The zero value is none.
+type InstanceSet struct {
+	all bool
+	ids []int64
 }
 
-// HasScope reports whether g holds the Scope s.
-func (g AppGrant) HasScope(s access.Scope) bool {
-	return slices.Contains(g.Scopes, s)
+// AllInstances is every Instance, those added later included.
+func AllInstances() InstanceSet { return InstanceSet{all: true} }
+
+// OnlyInstances is the Instances ids and no others.
+func OnlyInstances(ids ...int64) InstanceSet { return InstanceSet{ids: slices.Clone(ids)} }
+
+// InstancesOrAll is the Instances ids, or all of them for none, as a
+// request names them.
+func InstancesOrAll(ids []int64) InstanceSet {
+	if len(ids) == 0 {
+		return AllInstances()
+	}
+	return OnlyInstances(ids...)
+}
+
+// All reports whether s is every Instance.
+func (s InstanceSet) All() bool { return s.all }
+
+// IDs returns the Instances of s, nil for all.
+func (s InstanceSet) IDs() []int64 {
+	if s.all {
+		return nil
+	}
+	return append([]int64{}, s.ids...)
+}
+
+// Contains reports whether s holds the Instance id.
+func (s InstanceSet) Contains(id int64) bool { return s.all || slices.Contains(s.ids, id) }
+
+// The methods below take a nil grant for no app: a session, which no
+// grant limits.
+
+// Covers reports whether g works on the Instance id; nil works on all.
+func (g *AppGrant) Covers(id int64) bool {
+	return g == nil || g.Instances.Contains(id)
+}
+
+// Limited reports whether g works only on some Instances; nil doesn't.
+func (g *AppGrant) Limited() bool { return g != nil && !g.Instances.All() }
+
+// Allows reports whether g holds the Scope s; nil allows every Scope.
+func (g *AppGrant) Allows(s access.Scope) bool {
+	return g == nil || slices.Contains(g.Scopes, s)
+}
+
+// AllowsAny reports whether g holds any of the Scopes ss; nil allows
+// every Scope.
+func (g *AppGrant) AllowsAny(ss []access.Scope) bool {
+	return g == nil || slices.ContainsFunc(ss, g.Allows)
+}
+
+// Cut returns the Permissions of perms, held on the Instance id, that g
+// may use: those its Scopes admit, on an Instance it covers. nil cuts
+// nothing.
+func (g *AppGrant) Cut(perms access.Set, id int64) access.Set {
+	switch {
+	case g == nil:
+		return perms
+	case !g.Covers(id):
+		return access.Set{}
+	default:
+		return perms.Admitted(g.Scopes)
+	}
 }
 
 // CreateAppGrant authorises a Companion App for g.User, with g's name,
-// kind, Scopes and Instances (none for all), and returns the grant with
+// kind, Scopes and Instances, and returns the grant with
 // its token. The token is shown once: only its hash is stored. An unknown
 // User or Instance gives ErrNotFound.
 func (s *Store) CreateAppGrant(ctx context.Context, g AppGrant, now time.Time) (AppGrant, string, error) {
@@ -72,11 +131,11 @@ func (s *Store) CreateAppGrant(ctx context.Context, g AppGrant, now time.Time) (
 		err := tx.QueryRowContext(ctx, `
 			INSERT INTO app_grants (user_id, name, kind, scopes, all_instances, token_hash, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			g.User, g.Name, g.Kind, joinScopes(g.Scopes), len(g.Instances) == 0, tokenHash(token), now.Unix()).Scan(&id)
+			g.User, g.Name, g.Kind, joinScopes(g.Scopes), g.Instances.All(), tokenHash(token), now.Unix()).Scan(&id)
 		if err != nil {
 			return fkErr(err)
 		}
-		for _, in := range g.Instances {
+		for _, in := range g.Instances.IDs() {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT OR IGNORE INTO app_grant_instances (grant_id, instance_id) VALUES (?, ?)`, id, in); err != nil {
 				return fkErr(err)
@@ -110,7 +169,7 @@ func (s *Store) AppGrants(ctx context.Context, userID int64) ([]AppGrant, error)
 		return nil, err
 	}
 	for i := range out {
-		if out[i].Instances, err = appGrantInstances(ctx, s.db, out[i].ID); err != nil {
+		if err := loadAppGrantInstances(ctx, s.db, &out[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -173,26 +232,31 @@ func appGrant(ctx context.Context, tx *sql.Tx, query string, args ...any) (AppGr
 	if err != nil {
 		return AppGrant{}, err
 	}
-	g.Instances, err = appGrantInstances(ctx, tx, g.ID)
-	return g, err
+	return g, loadAppGrantInstances(ctx, tx, &g)
 }
 
-func appGrantInstances(ctx context.Context, q queryer, id int64) ([]int64, error) {
+// loadAppGrantInstances fills in the Instances of g, which scanning gives
+// only when it works on all.
+func loadAppGrantInstances(ctx context.Context, q queryer, g *AppGrant) error {
+	if g.Instances.All() {
+		return nil
+	}
 	rows, err := q.QueryContext(ctx, `
-		SELECT instance_id FROM app_grant_instances WHERE grant_id = ? ORDER BY instance_id`, id)
+		SELECT instance_id FROM app_grant_instances WHERE grant_id = ? ORDER BY instance_id`, g.ID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	out := []int64{}
+	var ids []int64
 	for rows.Next() {
 		var in int64
 		if err := rows.Scan(&in); err != nil {
-			return nil, err
+			return err
 		}
-		out = append(out, in)
+		ids = append(ids, in)
 	}
-	return out, rows.Err()
+	g.Instances = OnlyInstances(ids...)
+	return rows.Err()
 }
 
 func scanAppGrant(row interface{ Scan(...any) error }) (AppGrant, error) {
@@ -200,7 +264,8 @@ func scanAppGrant(row interface{ Scan(...any) error }) (AppGrant, error) {
 	var scopes string
 	var created int64
 	var used sql.NullInt64
-	err := row.Scan(&g.ID, &g.User, &g.Name, &g.Kind, &scopes, &g.AllInstances, &created, &used)
+	var all bool
+	err := row.Scan(&g.ID, &g.User, &g.Name, &g.Kind, &scopes, &all, &created, &used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AppGrant{}, ErrNotFound
 	}
@@ -211,6 +276,9 @@ func scanAppGrant(row interface{ Scan(...any) error }) (AppGrant, error) {
 		g.Scopes = append(g.Scopes, access.Scope(sc))
 	}
 	g.Scopes = access.OrderedScopes(g.Scopes)
+	if all {
+		g.Instances = AllInstances()
+	}
 	g.CreatedAt = time.Unix(created, 0)
 	if used.Valid {
 		g.LastUsed = time.Unix(used.Int64, 0)
