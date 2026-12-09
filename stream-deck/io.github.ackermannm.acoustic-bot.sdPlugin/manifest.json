@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "io.github.ackermannm.acoustic-bot",
+  "Name": "acoustic-bot",
+  "Version": "0.1.0.0",
+  "Author": "acoustic-bot",
+  "Description": "Play Sounds on your acoustic-bot Host from your Stream Deck.",
+  "URL": "https://github.com/AckermannM/acoustic-bot",
+  "Icon": "imgs/plugin",
+  "Category": "acoustic-bot",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "bin/plugin.js",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    },
+    {
+      "Platform": "mac",
+      "MinimumVersion": "12"
+    },
+    {
+      "Platform": "linux",
+      "MinimumVersion": "0"
+    }
+  ],
+  "Nodejs": {
+    "Version": "20"
+  },
+  "Actions": [
+    {
+      "Name": "Play Sound",
+      "UUID": "io.github.ackermannm.acoustic-bot.play-sound",
+      "Icon": "imgs/play-sound",
+      "Tooltip": "Plays a Sound where you are, or on a pinned Instance.",
+      "PropertyInspectorPath": "ui/play-sound.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/play-sound-key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    }
+  ]
+}

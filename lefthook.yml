@@ -11,6 +11,10 @@ pre-commit:
       root: web/
       glob: "*.{ts,js,svelte,json}"
       run: pnpm run lint && pnpm run check
+    - name: Stream Deck plugin lint, type-check and tests
+      root: stream-deck/
+      glob: "*.{ts,js,mjs,json}"
+      run: pnpm run lint && pnpm run check
 
 pre-push:
   jobs:
