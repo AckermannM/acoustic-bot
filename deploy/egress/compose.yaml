@@ -9,7 +9,9 @@
 
 services:
   acoustic-bot-egress:
-    image: ghcr.io/ackermannm/acoustic-bot-egress:main
+    # A release, pinned exactly: the same version as the Host's
+    # (docs/egress.md). To upgrade, change the tag, pull and restart.
+    image: ghcr.io/ackermannm/acoustic-bot-egress:0.1.0-beta.1
     restart: unless-stopped
     environment:
       ACOUSTIC_URL: ${ACOUSTIC_URL:?set ACOUSTIC_URL to the Host's https:// address}

@@ -15,6 +15,9 @@ pre-commit:
       root: stream-deck/
       glob: "*.{ts,js,mjs,json}"
       run: pnpm run lint && pnpm run check
+    - name: release pins and rules
+      glob: "{CHANGELOG.md,deploy/compose.yaml,deploy/egress/compose.yaml,scripts/release.mjs}"
+      run: node scripts/release.mjs check-pins && cd stream-deck && pnpm exec vitest run test/release.test.ts
 
 pre-push:
   jobs:

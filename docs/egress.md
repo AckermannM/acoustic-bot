@@ -8,11 +8,17 @@ YouTube bot-checks datacenter addresses, so acoustic-bot sends its yt-dlp traffi
 - It only reaches **allowed domains**: YouTube (`youtube.com`, `youtu.be`, `youtube-nocookie.com`, `googlevideo.com`, `ytimg.com`, `ggpht.com`) and SoundCloud (`soundcloud.com`, `sndcdn.com`), each with every name under it. You can add more.
 - Both rules are decided by the Egress, from its own environment. The Host can't change them.
 
-It ships as `ghcr.io/ackermannm/acoustic-bot-egress` for linux/amd64 and linux/arm64: one static binary on a distroless base, AGPL-3.0-or-later like the rest of acoustic-bot. It needs very little: a few MB of RAM and no disk beyond its credential.
+It ships as `ghcr.io/ackermannm/acoustic-bot-egress` for linux/amd64 and linux/arm64: one static binary on a distroless base, AGPL-3.0-or-later like the rest of acoustic-bot. Each [release](https://github.com/AckermannM/acoustic-bot/releases) also has the binary on its own. It needs very little: a few MB of RAM and no disk beyond its credential.
+
+## Versions
+
+**Run the same version as the Host.** The Egress is released with the Host under one version, and the image has the same tags: the exact version, such as `0.1.0-beta.1` (pin this one), `beta` for the newest beta, `latest` (until 1.0 the newest release, from 1.0 the newest plain one) and `main` for unreleased builds ([deployment.md](deployment.md#versions-and-image-tags)). The Host's version is under **About** in its web UI; `acoustic-bot-egress version` prints the Egress's.
+
+To upgrade, change the tag (or replace the binary) to the Host's new version and restart the Egress. It keeps its credential.
 
 ## Pairing
 
-1. In the web UI, open **Egresses** and click **Add egress** (this needs the *Pair an egress* Permission). It shows a one-time pairing token, valid for an hour, and a ready `docker run` command.
+1. In the web UI, open **Egresses** and click **Add egress** (this needs the *Pair an egress* Permission). It shows a one-time pairing token, valid for an hour, and a ready `docker run` command with the image of the Host's own version (`main` on an unreleased Host).
 2. Start the Egress at home with `ACOUSTIC_URL` set to the Host's address and `ACOUSTIC_PAIRING_TOKEN` to the token, as below.
 3. The Egress swaps the token for a long-lived credential and keeps it in its data volume (`credential.json`, mode 0600). The token can't be used again. The web UI shows the Egress as connected.
 4. Click **Test**: the Host runs a short yt-dlp extraction through the Egress and shows what it found.
@@ -57,11 +63,11 @@ docker run -d --name acoustic-bot-egress --restart unless-stopped \
   -e ACOUSTIC_URL=https://music.example.org \
   -e ACOUSTIC_PAIRING_TOKEN=<token> \
   -v acoustic-bot-egress:/data \
-  ghcr.io/ackermannm/acoustic-bot-egress:main
+  ghcr.io/ackermannm/acoustic-bot-egress:0.1.0-beta.1
 docker logs -f acoustic-bot-egress
 ```
 
-Or with Compose, using [`deploy/egress/compose.yaml`](../deploy/egress/compose.yaml):
+Use the Host's version in place of `0.1.0-beta.1`. Or with Compose, using [`deploy/egress/compose.yaml`](../deploy/egress/compose.yaml), which pins a version too:
 
 ```sh
 cd deploy/egress
@@ -87,20 +93,22 @@ Inside the container, install Docker Engine and run the command above. If you'd 
 
 ## As a plain binary with systemd
 
-Get the binary for your architecture, either built from source (Go 1.27 or later):
+Download the binary for your architecture (`amd64` or `arm64`) from the release of the Host's version and check it against the release's `SHA256SUMS`:
 
 ```sh
-CGO_ENABLED=0 go install github.com/AckermannM/acoustic-bot/cmd/acoustic-bot-egress@main
-sudo install -m 0755 ~/go/bin/acoustic-bot-egress /usr/local/bin/
+version=0.1.0-beta.1 arch=amd64
+base=https://github.com/AckermannM/acoustic-bot/releases/download/v$version
+curl -fLO "$base/acoustic-bot-egress-linux-$arch" -fLO "$base/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS
+sudo install -m 0755 "acoustic-bot-egress-linux-$arch" /usr/local/bin/acoustic-bot-egress
+acoustic-bot-egress version
 ```
 
-or copied out of the image (add `--platform linux/arm64` to `docker create` for an arm64 machine):
+Or build it from source at that release's tag (Go 1.27 or later):
 
 ```sh
-docker create --name egress-bin ghcr.io/ackermannm/acoustic-bot-egress:main
-docker cp egress-bin:/usr/local/bin/acoustic-bot-egress .
-docker rm egress-bin
-sudo install -m 0755 acoustic-bot-egress /usr/local/bin/
+CGO_ENABLED=0 go install github.com/AckermannM/acoustic-bot/cmd/acoustic-bot-egress@v0.1.0-beta.1
+sudo install -m 0755 ~/go/bin/acoustic-bot-egress /usr/local/bin/
 ```
 
 Then install the unit from [`deploy/egress/acoustic-bot-egress.service`](../deploy/egress/acoustic-bot-egress.service) and its settings:

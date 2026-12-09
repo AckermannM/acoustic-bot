@@ -21,7 +21,7 @@ When a press fails, the key shows the app's alert, a few words in its title for 
 
 You need an acoustic-bot Host with Companion Apps and the soundboard switched on, and a User there with *authorise my own* and *play a Sound* (and *playback control* for Skip, Pause/Resume and Volume). Link your TeamSpeak identity to your User: Sounds play only in a channel you are in, and "Where I am" finds the Instance by it.
 
-Get `io.github.ackermannm.acoustic-bot.streamDeckPlugin` from a CI run (the **Stream Deck plugin** job's artifact) or build it (see [Developing](#developing)).
+Get `io.github.ackermannm.acoustic-bot.streamDeckPlugin` from the [release](https://github.com/AckermannM/acoustic-bot/releases) of your Host's version. Unreleased builds come from a CI run (the **Stream Deck plugin** job's artifact) or from building it (see [Developing](#developing)).
 
 ### Elgato's Stream Deck app (Windows, macOS)
 
@@ -64,6 +64,7 @@ pnpm install
 pnpm run lint
 pnpm run check             # type-check and run the tests
 pnpm run build             # build into the .sdPlugin folder and pack dist/*.streamDeckPlugin
+VERSION=0.1.0-beta.1 pnpm run build  # likewise, with that release's version (0.1.0.1) in the packed manifest
 node build.mjs --no-pack   # only build into the .sdPlugin folder
 ```
 

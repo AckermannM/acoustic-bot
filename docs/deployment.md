@@ -13,6 +13,40 @@ ACOUSTIC_BOT_HOSTNAME=music.example.org docker compose up -d
 
 The web UI is served at `https://music.example.org/`, and the API at `https://music.example.org/api/v1/`. `GET /api/v1/health` returns `{"status":"ok"}` once the database answers. The image's Docker health check (`acoustic-bot healthcheck`) calls that endpoint.
 
+## Versions and image tags
+
+acoustic-bot is in beta: every release is `X.Y.Z-beta.N`, listed with its notes under [Releases](https://github.com/AckermannM/acoustic-bot/releases) and in [CHANGELOG.md](../CHANGELOG.md). The image has these tags:
+
+| Tag | What it is |
+|---|---|
+| `0.1.0-beta.1` | Exactly that release. The Compose example pins one; this is what to run. |
+| `beta` | The newest beta. |
+| `latest` | Until 1.0, the newest release, like `beta`. From 1.0, the newest plain release. |
+| `main` | An unreleased build of `main`, for trying out what comes next. No promises. |
+
+`acoustic-bot version` and **About** in the web UI (`/api/v1/about`) show the version that runs. Run the same version on the Host and on every Egress ([egress.md](egress.md)).
+
+What this beta promises: database migrations only go forward, so a Host started on `0.1.0-beta.1` or later keeps its data through every later release. `/api/v1` and the [Companion App API](companion-app-api.md) may still change before 1.0; the release notes call out every change.
+
+## Upgrading and rolling back
+
+To upgrade:
+
+1. Read the release notes of every release since yours.
+2. Back up the data volume (see [State and backups](#state-and-backups)).
+3. Change the tag in `compose.yaml` to the new version.
+4. Pull and restart:
+
+   ```sh
+   docker compose pull
+   docker compose up -d
+   ```
+
+   Migrations run when the Host starts.
+5. Upgrade your Egresses to the same version.
+
+To roll back, stop the Host, restore the backup you took before upgrading, set the old tag again and start it. A Host doesn't start on a database a newer release has migrated, so the old version needs the backup, not the upgraded volume.
+
 ## First start: the Owner
 
 A fresh Host has no Users. **The first person to open the web UI becomes the Owner**, which holds every Permission. After that there is no open sign-up. So open the web UI yourself right after the first start, before you publish the hostname anywhere.
@@ -69,7 +103,7 @@ Without SMTP, or without `ACOUSTIC_BOT_PUBLIC_URL`, the web UI hides its email f
 
 All state lives on the one data volume mounted at `/data`:
 
-- `acoustic-bot.db`, an SQLite database in WAL mode, plus its `-wal` and `-shm` files. Migrations run on every start, and acoustic-bot refuses to start on a database written by a newer release. To roll back, restore a backup.
+- `acoustic-bot.db`, an SQLite database in WAL mode, plus its `-wal` and `-shm` files. Migrations run on every start, and acoustic-bot refuses to start on a database written by a newer release. To roll back, restore a backup ([above](#upgrading-and-rolling-back)).
 - `blobs/`, the Library's audio: opaque files named by the SHA-256 of their content, with no extension, titles or folders ([ADR-0002](adr/0002-third-party-terms-stance.md)). Titles and every other piece of metadata are in the database, so back up both together.
 - `staging/`, uploads in progress, and `downloads/`, links being saved to the Library. acoustic-bot empties both on start; they needn't be backed up.
 - `stream-cache/`, the audio of links played as Streams, kept a while outside the Library. It needn't be backed up.

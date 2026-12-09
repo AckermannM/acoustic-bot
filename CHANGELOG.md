@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to acoustic-bot: the Host, the Egress and the Stream Deck plugin, which share one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/): every 0.x release is a beta, `X.Y.Z-beta.N`. How a release is made: [docs/releasing.md](https://github.com/AckermannM/acoustic-bot/blob/main/docs/releasing.md).
+
+## [Unreleased]
+
+## [0.1.0-beta.1] - 2026-12-09
+
+The first beta: Phase 1 (Core) and Phase 2 (Soundboard) of the [v1 PRD](https://github.com/AckermannM/acoustic-bot/blob/main/docs/prd/v1.md). It replaces our SinusBot.
+
+**What this beta promises:**
+
+- **Your data is kept from here on.** Database migrations only go forward, and a Host started on this beta keeps its data through every later release. An older Host refuses a newer database, so to roll back, restore the backup you took before upgrading ([docs/deployment.md](https://github.com/AckermannM/acoustic-bot/blob/main/docs/deployment.md#upgrading-and-rolling-back)).
+- **`/api/v1` and the Companion App contract may still change before 1.0.** The release notes call out every change.
+- **Run the same version on the Host and its Egresses.**
+
+### Added
+
+- **Hosting.** One Docker image for the Host, `ghcr.io/ackermannm/acoustic-bot`, for linux/amd64 and linux/arm64, with the web UI, an LGPL build of FFmpeg and yt-dlp. The first person to open the web UI becomes the Owner. A Compose example for Traefik.
+- **Instances.** Many Instances per Host, each on its own TeamSpeak 3 Voice server with its own Queue and playback: ducking while people talk, Alone mode, Follow me, Remember channel, returning after a kick, and `!join`.
+- **Library.** Tracks in Folders, uploads, Playlists and Stations (live radio links, never cached; `!stream`). Saving links to the Library with yt-dlp: `!yt` and `!qyt`, Play & save, playlist links with Refresh, and saving the Stream that plays.
+- **Streams.** Playing links without saving them: `!ytstream`, `!qytstream` and **Play**, with a Stream cache (7 days, 5 GB).
+- **SinusBot import.** `acoustic-bot import sinusbot` brings in the Library, Playlists, Stations and SFX Tracks as Sounds, with a read-only `--check` and a report.
+- **Egresses.** `acoustic-bot-egress`, a residential Egress that pairs with the Host and carries its yt-dlp traffic out over one outgoing WebSocket tunnel. It refuses private addresses, allows only listed domains, and can be shared, with quotas, a usage log and pause. Image `ghcr.io/ackermannm/acoustic-bot-egress`, or a standalone binary attached to the release.
+- **yt-dlp updates.** A daily update with a smoke test, through an Egress if there is one, and rollback.
+- **Accounts.** Users, Roles and Grants (Host-wide or per Instance, for Users, TeamSpeak server groups and Guests), Voice identity linking, invites, SMTP, email confirmation and password reset by link, `!reset` or email.
+- **Activity log** of changes to the Library, Queue, Roles, Grants and Owners, Feature switches, Sounds, Egresses, Companion Apps and sign-ins.
+- **Feature switches** for password reset by email, Egresses, streaming links, downloading links, the soundboard and Companion Apps, each forced on or off by an `ACOUSTIC_BOT_<FEATURE>_ENABLED` variable if you like. Host problems show on the Health card.
+- **Owner export.** `acoustic-bot export` writes every Track and Sound as an ordinary audio file, a manifest and a copy of the database without secrets.
+- **Soundboard.** Sounds play over the music on an Instance, ducking it, and never enter a Queue. Upload, edit and delete them on the Sounds page; a cooldown per User; "Where I am" finds the Instance in your channel. A Sound plays only on an Instance whose channel holds one of your Voice identities.
+- **Companion Apps.** Personal tokens and pairing by code, each Companion App grant cut down to its Scopes and Instances, listed and revoked under **My apps**. Apps get live events over a WebSocket. Refusals carry a machine-readable `code`. See [docs/companion-app-api.md](https://github.com/AckermannM/acoustic-bot/blob/main/docs/companion-app-api.md).
+- **Stream Deck plugin** (MIT), for Elgato's Stream Deck app and OpenDeck: Play Sound, Stop Sounds, Skip, Pause/Resume, Volume +, Volume − and Now playing, each acting where you are or on a pinned Instance. The `.streamDeckPlugin` is attached to the release.
+
+### Known gaps
+
+- The Stream Deck plugin asks the Host where you are every 15 seconds, because no event announces a User changing channel.
+- Pending pairing codes and the Sound cooldown are kept in memory: a restart of the Host expires them.

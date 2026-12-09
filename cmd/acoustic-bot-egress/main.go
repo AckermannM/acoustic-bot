@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/AckermannM/acoustic-bot/internal/egress/agent"
@@ -37,6 +38,8 @@ environment:
 `
 
 func main() {
+	info, _ := debug.ReadBuildInfo()
+	version = reportedVersion(version, info)
 	cmd := "run"
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
