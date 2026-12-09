@@ -16,6 +16,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/egress/agent"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
@@ -99,14 +100,16 @@ func (p *pypi) checks() []check {
 // host is a Host's database, Egress Hub and Router, and its yt-dlp
 // Updater on a data directory of its own.
 type host struct {
-	t       *testing.T
-	db      *store.Store
-	hub     *egress.Hub
-	pypi    *pypi
-	updater *ytdlp.Updater
-	dir     string
-	clock   *clock
-	owner   int64
+	t   *testing.T
+	db  *store.Store
+	hub *egress.Hub
+	// switches are the Host's Feature switches.
+	switches *feature.Switches
+	pypi     *pypi
+	updater  *ytdlp.Updater
+	dir      string
+	clock    *clock
+	owner    int64
 }
 
 func newHost(t *testing.T) *host {
@@ -126,7 +129,7 @@ func newHost(t *testing.T) *host {
 		t.Fatal(err)
 	}
 	h := &host{
-		t: t, db: db, hub: hub, pypi: newPyPI("2026.12.6"),
+		t: t, db: db, hub: hub, switches: feature.New(db, feature.Overrides{}), pypi: newPyPI("2026.12.6"),
 		dir: filepath.Join(t.TempDir(), "yt-dlp"), clock: &clock{t: time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC)},
 		owner: u.ID,
 	}
@@ -136,12 +139,15 @@ func newHost(t *testing.T) *host {
 
 func (h *host) newUpdater() *ytdlp.Updater {
 	return ytdlp.NewUpdater(ytdlp.Options{
-		Dir:    h.dir,
-		Env:    h.pypi,
-		Store:  h.db,
-		Router: egress.NewRouter(egress.RouterOptions{Store: h.db, Hub: h.hub}).Routes(),
-		Now:    h.clock.now,
-		Log:    slog.New(slog.DiscardHandler),
+		Dir:   h.dir,
+		Env:   h.pypi,
+		Store: h.db,
+		Router: egress.NewRouter(egress.RouterOptions{
+			Store: h.db, Hub: h.hub, Enabled: h.switches.OnFunc(feature.Egress),
+		}).Routes(),
+		EgressEnabled: h.switches.OnFunc(feature.Egress),
+		Now:           h.clock.now,
+		Log:           slog.New(slog.DiscardHandler),
 		// Run looks whether an update is due every millisecond.
 		FirstCheck: time.Millisecond,
 		Every:      time.Millisecond,
@@ -562,6 +568,55 @@ func TestAnUpdateIsNotTestedWhenEgressesArePairedButNoneIsPicked(t *testing.T) {
 	}
 	if got := h.pypi.checks(); len(got) != 0 {
 		t.Errorf("checks = %+v, want none: never direct on a Host with Egresses", got)
+	}
+}
+
+// egressesOn turns the Egress Feature switch on or off.
+func (h *host) egressesOn(on bool) {
+	h.t.Helper()
+	if err := h.switches.Set(h.t.Context(), feature.Egress, on); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestWithEgressesOffTheCheckRunsDirectAndThePickedEgressIsKept(t *testing.T) {
+	h := newHost(t)
+	alices := h.paired("Alice's")
+	h.online(alices)
+	picked := ytdlp.Settings{Channel: ytdlp.Stable, Egress: alices, PickedBy: h.owner}
+	h.configure(picked)
+	h.egressesOn(false)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+
+	if r := h.update(); r.Outcome != ytdlp.Updated {
+		t.Errorf("off, picked Egress: result = %+v, want updated", r)
+	}
+	if got := h.pypi.checks(); len(got) != 1 || got[0].proxy != "" {
+		t.Errorf("checks = %+v, want one, direct", got)
+	}
+	if uses, err := h.db.EgressUses(t.Context(), alices); err != nil || len(uses) != 0 {
+		t.Errorf("usage log of the picked Egress = %+v, %v; want none", uses, err)
+	}
+
+	// The web UI shows no Egress choice while off, so it sends none.
+	h.configure(ytdlp.Settings{Channel: ytdlp.Nightly, PickedBy: h.owner})
+	h.egressesOn(true)
+	if got := h.status().Settings; got != (ytdlp.Settings{Channel: ytdlp.Nightly, Egress: alices, PickedBy: h.owner}) {
+		t.Errorf("on again: settings = %+v, want nightly through the Egress picked before", got)
+	}
+}
+
+func TestWithEgressesOffTheCheckRunsDirectThoughNoneIsPicked(t *testing.T) {
+	h := newHost(t)
+	h.online(h.paired("Bob's"))
+	h.egressesOn(false)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+
+	if r := h.update(); r.Outcome != ytdlp.Updated {
+		t.Errorf("result = %+v, want updated", r)
+	}
+	if got := h.pypi.checks(); len(got) != 1 || got[0].proxy != "" {
+		t.Errorf("checks = %+v, want one, direct", got)
 	}
 }
 

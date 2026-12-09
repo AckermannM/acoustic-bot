@@ -39,7 +39,12 @@ export type PageInfo = {
   needs?: string;
   /** Whether only an Owner may open it, whatever their Grants. */
   ownerOnly?: boolean;
+  /** The Feature switch it belongs to, if any: while off, no one may open it. */
+  feature?: string;
 };
+
+/** Which Feature switches are on, by key; a switch not listed counts as on. */
+export type Features = Record<string, boolean>;
 
 export const pages: PageInfo[] = [
   { page: "instance", title: "Instance", section: "Music", icon: DiscIcon },
@@ -50,7 +55,7 @@ export const pages: PageInfo[] = [
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
   { page: "activity", title: "Activity log", section: "Administration", icon: ScrollTextIcon, needs: "users.manage" },
   { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, needs: "host.settings" },
-  { page: "egresses", title: "Egresses", section: "Administration", icon: HouseWifiIcon, needs: "egress.pair" },
+  { page: "egresses", title: "Egresses", section: "Administration", icon: HouseWifiIcon, needs: "egress.pair", feature: "egress" },
   { page: "import", title: "SinusBot import", section: "Administration", icon: FileInputIcon, ownerOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },
   { page: "voice", title: "Voice identities", section: "Profile", icon: FingerprintIcon },
@@ -60,9 +65,15 @@ export const pages: PageInfo[] = [
 /** The pages under the User's own menu. */
 export const profilePages = pages.filter((p) => p.section === "Profile");
 
-/** Whether someone signed in may open a page. */
-export const mayOpen = (p: PageInfo, s: { user: { owner: boolean }; permissions: string[] }) =>
-  (!p.ownerOnly || s.user.owner) && (!p.needs || s.permissions.includes(p.needs));
+/** Whether someone signed in may open a page, with the Feature switches as features says. */
+export const mayOpen = (
+  p: PageInfo,
+  s: { user: { owner: boolean }; permissions: string[] },
+  features: Features = {},
+) =>
+  (!p.feature || features[p.feature] !== false) &&
+  (!p.ownerOnly || s.user.owner) &&
+  (!p.needs || s.permissions.includes(p.needs));
 
 export const pageInfo = (p: Page) => pages.find((x) => x.page === p) ?? pages[0];
 

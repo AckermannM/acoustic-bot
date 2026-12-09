@@ -88,7 +88,21 @@
 
   // onChanged runs after every change, since it may change what the
   // signed-in User may do.
-  let { session, onChanged }: { session: Session; onChanged: () => void } = $props();
+  let {
+    session,
+    features,
+    onChanged,
+  }: {
+    session: Session;
+    /** Which Feature switches are on, by key. */
+    features: Record<string, boolean>;
+    onChanged: () => void;
+  } = $props();
+
+  // The Permissions of a feature switched off aren't offered; a Role
+  // keeps them for when it is back on.
+  const featureOf: Record<string, string> = { "egress.pair": "egress" };
+  const offered = (p: string) => !(p in featureOf) || features[featureOf[p]] !== false;
 
   let catalogue = $state<PermissionInfo[]>([]);
   let roles = $state<Role[]>([]);
@@ -257,7 +271,7 @@
             {#each areas as area (area.title)}
               <fieldset class="grid content-start gap-1 text-sm">
                 <legend class="mb-1 font-medium">{area.title}</legend>
-                {#each area.perms as [name, label] (name)}
+                {#each area.perms.filter(([name]) => offered(name)) as [name, label] (name)}
                   <div class="flex items-center gap-2">
                     <label class="flex items-center gap-2">
                       <input
