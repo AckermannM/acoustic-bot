@@ -1,6 +1,7 @@
 // The web UI's only way to the Host: everything goes through /api/v1.
 import type { FeatureKey, Features } from "./features";
 import type { Card } from "./problems";
+import { retryAfterSeconds } from "./retry-after";
 
 export type About = {
   name: string;
@@ -24,11 +25,17 @@ export type Session = {
   pendingEmail: string | null;
 };
 
-/** An error answer from the API, with its HTTP status. */
+/**
+ * An error answer from the API, with its HTTP status, the code a refusal
+ * carries, such as "sound-cooldown", and the seconds its Retry-After
+ * header asks to wait.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code: string | null = null,
+    readonly retryAfter: number | null = null,
   ) {
     super(message);
   }
@@ -57,14 +64,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   });
   if (!res.ok) {
     let message = `${method} /api/v1${path}: ${res.status} ${res.statusText}`;
+    let code: string | null = null;
     try {
-      const err = (await res.json()) as { error?: string };
+      const err = (await res.json()) as { error?: string; code?: string };
       if (err.error) message = err.error;
+      if (err.code) code = err.code;
     } catch {
       // not JSON: keep the status line
     }
     if (res.status === 403) forbiddenListeners.forEach((f) => f());
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code, retryAfterSeconds(res.headers.get("Retry-After")));
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
