@@ -1,11 +1,12 @@
 <script lang="ts">
-  // Host settings. Anyone with edit Host settings turns Feature switches
-  // on and off. An Owner also sets SMTP, for invites, address
-  // confirmations and password resets by email; yt-dlp's updates and
-  // YouTube cookies; the Stream cache; how many items of a playlist link
-  // are saved; and how long the activity log keeps entries.
+  // Host settings. Anyone with edit Host settings sees the Health card
+  // and turns Feature switches on and off. An Owner also sets SMTP, for
+  // invites, address confirmations and password resets by email; yt-dlp's
+  // updates and YouTube cookies; the Stream cache; how many items of a
+  // playlist link are saved; and how long the activity log keeps entries.
   import ActivitySettings from "$lib/components/activity-settings.svelte";
   import FeatureSettings from "$lib/components/feature-settings.svelte";
+  import HealthCard from "$lib/components/health-card.svelte";
   import LinkSettings from "$lib/components/link-settings.svelte";
   import SmtpSettings from "$lib/components/smtp-settings.svelte";
   import StreamCacheSettings from "$lib/components/stream-cache-settings.svelte";
@@ -17,15 +18,27 @@
     onChanged,
   }: { session: { email: string | null; user: { id: number; owner: boolean } }; onChanged: () => void } =
     $props();
+
+  // A change that may start or end a Host problem opens the Health card
+  // afresh.
+  let checks = $state(0);
+  const changed = () => {
+    checks++;
+    onChanged();
+  };
 </script>
 
 <section class="grid max-w-2xl gap-4">
   <h1 class="text-xl font-semibold">Host settings</h1>
 
-  <FeatureSettings {onChanged} />
+  {#key checks}
+    <HealthCard owner={session.user.owner} />
+  {/key}
+
+  <FeatureSettings onChanged={changed} />
 
   {#if session.user.owner}
-    <SmtpSettings email={session.email} {onChanged} />
+    <SmtpSettings email={session.email} onChanged={changed} />
 
     <YtDlpSettings {session} />
 

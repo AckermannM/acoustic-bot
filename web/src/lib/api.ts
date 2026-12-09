@@ -869,6 +869,18 @@ export const getFeatures = () => call<FeatureSwitch[]>("GET", "/settings/feature
 export const setFeature = (key: string, on: boolean) =>
   call<FeatureSwitch>("PUT", `/settings/features/${encodeURIComponent(key)}`, { on });
 
+/** A Host problem: something keeps the Host from doing what it should, until fixed. */
+export type HostProblem = {
+  /** Names the problem, such as "password-reset-forced-on". */
+  kind: string;
+  message: string;
+  /** The Host settings card that fixes it, such as "smtp". */
+  card: string;
+};
+
+/** The Host problems there are now (needs Host settings). */
+export const getProblems = () => call<HostProblem[]>("GET", "/settings/problems");
+
 /** A residential Egress: yt-dlp traffic leaves through its home connection. */
 export type Egress = {
   id: number;

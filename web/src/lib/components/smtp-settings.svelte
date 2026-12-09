@@ -39,6 +39,7 @@
 </script>
 
 <SettingsCard
+  id="smtp"
   title="Email (SMTP)"
   saved="SMTP settings saved"
   formClass="grid gap-4 sm:grid-cols-2"
