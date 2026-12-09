@@ -1,6 +1,8 @@
 <script lang="ts">
   // The player for the Instance picked in the header: what it plays, the
-  // timeline, and, with playback control, its controls and volume.
+  // timeline, and, with playback control, its controls and volume. A Sound
+  // playing over the music shows with a Stop for those who may play one.
+  import AudioLinesIcon from "@lucide/svelte/icons/audio-lines";
   import ListMusicIcon from "@lucide/svelte/icons/list-music";
   import LibraryIcon from "@lucide/svelte/icons/library-big";
   import PauseIcon from "@lucide/svelte/icons/pause";
@@ -27,6 +29,7 @@
     setRepeat,
     setShuffle,
     stopInstance,
+    stopSound,
     type Instance,
     type RepeatMode,
   } from "$lib/api";
@@ -75,6 +78,7 @@
   {@const st = i.status}
   {@const control = i.permissions.includes("playback.control") && st.state !== "disconnected"}
   {@const pausable = st.playing !== null && !st.paused}
+  {@const soundStoppable = isOn(features, "soundboard") && i.permissions.includes("sounds.play")}
   <div class="grid items-center gap-x-6 gap-y-2 sm:grid-cols-[1fr_2fr_1fr]">
     <div class="min-w-0 text-sm">
       {#if st.playing}
@@ -107,6 +111,23 @@
           <span class="truncate">{st.playlist.name}</span>
           {#if st.playlist.position > 0}
             <span class="shrink-0 tabular-nums">· {st.playlist.position}/{st.playlist.length}</span>
+          {/if}
+        </p>
+      {/if}
+      {#if st.sound}
+        <p class="flex items-center gap-1 text-xs">
+          <AudioLinesIcon class="size-3 shrink-0" aria-hidden="true" />
+          <span class="truncate">Sound: {st.sound.name}</span>
+          {#if soundStoppable}
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Stop the Sound ${st.sound.name}`}
+              title="Stop the Sound"
+              onclick={() => act(() => stopSound(i.id))}
+            >
+              <SquareIcon />
+            </Button>
           {/if}
         </p>
       {/if}

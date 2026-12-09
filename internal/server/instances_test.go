@@ -40,6 +40,10 @@ type instanceBody struct {
 			Title   string `json:"title"`
 			Station bool   `json:"station"`
 		} `json:"playing"`
+		Sound *struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"sound"`
 	} `json:"status"`
 	Volume        int    `json:"volume"`
 	CommandPrefix string `json:"commandPrefix"`

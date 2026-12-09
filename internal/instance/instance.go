@@ -64,6 +64,8 @@ type Status struct {
 	// never applies to the Queue.
 	Repeat  store.RepeatMode `json:"repeat"`
 	Shuffle bool             `json:"shuffle"`
+	// Sound is the Sound that plays over the music, nil for none.
+	Sound *Sound `json:"sound"`
 }
 
 // Track is a Track, a Station or a Stream as an Instance plays it.
@@ -1069,7 +1071,7 @@ func (m *Manager) Status(id int64) Status {
 	switch {
 	case stopped:
 		st = ended
-		st.Queue, st.Playlist = []QueueItem{}, nil
+		st.Queue, st.Playlist, st.Sound = []QueueItem{}, nil, nil
 	case !ok:
 		st = Status{State: Disconnected, Queue: []QueueItem{}}
 	default:
@@ -1584,6 +1586,9 @@ func (r *run) getStatus() Status {
 			st.Position = (p.from + pos).Milliseconds()
 			st.Duration = t.Duration.Milliseconds()
 			st.Paused = r.player.Paused()
+		}
+		if s, ok := r.player.Sound().(Sound); ok {
+			st.Sound = &s
 		}
 	}
 	st.Queue = slices.Clone(r.queue)

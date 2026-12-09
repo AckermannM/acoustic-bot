@@ -22,7 +22,7 @@ const eventWriteTimeout = 10 * time.Second
 //
 //   - "instances": every Instance, sent first;
 //   - "instance": one Instance that changed, or is new: its connection,
-//     what it plays, its Queue, volume or settings;
+//     what it plays (the Sound included), its Queue, volume or settings;
 //   - "instanceRemoved": the Instance with that ID was deleted;
 //   - "library": the contents of these folders changed, null for the top
 //     of the Library; sent only to Users who may view the Library. It

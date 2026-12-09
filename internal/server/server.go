@@ -89,6 +89,7 @@ type Store interface {
 
 	// Sounds returns every Sound, by name.
 	Sounds(ctx context.Context) ([]store.Sound, error)
+	Sound(ctx context.Context, id int64) (store.Sound, error)
 
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
@@ -354,6 +355,8 @@ func (a *api) routes() []route {
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
 
 		{"GET /api/v1/sounds", listSoundsNeed, a.listSounds},
+		{"POST /api/v1/sounds/{id}/play", soundControlNeed, a.playSound},
+		{"POST /api/v1/sounds/stop", soundControlNeed, a.stopSound},
 
 		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},

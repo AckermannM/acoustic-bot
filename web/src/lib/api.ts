@@ -167,6 +167,8 @@ export type Instance = {
     playlist: PlaylistStatus | null;
     repeat: RepeatMode;
     shuffle: boolean;
+    /** The Sound it plays over the music, or null. */
+    sound: PlayingSound | null;
   };
   /** What the signed-in User may do on this Instance. */
   permissions: string[];
@@ -437,6 +439,16 @@ export type Sound = {
 
 /** Every Sound, by name. */
 export const listSounds = () => call<Sound[]>("GET", "/sounds");
+
+/** A Sound as an Instance plays it. */
+export type PlayingSound = { id: number; name: string };
+
+/** Plays a Sound on an Instance, in place of any Sound playing there. */
+export const playSound = (id: number, instance: number) =>
+  call<Instance>("POST", `/sounds/${id}/play`, { instance });
+
+/** Stops the Sound playing on an Instance, whoever started it. */
+export const stopSound = (instance: number) => call<Instance>("POST", "/sounds/stop", { instance });
 
 /**
  * What uploading one file did: the Track it added, or with duplicate the

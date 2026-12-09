@@ -241,7 +241,7 @@
           {:else if view.page === "egresses"}
             <Egresses {session} />
           {:else if view.page === "sounds"}
-            <Sounds />
+            <Sounds {instances} />
           {:else if view.page === "voice"}
             <VoiceIdentities />
           {:else if view.page === "about"}

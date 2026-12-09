@@ -46,11 +46,12 @@ func (m *Manager) PlaySound(id int64, s Sound) error {
 	}
 	r.player.PlaySound(src, r.soundGainLocked(s), s)
 	r.applyGainLocked()
+	m.Changed(id)
 	return nil
 }
 
 // StopSound ends the Sound that plays on the Instance, if any; the music
-// plays on at its volume.
+// plays on at its volume. Stopping when no Sound plays changes nothing.
 func (m *Manager) StopSound(id int64) error {
 	r := m.running(id)
 	if r == nil {
@@ -58,9 +59,10 @@ func (m *Manager) StopSound(id int64) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.player != nil {
+	if r.player != nil && r.player.Sound() != nil {
 		r.player.StopSound()
 		r.applyGainLocked()
+		m.Changed(id)
 	}
 	return nil
 }
@@ -71,6 +73,7 @@ func (r *run) soundEnded(any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.applyGainLocked()
+	r.m.Changed(r.id)
 }
 
 // soundGainLocked is the Player's gain for s: the Instance's volume times
