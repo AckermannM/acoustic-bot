@@ -103,7 +103,7 @@ func (a *api) hostSettings() []route {
 			})
 		},
 		invalid: store.ErrBadSoundboardSettings,
-		why: fmt.Sprintf("A Sound is at most %d to %d seconds long, and the cooldown between Sounds is 0 to %d seconds.",
+		why: fmt.Sprintf("The maximum Sound length is %d to %d s and the cooldown 0 to %d s.",
 			store.MinSoundMaxLength/time.Second, store.MaxSoundMaxLength/time.Second, store.MaxSoundCooldown/time.Second),
 	}.routes("soundboard", need.when(feature.Soundboard))...)
 	return out

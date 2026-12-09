@@ -158,7 +158,7 @@ type SoundboardSettings struct {
 // ErrBadSoundboardSettings refuses a maximum Sound length outside
 // MinSoundMaxLength to MaxSoundMaxLength or a cooldown outside 0 to
 // MaxSoundCooldown, or either not in whole seconds.
-var ErrBadSoundboardSettings = fmt.Errorf("the maximum Sound length must be %d to %d whole seconds, the cooldown 0 to %d",
+var ErrBadSoundboardSettings = fmt.Errorf("the maximum Sound length must be %d to %d s and the cooldown 0 to %d s, in whole seconds",
 	int(MinSoundMaxLength/time.Second), int(MaxSoundMaxLength/time.Second), int(MaxSoundCooldown/time.Second))
 
 // SoundMaxLength returns the longest Sound an upload may add. It bounds

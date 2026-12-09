@@ -13,7 +13,7 @@
 <SettingsCard
   title="Soundboard"
   saved="Soundboard settings saved"
-  formClass="flex flex-wrap items-end gap-4"
+  formClass="grid gap-4 sm:grid-cols-2"
   load={async () => ({ maxLengthSeconds, cooldownSeconds } = await getSoundboardSettings())}
   save={async () =>
     ({ maxLengthSeconds, cooldownSeconds } = await saveSoundboardSettings({ maxLengthSeconds, cooldownSeconds }))}
@@ -26,11 +26,31 @@
   {#snippet fields()}
     <div class="grid gap-2">
       <Label for="sound-max-length">Maximum Sound length (seconds)</Label>
-      <Input id="sound-max-length" type="number" min={1} max={60} step={1} required bind:value={maxLengthSeconds} />
+      <Input
+        id="sound-max-length"
+        type="number"
+        min={1}
+        max={60}
+        step={1}
+        required
+        aria-describedby="sound-max-length-hint"
+        bind:value={maxLengthSeconds}
+      />
+      <p id="sound-max-length-hint" class="text-sm text-muted-foreground">1 to 60 s</p>
     </div>
     <div class="grid gap-2">
       <Label for="sound-cooldown">Cooldown between Sounds (seconds)</Label>
-      <Input id="sound-cooldown" type="number" min={0} max={60} step={1} required bind:value={cooldownSeconds} />
+      <Input
+        id="sound-cooldown"
+        type="number"
+        min={0}
+        max={60}
+        step={1}
+        required
+        aria-describedby="sound-cooldown-hint"
+        bind:value={cooldownSeconds}
+      />
+      <p id="sound-cooldown-hint" class="text-sm text-muted-foreground">0 to 60 s; 0 turns it off</p>
     </div>
   {/snippet}
 </SettingsCard>
