@@ -96,7 +96,7 @@ func newDownloadBot(t *testing.T, perms ...access.Permission) (*bot, *player, *d
 		Player:    p,
 		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
 		Downloads: d,
-		FeatureOn: d.featureOn,
+		Features:  d.featureOn,
 		LinkWait:  time.Second,
 	})
 	return b, p, d

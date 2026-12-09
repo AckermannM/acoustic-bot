@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -123,10 +124,10 @@ type Options struct {
 	Env    Env
 	Store  Store
 	Router egress.Routes
-	// EgressEnabled reports whether the Egress Feature switch is on; nil
-	// means always. While it is off the check runs direct and the picked
-	// Egress is kept for when it is back on.
-	EgressEnabled func(ctx context.Context) (bool, error)
+	// Features tells whether the Egress Feature switch is on. While it is
+	// off the check runs direct and the picked Egress is kept for when it
+	// is back on.
+	Features feature.Check
 	// Image is the program name of the image's yt-dlp, found on the
 	// PATH; "yt-dlp" if empty.
 	Image string
@@ -284,14 +285,6 @@ func (u *Updater) settings(ctx context.Context) (Settings, error) {
 	return s, nil
 }
 
-// egressesOn reports whether the Egress Feature switch is on.
-func (u *Updater) egressesOn(ctx context.Context) (bool, error) {
-	if u.o.EgressEnabled == nil {
-		return true, nil
-	}
-	return u.o.EgressEnabled(ctx)
-}
-
 // Configure saves an Owner's settings; the next update uses them. The
 // Egress must be one s.PickedBy paired or that is shared with them. While
 // the Egress Feature switch is off only the channel changes: the Egress
@@ -300,7 +293,7 @@ func (u *Updater) Configure(ctx context.Context, s Settings) error {
 	if s.Channel != Stable && s.Channel != Nightly {
 		return ErrUnknownChannel
 	}
-	on, err := u.egressesOn(ctx)
+	on, err := u.o.Features.On(ctx, feature.Egress)
 	if err != nil {
 		return err
 	}
@@ -368,7 +361,7 @@ func (u *Updater) update(ctx context.Context) Result {
 	}
 	// The way out is settled first: without one the update is skipped.
 	// With Egresses off, it is direct.
-	egresses, err := u.egressesOn(ctx)
+	egresses, err := u.o.Features.On(ctx, feature.Egress)
 	if err != nil {
 		return end(Failed, "Couldn't read the Egress Feature switch: "+err.Error())
 	}

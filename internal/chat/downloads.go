@@ -55,7 +55,7 @@ func (r *Router) downloadLink(c Call, now bool) string {
 func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) string {
 	res, err := r.o.Downloads.Download(ctx, link, c.User.ID, c.Permissions)
 	if errors.Is(err, downloads.ErrOff) {
-		return feature.Get(feature.Downloads).Reason()
+		return feature.Downloads.Reason()
 	}
 	if err != nil {
 		r.log.Info("chat: a link wasn't saved", "url", link, "err", err)
@@ -112,7 +112,7 @@ func shortfall(res downloads.Result) string {
 	}
 	if res.Stopped > 0 {
 		said += fmt.Sprintf(", %d %s started: %s", res.Stopped, plural(res.Stopped, "item wasn't", "items weren't"),
-			strings.TrimSuffix(feature.Get(feature.Downloads).Reason(), "."))
+			strings.TrimSuffix(feature.Downloads.Reason(), "."))
 	}
 	return said
 }

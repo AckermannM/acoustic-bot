@@ -20,6 +20,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/weblink"
@@ -216,8 +217,8 @@ func newFixture(t *testing.T) *fixture {
 			p, ok := f.cached[link]
 			return p, ok
 		},
-		Dir: filepath.Join(dir, "downloads"),
-		On:  func(context.Context) (bool, error) { return !f.off.Load(), nil },
+		Dir:      filepath.Join(dir, "downloads"),
+		Features: func(context.Context, feature.ID) (bool, error) { return !f.off.Load(), nil },
 	})
 	return f
 }
@@ -643,9 +644,9 @@ func TestSwitchingDownloadingOffBeforeAPlaylistsFirstItemSavesNoPlaylist(t *test
 	f.d = downloads.New(downloads.Options{
 		Store: f.db, Blobs: f.blobs, Probe: probe, Router: f.router, YTDLP: f.tube, Dir: t.TempDir(),
 		// On while the request starts, off by the time the first item would.
-		On: func() func(context.Context) (bool, error) {
+		Features: func() feature.Check {
 			var asked atomic.Int32
-			return func(context.Context) (bool, error) { return asked.Add(1) == 1, nil }
+			return func(context.Context, feature.ID) (bool, error) { return asked.Add(1) == 1, nil }
 		}(),
 	})
 	_, err := f.d.Download(t.Context(), mix, f.user.ID, curator)

@@ -67,9 +67,9 @@ func options(t *testing.T, db server.Store) server.Options {
 	}
 	// What the environment forces isn't known here: a test that forces
 	// the Egress switch off doesn't route jobs.
-	egressOn := feature.New(db, feature.Overrides{}).OnFunc(feature.Egress)
+	switches := feature.New(db, feature.Overrides{}).On
 	return server.Options{
-		Routes:      egress.NewRouter(egress.RouterOptions{Store: es, Hub: hub, Enabled: egressOn}).Routes(),
+		Routes:      egress.NewRouter(egress.RouterOptions{Store: es, Hub: hub, Features: switches}).Routes(),
 		Store:       db,
 		Instances:   instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
 		Blobs:       blobs,
@@ -82,7 +82,7 @@ func options(t *testing.T, db server.Store) server.Options {
 		SourceURL:   "https://git.example.org/fork",
 		PublicURL:   "https://music.example.org",
 		Mail:        &mailbox{},
-		YtDlp:       newYtDlp(t, db, hub, egressOn),
+		YtDlp:       newYtDlp(t, db, hub, switches),
 	}
 }
 

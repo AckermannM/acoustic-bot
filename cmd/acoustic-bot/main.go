@@ -154,18 +154,17 @@ func serve() error {
 	// Whether each optional feature is on (ADR-0004).
 	switches := feature.New(db, cfg.Features)
 	// While the Egress Feature switch is off, yt-dlp jobs go direct.
-	egressOn := switches.OnFunc(feature.Egress)
-	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Enabled: egressOn, Log: log})
+	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Features: switches.On, Log: log})
 
 	// yt-dlp updates itself into the data volume; the yt-dlp there comes
 	// first on the PATH, ahead of the image's.
 	ytdlpUpdater := ytdlp.NewUpdater(ytdlp.Options{
-		Dir:           filepath.Join(cfg.DataDir, "yt-dlp"),
-		Env:           ytdlp.Python{},
-		Store:         db,
-		Router:        router.Routes(),
-		EgressEnabled: egressOn,
-		Log:           log,
+		Dir:      filepath.Join(cfg.DataDir, "yt-dlp"),
+		Env:      ytdlp.Python{},
+		Store:    db,
+		Router:   router.Routes(),
+		Features: switches.On,
+		Log:      log,
 	})
 	if err := os.Setenv("PATH", ytdlpUpdater.BinDir()+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		return err
@@ -205,8 +204,8 @@ func serve() error {
 		Cached: links.Cached,
 		Dir:    downloadDir,
 		// Switched off, it starts no more downloads.
-		On:  switches.OnFunc(feature.Downloads),
-		Log: log,
+		Features: switches.On,
+		Log:      log,
 	})
 	commands = chat.New(chat.Options{
 		Store:     db,
@@ -217,7 +216,7 @@ func serve() error {
 		TrackPath: blobs.Path,
 		Links:     links,
 		Downloads: saver,
-		FeatureOn: switches.On,
+		Features:  switches.On,
 		Later: func(ctx context.Context, id int64, m voice.Message, text string) {
 			if err := instances.Reply(ctx, id, m, text); err != nil {
 				log.Warn("couldn't answer in chat", "instance", id, "err", err)

@@ -70,10 +70,9 @@ type Options struct {
 	// channel sends its link this way. Without it, !reset works only in
 	// a private message.
 	Whisper func(ctx context.Context, instanceID int64, to voice.Speaker, text string) error
-	// FeatureOn reports whether a Feature switch is on; a command whose
+	// Features tells whether a Feature switch is on; a command whose
 	// feature is off answers with the switch's reason, whoever sends it.
-	// Every feature is on if nil.
-	FeatureOn func(ctx context.Context, id feature.ID) (bool, error)
+	Features feature.Check
 	// LinkWait is how long a link command waits for its answer before
 	// it says that the answer comes later; DefaultLinkWait if 0.
 	LinkWait time.Duration
@@ -261,11 +260,8 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 // off returns the first of the Feature switches ids that is off, or nil
 // if none is.
 func (r *Router) off(ctx context.Context, ids ...feature.ID) (*feature.Switch, error) {
-	if r.o.FeatureOn == nil {
-		return nil, nil
-	}
 	for _, id := range ids {
-		on, err := r.o.FeatureOn(ctx, id)
+		on, err := r.o.Features.On(ctx, id)
 		if err != nil {
 			return nil, err
 		}

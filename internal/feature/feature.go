@@ -114,6 +114,9 @@ func (s Switch) Reason() string {
 	return "An Owner turned off " + s.Name + " in Host settings."
 }
 
+// Reason is the answer to a request for the feature id while it is off.
+func (id ID) Reason() string { return Get(id).Reason() }
+
 // ForcedNote says which variable forces the switch.
 func (s Switch) ForcedNote() string {
 	return "Set by " + s.Env + " on this Host."
