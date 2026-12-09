@@ -22,6 +22,14 @@ _Avoid_: Server (alone), TS
 A small service on a residential network, paired with a **Host** and owned by the **User** who paired it, that carries downloads out through its own IP address for the **Users** it is shared with.
 _Avoid_: Proxy, tunnel, relay, VPN
 
+**Feature switch**:
+A Host setting that turns one optional feature off for everyone on the **Host**, **Owners** included; unlike a **Permission**, it decides whether a feature exists there at all, not who may use it.
+_Avoid_: Feature flag, toggle, kill switch
+
+**Host problem**:
+A condition on a **Host** that keeps something it should do from working, such as a **Feature switch** forced on without the setup it needs; it lasts until fixed.
+_Avoid_: Alert, error, incident, warning
+
 **Voice platform**:
 The kind of voice service a **Voice server** belongs to: TeamSpeak 3, TeamSpeak 6 or Discord.
 _Avoid_: Backend, protocol
@@ -98,7 +106,7 @@ An external client (e.g. a Stream Deck plugin) that a **User** authorises to act
 _Avoid_: Integration, bot, API client
 
 **Activity log**:
-The record of who changed the **Library**, skipped or removed **Queue** items, changed **Roles**, **Grants** or **Owners**, or signed in on a **Host**, read by **Users** with *manage Users* and kept 30 days unless the Host settings say otherwise.
+The record of who changed the **Library**, skipped or removed **Queue** items, changed **Roles**, **Grants** or **Owners**, turned a **Feature switch** on or off, or signed in on a **Host**, read by **Users** with *manage Users* and kept 30 days unless the Host settings say otherwise.
 _Avoid_: Audit log, history (that is **Play history**)
 
 ### Soundboard
