@@ -4,14 +4,16 @@ import "sync"
 
 // LibraryWatcher hears which folders' contents changed: Tracks added,
 // edited, moved or deleted in them, and folders created, renamed, moved or
-// deleted in them. Changes come together until they are collected, so a
-// slow LibraryWatcher never holds anything up.
+// deleted in them. It also hears whether the Sounds changed. Changes come
+// together until they are collected, so a slow LibraryWatcher never holds
+// anything up.
 type LibraryWatcher struct {
 	s *Store
 	c chan struct{}
 
 	mu      sync.Mutex
 	pending map[int64]bool
+	sounds  bool
 }
 
 // libraryWatchers are the Store's LibraryWatchers.
@@ -32,7 +34,8 @@ func (s *Store) WatchLibrary() *LibraryWatcher {
 	return w
 }
 
-// C has a value when something changed since the last Changed.
+// C has a value when something changed since the last Changed or
+// SoundsChanged.
 func (w *LibraryWatcher) C() <-chan struct{} { return w.c }
 
 // Changed returns the folders whose contents changed since it was last
@@ -48,6 +51,16 @@ func (w *LibraryWatcher) Changed() []int64 {
 	return out
 }
 
+// SoundsChanged reports whether a Sound was added, edited or deleted
+// since it was last called.
+func (w *LibraryWatcher) SoundsChanged() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	changed := w.sounds
+	w.sounds = false
+	return changed
+}
+
 // Close stops the LibraryWatcher.
 func (w *LibraryWatcher) Close() {
 	w.s.watchers.mu.Lock()
@@ -61,13 +74,27 @@ func (w *LibraryWatcher) Close() {
 // folder a Track or folder left or entered, and a renamed, moved or deleted
 // folder itself, since it shows its own name.
 func (s *Store) libraryChanged(folders ...int64) {
+	s.notify(func(w *LibraryWatcher) {
+		for _, f := range folders {
+			w.pending[f] = true
+		}
+	})
+}
+
+// soundsChanged tells every LibraryWatcher that the Sounds changed. Every
+// store method that adds, edits or deletes a Sound calls it once its
+// change is committed.
+func (s *Store) soundsChanged() {
+	s.notify(func(w *LibraryWatcher) { w.sounds = true })
+}
+
+// notify notes a change in every LibraryWatcher with note, and wakes it.
+func (s *Store) notify(note func(*LibraryWatcher)) {
 	s.watchers.mu.Lock()
 	defer s.watchers.mu.Unlock()
 	for w := range s.watchers.all {
 		w.mu.Lock()
-		for _, f := range folders {
-			w.pending[f] = true
-		}
+		note(w)
 		w.mu.Unlock()
 		select {
 		case w.c <- struct{}{}:

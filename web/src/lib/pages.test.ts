@@ -34,6 +34,24 @@ describe("mayOpen", () => {
     expect(mayOpen(pageInfo("egresses"), session(false), egress(true))).toBe(false);
   });
 
+  it("opens the Sounds to those who may play a Sound on the Host or any Instance, or manage them", () => {
+    const sounds = pageInfo("sounds");
+    expect(mayOpen(sounds, session(false))).toBe(false);
+    expect(mayOpen(sounds, session(false, ["library.view"]), {}, ["playback.control"])).toBe(false);
+    expect(mayOpen(sounds, session(false, ["sounds.play"]))).toBe(true);
+    expect(mayOpen(sounds, session(false, ["sounds.manage"]))).toBe(true);
+    expect(mayOpen(sounds, session(false), {}, ["sounds.play"])).toBe(true);
+  });
+
+  it("counts Permissions held on an Instance only for pages that say so", () => {
+    expect(mayOpen(pageInfo("users"), session(false), {}, ["users.manage"])).toBe(false);
+  });
+
+  it("hides the Sounds while the soundboard is off", () => {
+    const off = { soundboard: { on: false, name: "the soundboard", reason: "", forced: false } };
+    expect(mayOpen(pageInfo("sounds"), session(true), off)).toBe(false);
+  });
+
   it("opens the SinusBot import report to Owners only, whatever their Permissions", () => {
     const all = ["users.manage", "roles.manage", "library.view"];
     expect(may(session(false, all), "import")).toBe(false);

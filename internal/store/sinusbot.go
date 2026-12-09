@@ -232,6 +232,9 @@ func (s *Store) ImportSinusBot(ctx context.Context, in SinusBotImport) ([]SinusB
 		return nil, err
 	}
 	s.libraryChanged(0)
+	if len(in.Sounds) > 0 {
+		s.soundsChanged()
+	}
 	return out, nil
 }
 
