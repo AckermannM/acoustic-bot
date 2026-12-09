@@ -5,6 +5,7 @@
   // own and those shared with them, which they may test; an Owner sees,
   // pauses and revokes every one, but tests only those they may use.
   // Tests go through the same rules as any job, into the usage log.
+  import { egressImage } from "$lib/egress-image";
   import { formatWhen } from "$lib/format";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
@@ -25,7 +26,8 @@
     type Session,
   } from "$lib/api";
 
-  let { session }: { session: Session } = $props();
+  // The Host's version, from /about: Add egress names the same version's image.
+  let { session, hostVersion }: { session: Session; hostVersion: string | undefined } = $props();
 
   let egresses = $state<Egress[] | null>(null);
   let error = $state<string | null>(null);
@@ -120,7 +122,7 @@
       `  -e ACOUSTIC_URL=${location.origin} \\`,
       `  -e ACOUSTIC_PAIRING_TOKEN=${p.token} \\`,
       "  -v acoustic-bot-egress:/data \\",
-      "  ghcr.io/ackermannm/acoustic-bot-egress:main",
+      `  ${egressImage(hostVersion)}`,
     ].join("\n");
 
 

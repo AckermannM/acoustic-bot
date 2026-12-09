@@ -241,7 +241,7 @@
           {:else if view.page === "account"}
             <Account {session} {emailEnabled} onSignOut={doSignOut} onChanged={reloadSession} />
           {:else if view.page === "egresses"}
-            <Egresses {session} />
+            <Egresses {session} hostVersion={about?.version} />
           {:else if view.page === "sounds"}
             <Sounds {instances} manage={session.permissions.includes("sounds.manage")} />
           {:else if view.page === "voice"}

@@ -18,7 +18,7 @@ To upgrade, change the tag (or replace the binary) to the Host's new version and
 
 ## Pairing
 
-1. In the web UI, open **Egresses** and click **Add egress** (this needs the *Pair an egress* Permission). It shows a one-time pairing token, valid for an hour, and a ready `docker run` command.
+1. In the web UI, open **Egresses** and click **Add egress** (this needs the *Pair an egress* Permission). It shows a one-time pairing token, valid for an hour, and a ready `docker run` command with the image of the Host's own version (`main` on an unreleased Host).
 2. Start the Egress at home with `ACOUSTIC_URL` set to the Host's address and `ACOUSTIC_PAIRING_TOKEN` to the token, as below.
 3. The Egress swaps the token for a long-lived credential and keeps it in its data volume (`credential.json`, mode 0600). The token can't be used again. The web UI shows the Egress as connected.
 4. Click **Test**: the Host runs a short yt-dlp extraction through the Egress and shows what it found.
