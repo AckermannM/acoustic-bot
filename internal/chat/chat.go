@@ -27,7 +27,7 @@ type Store interface {
 	Policy(ctx context.Context) (access.Policy, error)
 	UserByVoiceIdentity(ctx context.Context, uid string) (store.User, error)
 	RedeemLinkCode(ctx context.Context, code, uid string, now time.Time) (store.User, error)
-	CreatePasswordReset(ctx context.Context, userID int64, now, expires time.Time) (string, error)
+	CreatePasswordReset(ctx context.Context, userID int64, kind store.ResetKind, now, expires time.Time) (string, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
 	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
@@ -314,7 +314,7 @@ func (r *Router) reset(c Call) string {
 		return "This Host has no web address set, so it can't build a reset link. Ask an Admin for one."
 	}
 	now := r.o.Now()
-	token, err := r.o.Store.CreatePasswordReset(c.Ctx, c.User.ID, now, now.Add(resetLinkLifetime))
+	token, err := r.o.Store.CreatePasswordReset(c.Ctx, c.User.ID, store.ResetByChat, now, now.Add(resetLinkLifetime))
 	if err != nil {
 		r.log.Error("chat: issue password reset", "err", err)
 		return internalErrorReply

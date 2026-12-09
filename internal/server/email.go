@@ -29,8 +29,25 @@ func (a *api) smtpConfig(ctx context.Context) (cfg acmail.Config, saved bool, er
 // emailEnabled reports whether the Host can send email with links in it:
 // it has SMTP settings and knows its own address.
 func (a *api) emailEnabled(ctx context.Context) (bool, error) {
+	why, err := a.cantEmail(ctx)
+	return err == nil && why == "", err
+}
+
+// cantEmail says what keeps the Host from sending email with links in
+// it, or "" if nothing does.
+func (a *api) cantEmail(ctx context.Context) (string, error) {
 	cfg, _, err := a.smtpConfig(ctx)
-	return err == nil && cfg.Enabled() && a.o.PublicURL != "" && a.o.Mail != nil, err
+	switch {
+	case err != nil:
+		return "", err
+	case !cfg.Enabled():
+		return "SMTP isn't set up", nil
+	case a.o.PublicURL == "":
+		return "ACOUSTIC_BOT_PUBLIC_URL isn't set", nil
+	case a.o.Mail == nil:
+		return "this Host has no way to send email", nil
+	}
+	return "", nil
 }
 
 // canEmail reports whether the Host can send email, and otherwise answers

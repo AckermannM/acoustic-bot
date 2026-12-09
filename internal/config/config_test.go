@@ -3,9 +3,12 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/AckermannM/acoustic-bot/internal/config"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 )
 
@@ -137,5 +140,41 @@ func TestBadSMTPOrPublicURLSettingsAreRejected(t *testing.T) {
 				t.Error("expected an error")
 			}
 		})
+	}
+}
+
+func TestFeatureSwitchesAreForcedOnlyByTrueOrFalse(t *testing.T) {
+	cases := map[string]feature.Force{
+		"":      feature.Unforced,
+		"true":  feature.ForcedOn,
+		"TRUE":  feature.ForcedOn,
+		"false": feature.ForcedOff,
+		"False": feature.ForcedOff,
+	}
+	for v, want := range cases {
+		cfg, err := config.Load(env(map[string]string{"ACOUSTIC_BOT_PASSWORD_RESET_ENABLED": v}))
+		if err != nil {
+			t.Fatalf("%q: %v", v, err)
+		}
+		if got := cfg.Features[feature.PasswordReset]; got != want {
+			t.Errorf("%q: forced = %v, want %v", v, got, want)
+		}
+	}
+	cfg, err := config.Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Features[feature.PasswordReset]; got != feature.Unforced {
+		t.Errorf("unset: forced = %v, want unforced", got)
+	}
+	for _, v := range []string{"1", "0", "t", "yes", "disabled", " true"} {
+		_, err := config.Load(env(map[string]string{"ACOUSTIC_BOT_PASSWORD_RESET_ENABLED": v}))
+		if err == nil {
+			t.Errorf("%q: expected an error", v)
+			continue
+		}
+		if msg := err.Error(); !strings.Contains(msg, "ACOUSTIC_BOT_PASSWORD_RESET_ENABLED") || !strings.Contains(msg, strconv.Quote(v)) {
+			t.Errorf("%q: error %q doesn't name the variable and the value", v, msg)
+		}
 	}
 }

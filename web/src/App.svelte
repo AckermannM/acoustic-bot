@@ -51,6 +51,7 @@
   const loadAbout = () => getAbout().then((a) => (about = a), showError);
   loadAbout();
   const emailEnabled = $derived(about?.emailEnabled ?? false);
+  const resetByEmail = $derived(about?.passwordResetByEmail ?? false);
 
   // undefined while loading; null when signed out.
   let session = $state<Session | null | undefined>(undefined);
@@ -301,7 +302,7 @@
           }}
         />
       {:else if session === null}
-        <SignInForm setup={setupRequired} {emailEnabled} onSignedIn={(s) => (session = s)} />
+        <SignInForm setup={setupRequired} {resetByEmail} onSignedIn={(s) => (session = s)} />
       {/if}
     </main>
     <footer class="flex flex-wrap items-center gap-2 px-4 py-3 text-sm text-muted-foreground">

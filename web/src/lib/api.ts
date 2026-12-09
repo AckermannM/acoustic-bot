@@ -7,6 +7,8 @@ export type About = {
   sourceUrl: string;
   /** Whether the Host can send email; its email features are hidden otherwise. */
   emailEnabled: boolean;
+  /** Whether to offer a password reset by email: its Feature switch is on and the Host can send email. */
+  passwordResetByEmail: boolean;
 };
 
 export type Session = {
@@ -844,6 +846,28 @@ export const getActivitySettings = () => call<ActivitySettings>("GET", "/setting
 
 /** Sets how many days the activity log keeps entries (needs Host settings); older ones go at once. */
 export const saveActivitySettings = (s: ActivitySettings) => call<ActivitySettings>("PUT", "/settings/activity", s);
+
+/** A Feature switch: turns one optional feature off for everyone. */
+export type FeatureSwitch = {
+  key: string;
+  /** What it turns on and off, such as "password reset by email". */
+  name: string;
+  description: string;
+  on: boolean;
+  /** The choice saved here, which applies while not forced. */
+  saved: boolean;
+  /** Whether env forces it, over the saved choice. */
+  forced: boolean;
+  env: string;
+  /** What keeps the feature from working even while on, such as "SMTP isn't set up"; "" if nothing does. */
+  unusable: string;
+};
+
+export const getFeatures = () => call<FeatureSwitch[]>("GET", "/settings/features");
+
+/** Turns a Feature switch on or off (needs Host settings); refused with 409 while forced. */
+export const setFeature = (key: string, on: boolean) =>
+  call<FeatureSwitch>("PUT", `/settings/features/${encodeURIComponent(key)}`, { on });
 
 /** A residential Egress: yt-dlp traffic leaves through its home connection. */
 export type Egress = {

@@ -33,7 +33,7 @@ func TestDumpKeepsTheDataButNoSecrets(t *testing.T) {
 	if _, err := db.CreateSession(ctx, owner.ID, now, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreatePasswordReset(ctx, owner.ID, now, now.Add(time.Hour)); err != nil {
+	if _, err := db.CreatePasswordReset(ctx, owner.ID, store.ResetIssued, now, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.StartEmailChange(ctx, owner.ID, "alice@example.org", now, now.Add(time.Hour)); err != nil {
