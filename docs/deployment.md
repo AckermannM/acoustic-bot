@@ -35,10 +35,23 @@ Configuration comes from environment variables. You can also set any of them as 
 | `ACOUSTIC_BOT_SMTP_USERNAME` | none | |
 | `ACOUSTIC_BOT_SMTP_PASSWORD` | none | Best set as `ACOUSTIC_BOT_SMTP_PASSWORD_FILE`. |
 | `ACOUSTIC_BOT_SMTP_FROM` | none | The sender, such as `acoustic-bot <bot@example.org>`. |
+| `ACOUSTIC_BOT_PASSWORD_RESET_ENABLED` | none | Forces the password reset by email Feature switch (below): `true` or `false`, in any case. |
+
+## Feature switches
+
+Optional features each have a **Feature switch** that turns them off for everyone, Owners included. Anyone with *edit Host settings* turns them on and off on the **Features** card under **Host settings**, and each change goes to the activity log. They are all on unless turned off.
+
+Each switch has a variable, `ACOUSTIC_BOT_<FEATURE>_ENABLED`, that forces it over the web UI. It takes only `true` or `false`, in any letter case; any other value stops the Host from starting. Unset or empty leaves the switch to the web UI. A forced switch shows locked on the Features card with its variable's name, and the choice saved in the web UI applies again once the variable is gone. The server log names each forced switch at startup.
+
+A switch only allows a feature: one that is on still needs its setup, and the Features card says what is missing.
+
+| Switch | Variable | Off means |
+|---|---|---|
+| Password reset by email | `ACOUSTIC_BOT_PASSWORD_RESET_ENABLED` | The sign-in form offers no reset by email, and reset links already sent by email wait until it is back on. Reset links a User manager issues, `!reset` in chat and invites keep working. |
 
 ## Email
 
-acoustic-bot sends email for invites, to confirm a User's address, and for password resets. An Owner sets up SMTP under **Host settings** in the web UI and can send a test mail from there. The `ACOUSTIC_BOT_SMTP_*` variables pre-fill those settings: they apply until an Owner saves their own, and again after an Owner removes them. The SMTP password an Owner saves is kept in the database, so encrypt the disk and backups (below).
+acoustic-bot sends email for invites, to confirm a User's address, and for password resets while their Feature switch is on. An Owner sets up SMTP under **Host settings** in the web UI and can send a test mail from there. The `ACOUSTIC_BOT_SMTP_*` variables pre-fill those settings: they apply until an Owner saves their own, and again after an Owner removes them. The SMTP password an Owner saves is kept in the database, so encrypt the disk and backups (below).
 
 Without SMTP, or without `ACOUSTIC_BOT_PUBLIC_URL`, the web UI hides its email features. Invites by link, reset links issued by a User manager and `!reset` in chat (which needs `ACOUSTIC_BOT_PUBLIC_URL`) work without email.
 

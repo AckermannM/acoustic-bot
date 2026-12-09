@@ -21,6 +21,11 @@ describe("mayOpen", () => {
     expect(may(session(false, ["users.manage"]), "users")).toBe(true);
   });
 
+  it("opens Host settings to those who may edit them, for the Features card", () => {
+    expect(may(session(false, ["users.manage"]), "settings")).toBe(false);
+    expect(may(session(false, ["host.settings"]), "settings")).toBe(true);
+  });
+
   it("opens the SinusBot import report to Owners only, whatever their Permissions", () => {
     const all = ["users.manage", "roles.manage", "library.view"];
     expect(may(session(false, all), "import")).toBe(false);

@@ -22,6 +22,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/config"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/server"
@@ -245,12 +246,14 @@ func serve() error {
 			// The SinusBot importer saves its reports there.
 			ImportReports: filepath.Join(cfg.DataDir, sinusbot.ReportsDir),
 			YtDlp:         ytdlpUpdater,
+			Features:      cfg.Features,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("acoustic-bot started", "version", version, "listen", cfg.Listen, "data_dir", cfg.DataDir)
+	feature.LogForced(log, cfg.Features)
 	if cfg.PublicURL == "" {
 		log.Warn("ACOUSTIC_BOT_PUBLIC_URL is not set: email and the reset links sent in chat are off")
 	}

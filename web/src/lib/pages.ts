@@ -49,7 +49,7 @@ export const pages: PageInfo[] = [
   { page: "users", title: "Users", section: "Administration", icon: UsersIcon, needs: "users.manage" },
   { page: "roles", title: "Roles & Grants", section: "Administration", icon: ShieldIcon, needs: "roles.manage" },
   { page: "activity", title: "Activity log", section: "Administration", icon: ScrollTextIcon, needs: "users.manage" },
-  { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, ownerOnly: true },
+  { page: "settings", title: "Host settings", section: "Administration", icon: SettingsIcon, needs: "host.settings" },
   { page: "egresses", title: "Egresses", section: "Administration", icon: HouseWifiIcon, needs: "egress.pair" },
   { page: "import", title: "SinusBot import", section: "Administration", icon: FileInputIcon, ownerOnly: true },
   { page: "account", title: "Account", section: "Profile", icon: UserIcon },

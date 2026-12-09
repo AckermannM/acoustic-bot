@@ -16,6 +16,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/blob"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/egress/wire"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
@@ -55,14 +56,16 @@ type Store interface {
 	ConfirmEmail(ctx context.Context, token string, now time.Time) (store.User, error)
 	RemoveEmail(ctx context.Context, userID int64) error
 
-	CreatePasswordReset(ctx context.Context, userID int64, now, expires time.Time) (string, error)
-	ResetPassword(ctx context.Context, token, passwordHash string, now time.Time) (store.User, error)
+	CreatePasswordReset(ctx context.Context, userID int64, kind store.ResetKind, now, expires time.Time) (string, error)
+	ResetPassword(ctx context.Context, token, passwordHash string, now time.Time, refused ...store.ResetKind) (store.User, error)
 
 	// Setting reads a Host setting into v, reporting false if it was
 	// never saved.
 	Setting(ctx context.Context, key store.SettingKey, v any) (bool, error)
 	SetSetting(ctx context.Context, key store.SettingKey, v any) error
 	DeleteSetting(ctx context.Context, key store.SettingKey) error
+	// The Feature switches' saved choices.
+	feature.Store
 
 	Roles(ctx context.Context) ([]access.Role, error)
 	CreateRole(ctx context.Context, name string, perms []access.Permission, now time.Time) (access.Role, error)
@@ -211,6 +214,8 @@ type Options struct {
 	ImportReports string
 	// YtDlp keeps yt-dlp current; Owners see and set it.
 	YtDlp YtDlp
+	// Features is what the environment forces, per Feature switch.
+	Features feature.Overrides
 }
 
 // New returns the root handler.
@@ -221,6 +226,7 @@ func New(o Options) http.Handler {
 func newHandler(o Options, extra ...route) http.Handler {
 	a := &api{
 		o:               o,
+		features:        feature.New(o.Store, o.Features),
 		resetsPerClient: newRateLimit(20, time.Hour),
 		resetsPerUser:   newRateLimit(3, time.Hour),
 	}
@@ -238,6 +244,8 @@ func newHandler(o Options, extra ...route) http.Handler {
 // api holds the /api/v1 endpoints.
 type api struct {
 	o Options
+	// features answers whether a feature is on.
+	features *feature.Switches
 	// resetsPerClient and resetsPerUser limit password reset emails by
 	// the client asking and by the User they go to.
 	resetsPerClient *rateLimit
@@ -328,6 +336,8 @@ func (a *api) routes() []route {
 		{"POST /api/v1/settings/smtp/test", ownerOnly, a.testSMTP},
 		{"GET /api/v1/settings/ytdlp", ownerOnly, a.getYtDlp},
 		{"PUT /api/v1/settings/ytdlp", ownerOnly, a.putYtDlp},
+		{"GET /api/v1/settings/features", requires(access.EditHostSettings), a.listFeatures},
+		{"PUT /api/v1/settings/features/{key}", requires(access.EditHostSettings), a.setFeature},
 		{"GET /api/v1/settings/ytdlp/cookies", ownerOnly, a.getCookies},
 		{"PUT /api/v1/settings/ytdlp/cookies", ownerOnly, a.putCookies},
 		{"DELETE /api/v1/settings/ytdlp/cookies", ownerOnly, a.deleteCookies},
@@ -383,12 +393,18 @@ func (a *api) about(w http.ResponseWriter, r *http.Request, _ *caller) {
 	if err != nil {
 		slog.WarnContext(r.Context(), "read SMTP settings", "err", err)
 	}
+	resetByEmail, err := a.features.On(r.Context(), feature.PasswordReset)
+	if err != nil {
+		slog.WarnContext(r.Context(), "read Feature switch", "err", err)
+	}
 	writeJSON(w, http.StatusOK, about{
 		Name:         "acoustic-bot",
 		Version:      a.o.Version,
 		Licence:      "AGPL-3.0-or-later",
 		SourceURL:    a.o.SourceURL,
 		EmailEnabled: email,
+
+		PasswordResetByEmail: email && resetByEmail,
 	})
 }
 
@@ -434,6 +450,10 @@ type about struct {
 	SourceURL string `json:"sourceUrl"`
 	// EmailEnabled tells the web UI whether to offer its email features.
 	EmailEnabled bool `json:"emailEnabled"`
+	// PasswordResetByEmail tells the web UI whether to offer "Forgot your
+	// password?" by email: its Feature switch is on and the Host can send
+	// email.
+	PasswordResetByEmail bool `json:"passwordResetByEmail"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

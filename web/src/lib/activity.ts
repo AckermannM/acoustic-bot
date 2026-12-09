@@ -45,6 +45,8 @@ const phrases: Record<string, string> = {
   "egress.shared": "shared the Egress {s}",
   "egress.share_edited": "changed the quota of the Egress {s}",
   "egress.unshared": "stopped sharing the Egress {s}",
+  "feature.turned_on": "turned on {s}",
+  "feature.turned_off": "turned off {s}",
 };
 
 /**

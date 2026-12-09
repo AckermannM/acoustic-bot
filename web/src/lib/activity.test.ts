@@ -27,6 +27,15 @@ describe("whatHappened", () => {
     expect(whatHappened(entry("egress.unshared", "Home with bob"))).toBe("stopped sharing the Egress Home with bob");
   });
 
+  it("says which Feature switch was turned off or on", () => {
+    expect(whatHappened(entry("feature.turned_off", "password reset by email"))).toBe(
+      "turned off password reset by email",
+    );
+    expect(whatHappened(entry("feature.turned_on", "password reset by email"))).toBe(
+      "turned on password reset by email",
+    );
+  });
+
   it("says what came from SinusBot", () => {
     expect(whatHappened(entry("track.imported", "Band – Song"))).toBe("imported the Track Band – Song from SinusBot");
     expect(whatHappened(entry("track.reimported", "Band – Song"))).toBe(

@@ -8,15 +8,15 @@
 
   let {
     setup,
-    emailEnabled,
+    resetByEmail,
     onSignedIn,
-  }: { setup: boolean; emailEnabled: boolean; onSignedIn: (s: Session) => void } = $props();
+  }: { setup: boolean; resetByEmail: boolean; onSignedIn: (s: Session) => void } = $props();
 
   let username = $state("");
   let password = $state("");
 
   // Forgot the password: how to reset it, and a reset by email when the
-  // Host can send email.
+  // Host can send email and its Feature switch is on.
   let forgot = $state(false);
   let login = $state("");
   let resetSent = $state(false);
@@ -67,7 +67,7 @@
           Send <code>!reset</code> to an Instance in TeamSpeak chat from a linked Voice identity, and the link
           comes back in a private message; or ask an Admin for a reset link.
         </p>
-        {#if emailEnabled}
+        {#if resetByEmail}
           {#if resetSent}
             <p class="text-sm" role="status">
               If that account has a confirmed email address, a reset link is on its way to it.
