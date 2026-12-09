@@ -69,6 +69,7 @@ func TestARouteWithoutAScopeRefusesEveryToken(t *testing.T) {
 	all := h.app(h.owner.personalToken("Everything", []string{"sounds:read", "sounds:play", "playback:read", "playback:control"}).Token)
 	for _, rt := range []struct{ method, target, body string }{
 		{http.MethodPost, "/api/v1/tracks", ""},
+		{http.MethodPost, "/api/v1/sounds", ""},
 		{http.MethodGet, "/api/v1/playlists", ""},
 		{http.MethodGet, "/api/v1/users", ""},
 		{http.MethodGet, "/api/v1/apps", ""},
@@ -162,6 +163,22 @@ func TestAGrantLimitedToAnInstanceWorksThereOnly(t *testing.T) {
 	res := app.do(http.MethodGet, "/api/v1/instances", "")
 	if got := decodeAs[[]instanceBody](t, res); len(got) != 1 || got[0].ID != a.ID {
 		t.Errorf("listed Instances = %+v, want A only", got)
+	}
+}
+
+func TestWhereIAmIgnoresInstancesOutsideTheAppsGrant(t *testing.T) {
+	h := newSoundHost(t)
+	b := h.connected(inMusicJSON)
+	a := h.connected(inMusic2JSON)
+	pat, pu := h.addUser("pat")
+	h.grant(toUser(h.role("Listener"), pu))
+	h.linkAndJoin(pu, map[string]string{"uid-pat": "2"})
+	deck := h.app(pat.personalToken("Deck", []string{"sounds:play"}, a.ID).Token)
+
+	// B has the lower ID, so pat's session would play there.
+	h.mustPlayOn(playWhereIAm(deck, h.rimshot), a.ID, "Rimshot")
+	if s := h.get(b.ID).Status.Sound; s != nil {
+		t.Errorf("B plays %+v, want no Sound", s)
 	}
 }
 

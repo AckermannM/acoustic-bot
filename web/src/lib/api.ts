@@ -466,8 +466,22 @@ export function uploadTrack(
   folderId: number | null,
   onProgress: (sent: number) => void,
 ): Promise<Uploaded> {
-  // fetch can't report upload progress; XMLHttpRequest can.
   const path = folderId === null ? "/tracks" : `/tracks?folder=${folderId}`;
+  return postFile<Uploaded[]>(path, file, onProgress, (b) => Array.isArray(b) && b.length === 1).then((b) => b[0]);
+}
+
+/**
+ * Posts one file as multipart/form-data in the field "file", telling
+ * onProgress the fraction sent so far, and resolves with the answer if
+ * fits says it is the one expected. It fails with an ApiError otherwise.
+ */
+function postFile<T>(
+  path: string,
+  file: File,
+  onProgress: (sent: number) => void,
+  fits: (body: unknown) => boolean,
+): Promise<T> {
+  // fetch can't report upload progress; XMLHttpRequest can.
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/v1${path}`);
@@ -475,14 +489,15 @@ export function uploadTrack(
     xhr.responseType = "json";
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
-      const body = xhr.response as Uploaded[] | { error?: string } | null;
-      if (xhr.status >= 200 && xhr.status < 300 && Array.isArray(body) && body.length === 1) {
-        resolve(body[0]);
+      const body = xhr.response as unknown;
+      if (xhr.status >= 200 && xhr.status < 300 && fits(body)) {
+        resolve(body as T);
         return;
       }
       if (xhr.status === 403) forbiddenListeners.forEach((f) => f());
-      const message = body && !Array.isArray(body) && body.error;
-      reject(new ApiError(xhr.status, message || `POST /api/v1${path}: ${xhr.status} ${xhr.statusText}`));
+      const error = (body as { error?: unknown } | null)?.error;
+      const message = typeof error === "string" && error ? error : `POST /api/v1${path}: ${xhr.status} ${xhr.statusText}`;
+      reject(new ApiError(xhr.status, message));
     };
     xhr.onerror = () => reject(new Error("The upload broke off."));
     const form = new FormData();
@@ -490,6 +505,24 @@ export function uploadTrack(
     xhr.send(form);
   });
 }
+
+/** What uploading files as Sounds did: the Sounds added and the files rejected, with why. */
+export type SoundUpload = { added: Sound[]; rejected: { file: string; reason: string }[] };
+
+/**
+ * Uploads one file as a Sound, named after the file, telling onProgress
+ * the fraction sent so far. A file that isn't audio, or is longer than the
+ * maximum Sound length, comes back among the rejected.
+ */
+export const uploadSound = (file: File, onProgress: (sent: number) => void) =>
+  postFile<SoundUpload>("/sounds", file, onProgress, (b) => typeof b === "object" && b !== null && "added" in b);
+
+/** Renames a Sound or sets its own volume, 1 to 100, or null for the default. */
+export const editSound = (id: number, edit: Partial<{ name: string; volume: number | null }>) =>
+  call<Sound>("PATCH", `/sounds/${id}`, edit);
+
+/** Deletes a Sound. If it is playing, it plays to its end. */
+export const deleteSound = (id: number) => call<void>("DELETE", `/sounds/${id}`);
 
 /** Changes a Track's metadata or moves it to a folder (null: the top). Its audio stays as uploaded. */
 export const editTrack = (
@@ -784,6 +817,14 @@ export type LinkSettings = { playlistMax: number };
 export const getLinkSettings = () => call<LinkSettings>("GET", "/settings/links");
 
 export const saveLinkSettings = (s: LinkSettings) => call<LinkSettings>("PUT", "/settings/links", s);
+
+/** The soundboard's Host settings: the longest Sound an upload may add. */
+export type SoundboardSettings = { maxLengthSeconds: number };
+
+export const getSoundboardSettings = () => call<SoundboardSettings>("GET", "/settings/soundboard");
+
+export const saveSoundboardSettings = (s: SoundboardSettings) =>
+  call<SoundboardSettings>("PUT", "/settings/soundboard", s);
 
 /** Whether YouTube cookies are set for yt-dlp; once saved, they are never shown again. */
 export const getYtDlpCookies = () => call<{ set: boolean }>("GET", "/settings/ytdlp/cookies");

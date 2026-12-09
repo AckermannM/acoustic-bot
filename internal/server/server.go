@@ -89,7 +89,12 @@ type Store interface {
 
 	// Sounds returns every Sound, by name.
 	Sounds(ctx context.Context) ([]store.Sound, error)
+	CreateSound(ctx context.Context, blob, name string, duration time.Duration, addedBy int64, now time.Time) (store.Sound, error)
 	Sound(ctx context.Context, id int64) (store.Sound, error)
+	EditSound(ctx context.Context, id int64, name string, volume int) error
+	DeleteSound(ctx context.Context, id int64) (store.Sound, bool, error)
+	SoundMaxLength(ctx context.Context) (time.Duration, error)
+	SetSoundMaxLength(ctx context.Context, d time.Duration) error
 
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
@@ -369,6 +374,9 @@ func (a *api) routes() []route {
 		{"GET /api/v1/sounds", listSoundsNeed.withScope(access.ScopeSoundsRead), a.listSounds},
 		{"POST /api/v1/sounds/{id}/play", soundControlNeed.withScope(access.ScopeSoundsPlay), a.playSound},
 		{"POST /api/v1/sounds/stop", soundControlNeed.withScope(access.ScopeSoundsPlay), a.stopSound},
+		{"POST /api/v1/sounds", manageSoundsNeed, a.uploadSounds},
+		{"PATCH /api/v1/sounds/{id}", manageSoundsNeed, a.editSound},
+		{"DELETE /api/v1/sounds/{id}", manageSoundsNeed, a.deleteSound},
 
 		{"GET /api/v1/apps", myAppsNeed, a.listApps},
 		{"POST /api/v1/apps", personalTokenNeed, a.createPersonalToken},
