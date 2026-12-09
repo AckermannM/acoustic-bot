@@ -31,9 +31,11 @@
     type RepeatMode,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
+  import type { Features } from "$lib/pages";
   import { toast } from "svelte-sonner";
 
-  let { instances }: { instances: Instances } = $props();
+  let { instances, features }: { instances: Instances; /** Which Feature switches are on, by key. */ features: Features } =
+    $props();
 
   let error = $state<string | null>(null);
   // The volume being dragged to, shown until the Host confirms it.
@@ -88,7 +90,7 @@
               ? " · paused while reconnecting"
               : ""}
         </p>
-        {#if st.playing.stream && i.permissions.includes("links.download")}
+        {#if st.playing.stream && features.downloads !== false && i.permissions.includes("links.download")}
           <Button size="sm" variant="outline" class="mt-1" disabled={saving} onclick={() => save(i)}>
             <LibraryIcon aria-hidden="true" />
             Save to Library

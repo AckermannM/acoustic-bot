@@ -29,6 +29,9 @@ const (
 	// Off, yt-dlp jobs go direct from the Host; pairings and shares are
 	// kept.
 	Egress
+	// Downloads is saving links to the Library with yt-dlp: links,
+	// playlists, the Stream that plays, and a Playlist's refresh.
+	Downloads
 
 	count
 )
@@ -60,6 +63,12 @@ var switches = [count]Switch{
 		Name:        "Egresses",
 		Description: "Users may pair Egresses at home, and links are fetched through them. Off, links are fetched from the Host; pairings are kept.",
 		Env:         "ACOUSTIC_BOT_EGRESS_ENABLED",
+	},
+	Downloads: {
+		Key:         "downloads",
+		Name:        "downloading links",
+		Description: "Links, playlists and the Stream that plays can be saved to the Library with yt-dlp.",
+		Env:         "ACOUSTIC_BOT_DOWNLOADS_ENABLED",
 	},
 }
 

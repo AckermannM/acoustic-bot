@@ -17,6 +17,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -69,6 +70,10 @@ type Options struct {
 	// channel sends its link this way. Without it, !reset works only in
 	// a private message.
 	Whisper func(ctx context.Context, instanceID int64, to voice.Speaker, text string) error
+	// FeatureOn reports whether a Feature switch is on; a command whose
+	// feature is off answers with the switch's reason, whoever sends it.
+	// Every feature is on if nil.
+	FeatureOn func(ctx context.Context, id feature.ID) (bool, error)
 	// LinkWait is how long a link command waits for its answer before
 	// it says that the answer comes later; DefaultLinkWait if 0.
 	LinkWait time.Duration
@@ -91,6 +96,10 @@ type Command struct {
 	// NeedsAll lists Permissions on the Instance the command needs, on
 	// top of Needs, every one of them.
 	NeedsAll []access.Permission
+	// When lists the Feature switches the command needs on. One that is
+	// off refuses everyone with its reason, before the Permissions are
+	// checked, and hides the command from help.
+	When []feature.ID
 	// Run carries the command out and returns the answer.
 	Run func(Call) string
 }
@@ -197,6 +206,12 @@ func (r *Router) Handle(ctx context.Context, instanceID int64, m voice.Message) 
 		return fmt.Sprintf("Unknown command %s%s. Send %shelp for the commands you may use.", prefix, name, prefix)
 	}
 
+	if off, err := r.off(ctx, cmd); err != nil {
+		r.log.Error("chat: read Feature switch", "instance", instanceID, "err", err)
+		return internalErrorReply
+	} else if off != nil {
+		return off.Reason()
+	}
 	call := Call{Ctx: ctx, Instance: in, Message: m, Args: strings.TrimSpace(args)}
 	if call.Permissions, err = r.permissions(ctx, &call); err != nil {
 		r.log.Error("chat: look up Permissions", "instance", instanceID, "err", err)
@@ -243,6 +258,25 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 	return policy.On(who, access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress}), nil
 }
 
+// off returns the first of the Feature switches c needs that is off, or
+// nil if none is.
+func (r *Router) off(ctx context.Context, c Command) (*feature.Switch, error) {
+	if r.o.FeatureOn == nil {
+		return nil, nil
+	}
+	for _, id := range c.When {
+		on, err := r.o.FeatureOn(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !on {
+			sw := feature.Get(id)
+			return &sw, nil
+		}
+	}
+	return nil, nil
+}
+
 func allowed(c Command, perms access.Set) bool {
 	return perms.HasAll(c.NeedsAll...) && (len(c.Needs) == 0 || perms.HasAny(c.Needs...))
 }
@@ -254,6 +288,9 @@ func (r *Router) help(call Call) string {
 	b.WriteString("Commands you may use:")
 	for _, c := range r.commands {
 		if !allowed(c, call.Permissions) {
+			continue
+		}
+		if off, err := r.off(call.Ctx, c); off != nil || err != nil {
 			continue
 		}
 		b.WriteString("\n" + prefix + c.Name)

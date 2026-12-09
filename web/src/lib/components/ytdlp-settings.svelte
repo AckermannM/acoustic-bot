@@ -5,6 +5,8 @@
   // runs direct, and the Host keeps the one picked for when they are back.
   import { formatWhen } from "$lib/format";
   import SettingsCard from "$lib/components/settings-card.svelte";
+  import YtDlpOffNote from "$lib/components/ytdlp-off-note.svelte";
+  import type { Features } from "$lib/pages";
   import { Label } from "$lib/components/ui/label/index.js";
   import {
     getYtDlp,
@@ -16,7 +18,11 @@
     type YtDlpOutcome,
   } from "$lib/api";
 
-  let { session, egressesOn }: { session: { user: { id: number } }; egressesOn: boolean } = $props();
+  let {
+    session,
+    features,
+    egressesOn,
+  }: { session: { user: { id: number } }; features: Features; egressesOn: boolean } = $props();
 
   let ytdlp = $state<YtDlp | null>(null);
   let egresses = $state<Egress[]>([]);
@@ -68,6 +74,7 @@
     {/if}
   {/snippet}
   {#snippet intro()}
+    <YtDlpOffNote {features} />
     {#if ytdlp}
       <dl class="grid gap-2 text-sm sm:grid-cols-[max-content_1fr] sm:gap-x-6">
         <dt class="text-muted-foreground">Version in use</dt>

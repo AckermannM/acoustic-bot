@@ -19,8 +19,10 @@ import (
 )
 
 // saver is a fake server.Downloads on a real store: "https://x/none" is
-// refused as no Egress would take it, and any other link becomes a Track
-// named after it. Saving a Stream makes a Track from it; a refresh adds
+// refused as no Egress would take it, "https://x/off" as if downloading
+// links went off before it started, "https://x/stopped" saves one Track
+// and stops before two more as if it went off meanwhile, and any other
+// link becomes a Track named after it. Saving a Stream makes a Track from it; a refresh adds
 // one Track named "fresh".
 type saver struct {
 	db *store.Store
@@ -45,14 +47,21 @@ func (s *saver) got() []string {
 
 func (s *saver) Download(ctx context.Context, link string, user int64, _ access.Set) (downloads.Result, error) {
 	s.ask(fmt.Sprintf("download %s for %d", link, user))
-	if link == "https://x/none" {
+	switch link {
+	case "https://x/none":
 		return downloads.Result{}, egress.ErrNoEgress
+	case "https://x/off":
+		return downloads.Result{}, downloads.ErrOff
 	}
 	t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: strings.TrimPrefix(link, "https://x/"), SourceURL: link}, user, time.Now())
 	if err != nil {
 		return downloads.Result{}, err
 	}
-	return downloads.Result{Tracks: []store.Track{t}, Added: 1}, nil
+	res := downloads.Result{Tracks: []store.Track{t}, Added: 1}
+	if link == "https://x/stopped" {
+		res.Stopped = 2
+	}
+	return res, nil
 }
 
 func (s *saver) SaveStream(ctx context.Context, t instance.Track, user int64) (store.Track, bool, error) {
@@ -100,6 +109,8 @@ type savedBody struct {
 	Instance streamedBody `json:"instance"`
 	Added    int          `json:"added"`
 	Failed   int          `json:"failed"`
+	Stopped  int          `json:"stopped"`
+	Reason   string       `json:"reason"`
 	Playlist *struct {
 		ID int64 `json:"id"`
 	} `json:"playlist"`
@@ -327,5 +338,69 @@ func TestYouTubeCookiesAreAnOptionalOwnerSettingNeverShownAgain(t *testing.T) {
 	}
 	if o.Cookies.Set() {
 		t.Error("the cookies are still there")
+	}
+}
+
+const downloadsOff = "An Owner turned off downloading links in Host settings."
+
+func TestWithDownloadingLinksOffNobodySavesALinkOwnersIncluded(t *testing.T) {
+	h, s, base := newSaveHost(t)
+	ctx := t.Context()
+	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/song"}`)
+	owner, err := h.db.UserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := h.db.CreateLinkPlaylist(ctx, "The Mix", "https://x/mix", nil, owner.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := h.owner.setFeature("downloads", false); r.code != http.StatusOK {
+		t.Fatalf("turn off: status = %d, body %s", r.code, r.msg)
+	}
+	carol, _ := h.addUser("carol")
+	for _, c := range []struct {
+		who  string
+		as   *client
+		path string
+		body string
+	}{
+		{"alice", h.owner, base + "/downloads", `{"url":"https://x/song"}`},
+		{"alice", h.owner, base + "/now-playing/save", ""},
+		{"alice", h.owner, fmt.Sprintf("/api/v1/playlists/%d/refresh", p.ID), ""},
+		// The switch comes before the Permissions: carol holds none.
+		{"carol", carol, base + "/downloads", `{"url":"https://x/song"}`},
+		{"carol", carol, fmt.Sprintf("/api/v1/playlists/%d/refresh", p.ID), ""},
+	} {
+		res := c.as.do(http.MethodPost, c.path, c.body)
+		if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), downloadsOff) {
+			t.Errorf("%s POST %s: status = %d, body %s; want 409 with the reason", c.who, c.path, res.Code, res.Body)
+		}
+	}
+	if a := s.got(); len(a) != 0 {
+		t.Errorf("asked %q, want nothing", a)
+	}
+
+	// The Library and uploads go on.
+	if code, _, body := h.owner.upload(upload{"own.mp3", "own audio"}); code != http.StatusCreated {
+		t.Errorf("upload: status = %d, body %s", code, body)
+	}
+	if res := h.owner.do(http.MethodGet, "/api/v1/playlists", ""); res.Code != http.StatusOK {
+		t.Errorf("Playlists: status = %d", res.Code)
+	}
+}
+
+func TestADownloadStoppedBySwitchingDownloadingOffSaysWhy(t *testing.T) {
+	h, _, base := newSaveHost(t)
+	res := h.owner.do(http.MethodPost, base+"/downloads", `{"url":"https://x/stopped"}`)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", res.Code, res.Body)
+	}
+	if got := decodeAs[savedBody](t, res); got.Added != 1 || got.Stopped != 2 || got.Reason != downloadsOff {
+		t.Errorf("saved = %+v, want 1 added, 2 stopped and the reason", got)
+	}
+	res = h.owner.do(http.MethodPost, base+"/downloads", `{"url":"https://x/off"}`)
+	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), downloadsOff) {
+		t.Errorf("off before it started: status = %d, body %s; want 409 with the reason", res.Code, res.Body)
 	}
 }

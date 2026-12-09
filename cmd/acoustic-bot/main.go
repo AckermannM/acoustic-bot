@@ -151,8 +151,10 @@ func serve() error {
 	if err := egresses.ListenProxy(ctx, "127.0.0.1:0"); err != nil {
 		return err
 	}
+	// Whether each optional feature is on (ADR-0004).
+	switches := feature.New(db, cfg.Features)
 	// While the Egress Feature switch is off, yt-dlp jobs go direct.
-	egressOn := feature.New(db, cfg.Features).OnFunc(feature.Egress)
+	egressOn := switches.OnFunc(feature.Egress)
 	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Enabled: egressOn, Log: log})
 
 	// yt-dlp updates itself into the data volume; the yt-dlp there comes
@@ -202,7 +204,9 @@ func serve() error {
 		YTDLP:  program,
 		Cached: links.Cached,
 		Dir:    downloadDir,
-		Log:    log,
+		// Switched off, it starts no more downloads.
+		On:  switches.OnFunc(feature.Downloads),
+		Log: log,
 	})
 	commands = chat.New(chat.Options{
 		Store:     db,
@@ -213,6 +217,7 @@ func serve() error {
 		TrackPath: blobs.Path,
 		Links:     links,
 		Downloads: saver,
+		FeatureOn: switches.On,
 		Later: func(ctx context.Context, id int64, m voice.Message, text string) {
 			if err := instances.Reply(ctx, id, m, text); err != nil {
 				log.Warn("couldn't answer in chat", "instance", id, "err", err)

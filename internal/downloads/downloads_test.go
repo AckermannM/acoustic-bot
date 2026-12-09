@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,6 +81,8 @@ type tube struct {
 	runs []string
 	// broken are links whose download fails.
 	broken map[string]bool
+	// during, if set, runs while a link downloads.
+	during func(link string)
 }
 
 func (y *tube) record(what, link, proxy string) {
@@ -117,6 +120,9 @@ func (y *tube) Info(_ context.Context, link, proxy string) (ytdlp.Info, error) {
 
 func (y *tube) Download(_ context.Context, link, proxy, dst string) error {
 	y.record("download", link, proxy)
+	if y.during != nil {
+		y.during(link)
+	}
 	if y.broken[link] {
 		return errors.New("Video unavailable")
 	}
@@ -156,6 +162,8 @@ type fixture struct {
 	// cached are the Stream cache's files, by link.
 	cached map[string]string
 	user   store.User
+	// off turns downloading links off.
+	off atomic.Bool
 }
 
 func item(i int) ytdlp.Info {
@@ -209,6 +217,7 @@ func newFixture(t *testing.T) *fixture {
 			return p, ok
 		},
 		Dir: filepath.Join(dir, "downloads"),
+		On:  func(context.Context) (bool, error) { return !f.off.Load(), nil },
 	})
 	return f
 }
@@ -585,5 +594,96 @@ func TestGuestsCantDownload(t *testing.T) {
 	f := newFixture(t)
 	if _, err := f.d.Download(t.Context(), song, 0, curator); !errors.Is(err, egress.ErrNotAUser) {
 		t.Errorf("err = %v, want ErrNotAUser", err)
+	}
+}
+
+func TestNothingDownloadsWhileDownloadingLinksIsOff(t *testing.T) {
+	f := newFixture(t)
+	f.off.Store(true)
+	if _, err := f.d.Download(t.Context(), song, f.user.ID, curator); !errors.Is(err, downloads.ErrOff) {
+		t.Errorf("Download err = %v, want ErrOff", err)
+	}
+	f.cached[song] = filepath.Join(t.TempDir(), "cached")
+	if err := os.WriteFile(f.cached[song], []byte("audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stream := instance.Track{Stream: true, URL: song, Title: "Song"}
+	if _, _, err := f.d.SaveStream(t.Context(), stream, f.user.ID); !errors.Is(err, downloads.ErrOff) {
+		t.Errorf("SaveStream err = %v, want ErrOff", err)
+	}
+	if got := f.tube.got(); len(got) != 0 {
+		t.Errorf("yt-dlp ran %q", got)
+	}
+}
+
+func TestSwitchingDownloadingOffFinishesTheItemStartedAndStartsNoMore(t *testing.T) {
+	f := newFixture(t)
+	f.tube.during = func(link string) {
+		if link == item(1).URL {
+			f.off.Store(true)
+		}
+	}
+	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tracks) != 2 || res.Added != 2 || res.Stopped != 3 || res.Failed != 0 || res.Playlist.Length != 2 {
+		t.Errorf("result = %+v, want items 0 and 1 saved and 3 not started", res)
+	}
+	if got := f.tube.downloads(); len(got) != 2 {
+		t.Errorf("downloads = %q, want only the first two", got)
+	}
+}
+
+func TestSwitchingDownloadingOffBeforeAPlaylistsFirstItemSavesNoPlaylist(t *testing.T) {
+	f := newFixture(t)
+	f.tube.mu.Lock()
+	info := f.tube.infos[mix]
+	f.tube.mu.Unlock()
+	f.d = downloads.New(downloads.Options{
+		Store: f.db, Blobs: f.blobs, Probe: probe, Router: f.router, YTDLP: f.tube, Dir: t.TempDir(),
+		// On while the request starts, off by the time the first item would.
+		On: func() func(context.Context) (bool, error) {
+			var asked atomic.Int32
+			return func(context.Context) (bool, error) { return asked.Add(1) == 1, nil }
+		}(),
+	})
+	_, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
+	if !errors.Is(err, downloads.ErrOff) {
+		t.Errorf("err = %v, want ErrOff", err)
+	}
+	if got := f.tube.downloads(); len(got) != 0 {
+		t.Errorf("downloads = %q, want none of %d items", got, len(info.Entries))
+	}
+	if ps, _ := f.db.Playlists(t.Context()); len(ps) != 0 {
+		t.Errorf("Playlists = %+v, want none", ps)
+	}
+}
+
+func TestSwitchingDownloadingOffStopsARefreshBetweenItems(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.tube.mu.Lock()
+	mixInfo := f.tube.infos[mix]
+	mixInfo.Entries = append(mixInfo.Entries, item(7), item(8))
+	f.tube.infos[mix] = mixInfo
+	f.tube.during = func(link string) {
+		if link == item(7).URL {
+			f.off.Store(true)
+		}
+	}
+	f.tube.mu.Unlock()
+	ref, err := f.d.Refresh(t.Context(), res.Playlist.ID, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref.Added != 1 || ref.Stopped != 1 || ref.Playlist.Length != 6 {
+		t.Errorf("refresh = %+v, want item 7 added and item 8 not started", ref)
+	}
+	if _, err := f.d.Refresh(t.Context(), res.Playlist.ID, f.user.ID); !errors.Is(err, downloads.ErrOff) {
+		t.Errorf("a refresh while off: err = %v, want ErrOff", err)
 	}
 }

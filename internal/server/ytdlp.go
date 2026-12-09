@@ -27,6 +27,21 @@ type ytdlpInfo struct {
 	LastUpdate *ytdlp.Result `json:"lastUpdate"`
 }
 
+// cantRunYtDlp says "yt-dlp doesn't run" if it doesn't, or "".
+func (a *api) cantRunYtDlp(ctx context.Context) (string, error) {
+	if a.o.YtDlp == nil {
+		return "yt-dlp doesn't run", nil
+	}
+	st, err := a.o.YtDlp.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	if st.Version == "" {
+		return "yt-dlp doesn't run", nil
+	}
+	return "", nil
+}
+
 func (a *api) getYtDlp(w http.ResponseWriter, r *http.Request, _ *caller) {
 	st, err := a.o.YtDlp.Status(r.Context())
 	if err != nil {

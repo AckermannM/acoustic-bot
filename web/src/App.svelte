@@ -245,11 +245,13 @@
           {:else if view.page === "queue"}
             <Queue
               {instances}
+              {features}
               onCreateInstance={session.permissions.includes("instances.manage") ? newInstance : undefined}
             />
           {:else if view.page === "playlists"}
             <Playlists
               permissions={session.permissions}
+              {features}
               userId={session.user.id}
               {instances}
               openId={view.playlist}
@@ -279,7 +281,7 @@
 
       {#if instances.selected}
         <footer class="shrink-0 border-t bg-background px-4 py-3">
-          <PlayerBar {instances} />
+          <PlayerBar {instances} {features} />
         </footer>
       {/if}
     </Sidebar.Inset>
