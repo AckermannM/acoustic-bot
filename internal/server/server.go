@@ -237,6 +237,8 @@ type Options struct {
 	// Log is the server log, which warns of Host problems as they start
 	// and records Feature switch changes; nil means slog.Default().
 	Log *slog.Logger
+	// Now is the time the Sound cooldown counts by; nil means time.Now.
+	Now func() time.Time
 }
 
 // New returns the root handler.
@@ -248,12 +250,19 @@ func newHandler(o Options, extra ...route) http.Handler {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	a := &api{
 		o:               o,
 		features:        feature.New(o.Store, o.Features),
 		resetsPerClient: newRateLimit(20, time.Hour),
 		resetsPerUser:   newRateLimit(3, time.Hour),
 		lastProblems:    &lastProblems{},
+
+		pairings:             newPairings(),
+		deviceCodesPerClient: newRateLimit(20, time.Hour),
+		wrongUserCodes:       newRateLimit(10, 10*time.Minute),
 	}
 	// Problems that start with the Host are warned of now, and work
 	// queued for a feature that is off is dropped.
@@ -288,6 +297,12 @@ type api struct {
 	resetsPerUser   *rateLimit
 	// lastProblems has each Host problem warned of as it starts.
 	lastProblems *lastProblems
+	// pairings are the Companion Apps waiting to pair. Apps may ask for
+	// so many device codes per client, and a User may type so many wrong
+	// user codes.
+	pairings             *pairings
+	deviceCodesPerClient *rateLimit
+	wrongUserCodes       *rateLimit
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
@@ -381,6 +396,11 @@ func (a *api) routes() []route {
 		{"GET /api/v1/apps", myAppsNeed, a.listApps},
 		{"POST /api/v1/apps", personalTokenNeed, a.createPersonalToken},
 		{"DELETE /api/v1/apps/{id}", myAppsNeed, a.revokeApp},
+		{"POST /api/v1/apps/device-codes", deviceCodeNeed, a.requestDeviceCode},
+		{"POST /api/v1/apps/device-codes/token", deviceCodeNeed, a.pollDeviceCode},
+		{"GET /api/v1/apps/device-codes/{userCode}", approvePairsNeed, a.showPairing},
+		{"POST /api/v1/apps/device-codes/{userCode}/approve", approvePairsNeed, a.approvePairing},
+		{"POST /api/v1/apps/device-codes/{userCode}/deny", approvePairsNeed, a.denyPairing},
 
 		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},

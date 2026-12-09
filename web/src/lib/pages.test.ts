@@ -1,6 +1,6 @@
 // Which pages a User may open (pages.ts).
 import { describe, expect, it } from "vitest";
-import { mayOpen, pageInfo, type Page } from "./pages";
+import { mayOpen, pageInfo, profilePages, type Page } from "./pages";
 
 type Signed = Parameters<typeof mayOpen>[1];
 
@@ -50,6 +50,12 @@ describe("mayOpen", () => {
   it("hides the Sounds while the soundboard is off", () => {
     const off = { soundboard: { on: false, name: "the soundboard", reason: "", forced: false } };
     expect(mayOpen(pageInfo("sounds"), session(true), off)).toBe(false);
+  });
+
+  it("opens the pair page as My apps, outside the User's menu", () => {
+    expect(may(session(false), "pair")).toBe(false);
+    expect(may(session(false, ["companion.authorise"]), "pair")).toBe(true);
+    expect(profilePages.map((p) => p.page)).not.toContain("pair");
   });
 
   it("opens My apps to those who may authorise their own, while Companion Apps are on", () => {

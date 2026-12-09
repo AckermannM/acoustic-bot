@@ -81,8 +81,7 @@ type appRequest struct {
 const appRequestHint = "Send a JSON object with name, scopes and optionally instances."
 
 // readAppGrant reads what a new grant of kind may do from the body, or
-// answers 400. #108's approval of a paired app reads its Scopes and
-// Instances the same way.
+// answers 400.
 func readAppGrant(w http.ResponseWriter, r *http.Request, c *caller, kind store.AppKind) (store.AppGrant, bool) {
 	var req appRequest
 	if !readJSON(w, r, &req, appRequestHint) {
@@ -93,15 +92,8 @@ func readAppGrant(w http.ResponseWriter, r *http.Request, c *caller, kind store.
 		writeError(w, http.StatusBadRequest, "Name the app in 1 to "+strconv.Itoa(maxAppName)+" characters.")
 		return store.AppGrant{}, false
 	}
-	if len(req.Scopes) == 0 {
-		writeError(w, http.StatusBadRequest, "Pick at least one scope.")
+	if !validScopes(w, req.Scopes) {
 		return store.AppGrant{}, false
-	}
-	for _, s := range req.Scopes {
-		if !access.ValidScope(s) {
-			writeError(w, http.StatusBadRequest, "There is no scope "+strconv.Quote(string(s))+".")
-			return store.AppGrant{}, false
-		}
 	}
 	return store.AppGrant{User: c.user.ID, Name: name, Kind: kind, Scopes: access.OrderedScopes(req.Scopes), Instances: req.Instances}, true
 }
@@ -118,18 +110,26 @@ func (a *api) createPersonalToken(w http.ResponseWriter, r *http.Request, c *cal
 
 // authoriseApp creates the grant g and answers 201 with it and its token.
 func (a *api) authoriseApp(w http.ResponseWriter, r *http.Request, c *caller, g store.AppGrant) {
-	g, token, err := a.o.Store.CreateAppGrant(r.Context(), g, time.Now())
+	if g, token, ok := a.createApp(w, r, c, g); ok {
+		writeJSON(w, http.StatusCreated, newApp{appInfo: newAppInfo(g), Token: token})
+	}
+}
+
+// createApp creates the grant g and records it, returning it with its
+// token, or answers with why it can't.
+func (a *api) createApp(w http.ResponseWriter, r *http.Request, c *caller, g store.AppGrant) (store.AppGrant, string, bool) {
+	g, token, err := a.o.Store.CreateAppGrant(r.Context(), g, a.o.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		noSuchInstance(w)
-		return
+		return store.AppGrant{}, "", false
 	}
 	if err != nil {
 		internalError(w, r, "authorise Companion App", err)
-		return
+		return store.AppGrant{}, "", false
 	}
 	slog.InfoContext(r.Context(), "Companion App authorised", "app", g.ID, "kind", g.Kind, "by", c.user.ID)
 	a.record(r, c.user, activity.AppAuthorised, g.Name, "")
-	writeJSON(w, http.StatusCreated, newApp{appInfo: newAppInfo(g), Token: token})
+	return g, token, true
 }
 
 // revokeApp revokes one of the caller's own Companion App grants: its

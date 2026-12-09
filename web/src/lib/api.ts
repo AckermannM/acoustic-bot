@@ -745,6 +745,28 @@ export const createPersonalToken = (name: string, scopes: Scope[], instances: nu
 /** Revokes one of the signed-in User's apps: its token stops working at once. */
 export const revokeApp = (id: number) => call<void>("DELETE", `/apps/${id}`);
 
+/** An app waiting to pair, as its user code shows it. */
+export type Pairing = {
+  /** XXXX-XXXX */
+  userCode: string;
+  name: string;
+  /** The scopes it asks for; the User may keep fewer. */
+  scopes: Scope[];
+  expiresAt: string;
+};
+
+/** The app waiting with a user code, typed in any case, with or without its dash. */
+export const getPairing = (userCode: string) =>
+  call<Pairing>("GET", `/apps/device-codes/${encodeURIComponent(userCode)}`);
+
+/** Approves a pairing with some of the scopes asked for, on instances (none for all). */
+export const approvePairing = (userCode: string, scopes: Scope[], instances: number[]) =>
+  call<App>("POST", `/apps/device-codes/${encodeURIComponent(userCode)}/approve`, { scopes, instances });
+
+/** Denies a pairing: the app hears so and gets no token. */
+export const denyPairing = (userCode: string) =>
+  call<void>("POST", `/apps/device-codes/${encodeURIComponent(userCode)}/deny`);
+
 /** Links a Voice identity to a User by hand (manage Users). */
 export const linkVoiceIdentity = (userId: number, uid: string) =>
   call<VoiceIdentity>("POST", `/users/${userId}/voice-identities`, { uid });

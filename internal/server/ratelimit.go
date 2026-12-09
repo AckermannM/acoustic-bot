@@ -26,6 +26,25 @@ func newRateLimit(maxEvents int, window time.Duration) *rateLimit {
 func (l *rateLimit) allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.forget(now)
+	if len(l.seen[key]) >= l.max {
+		return false
+	}
+	l.seen[key] = append(l.seen[key], now)
+	return true
+}
+
+// exhausted reports whether key has used up its events at now, without
+// recording one.
+func (l *rateLimit) exhausted(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.forget(now)
+	return len(l.seen[key]) >= l.max
+}
+
+// forget drops the events that have left the window at now.
+func (l *rateLimit) forget(now time.Time) {
 	cutoff := now.Add(-l.window)
 	// Forget what has left the window, for every key, so the map
 	// doesn't grow without end.
@@ -40,11 +59,6 @@ func (l *rateLimit) allow(key string, now time.Time) bool {
 			l.seen[k] = ts[i:]
 		}
 	}
-	if len(l.seen[key]) >= l.max {
-		return false
-	}
-	l.seen[key] = append(l.seen[key], now)
-	return true
 }
 
 // clientIP is the address a request came from, without its port.
