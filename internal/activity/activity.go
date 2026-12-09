@@ -1,8 +1,9 @@
 // Package activity names what goes into the activity log (PRD 4.9): who
 // changed the Library, skipped or removed Queue items, changed Roles and
 // Grants, paired, paused, removed or shared an Egress, turned a Feature
-// switch on or off, or signed in. Users with manage Users read it in the
-// web UI.
+// switch on or off, added, edited or deleted Sounds, authorised or revoked
+// a Companion App, or signed in.
+// Users with manage Users read it in the web UI.
 //
 // To log something, build an Entry and hand it to Record with a Recorder,
 // which the store is.
@@ -29,6 +30,10 @@ const (
 	StationAdded   Action = "station.added"
 	StationEdited  Action = "station.edited"
 	StationDeleted Action = "station.deleted"
+
+	SoundAdded   Action = "sound.added"
+	SoundEdited  Action = "sound.edited"
+	SoundDeleted Action = "sound.deleted"
 
 	FolderCreated Action = "folder.created"
 	FolderEdited  Action = "folder.edited"
@@ -82,6 +87,10 @@ const (
 	// "password reset by email".
 	FeatureTurnedOn  Action = "feature.turned_on"
 	FeatureTurnedOff Action = "feature.turned_off"
+
+	// The Companion App Actions' subject is the app's name.
+	AppAuthorised Action = "app.authorised"
+	AppRevoked    Action = "app.revoked"
 )
 
 // Entry is one thing someone did.

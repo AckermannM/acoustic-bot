@@ -40,6 +40,14 @@ const (
 	// Downloads is saving links to the Library with yt-dlp: links,
 	// playlists, the Stream that plays, and a Playlist's refresh.
 	Downloads
+	// Soundboard is playing and managing Sounds. Off, Sounds and their
+	// blobs are kept, and the SinusBot importer still imports SFX Tracks
+	// as Sounds.
+	Soundboard
+	// CompanionApps is authorising Companion Apps and their tokens. Off,
+	// every request with a token is refused with 409, not 401, so apps
+	// keep their pairing; grants are kept.
+	CompanionApps
 
 	count
 )
@@ -83,6 +91,18 @@ var switches = [count]Switch{
 		Name:        "downloading links",
 		Description: "Links, playlists and the Stream that plays can be saved to the Library with yt-dlp.",
 		Env:         "ACOUSTIC_BOT_DOWNLOADS_ENABLED",
+	},
+	Soundboard: {
+		Key:         "soundboard",
+		Name:        "the soundboard",
+		Description: "Users may play short Sounds over the music, and Curators may upload them. Off, Sounds are kept.",
+		Env:         "ACOUSTIC_BOT_SOUNDBOARD_ENABLED",
+	},
+	CompanionApps: {
+		Key:         "companion-apps",
+		Name:        "Companion Apps",
+		Description: "Users may authorise apps such as a Stream Deck to act for them with a token. Off, tokens are refused and kept.",
+		Env:         "ACOUSTIC_BOT_COMPANION_APPS_ENABLED",
 	},
 }
 

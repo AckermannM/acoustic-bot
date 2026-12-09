@@ -6,9 +6,10 @@
 // Paths: / (the remembered Instance) and /instances/{id}; /library and
 // /library/folders/{id}, with ?q= for a search and ?sort=<column> plus
 // desc for a sort other than A–Z by name; /playlists and
-// /playlists/{id} for an open Playlist; /queue; /users, /roles, /activity,
+// /playlists/{id} for an open Playlist; /queue; /sounds; /users, /roles, /activity,
 // /settings, /egresses, /import (the last SinusBot import's report),
-// /account, /voice and /about. ?instance= names the picked Instance
+// /account, /voice, /apps (My apps), /pair?code= (approving an app's pairing)
+// and /about. ?instance= names the picked Instance
 // anywhere but on the Instance page, whose path names it. Dialogs, the
 // selection and selection mode are never in the URL.
 
@@ -26,8 +27,22 @@ export type View =
   | { page: "library"; folder: number | null; query: string; sort: Sort }
   /** playlist is the open Playlist, if any. */
   | { page: "playlists"; playlist: number | null }
+  /** code is the user code an app links to; "" for none. */
+  | { page: "pair"; code: string }
   | {
-      page: "queue" | "users" | "roles" | "activity" | "settings" | "egresses" | "import" | "account" | "voice" | "about";
+      page:
+        | "queue"
+        | "sounds"
+        | "users"
+        | "roles"
+        | "activity"
+        | "settings"
+        | "egresses"
+        | "import"
+        | "account"
+        | "voice"
+        | "apps"
+        | "about";
     }
   /** A path the web UI doesn't know, kept as it was. */
   | { page: "notFound"; path: string };
@@ -48,6 +63,7 @@ export type Change = "visit" | "type" | "pick" | "redirect" | "sort";
 
 const simplePages = [
   "queue",
+  "sounds",
   "users",
   "roles",
   "activity",
@@ -56,6 +72,7 @@ const simplePages = [
   "import",
   "account",
   "voice",
+  "apps",
   "about",
 ] as const;
 
@@ -99,6 +116,9 @@ export function parse(url: string): Route {
     const playlist = id(second);
     return parts.length !== 2 || playlist === null ? notFound : route({ page: "playlists", playlist });
   }
+  if (first === "pair") {
+    return parts.length === 1 ? route({ page: "pair", code: params.get("code") ?? "" }) : notFound;
+  }
   const page = simplePages.find((p) => p === first);
   if (page && parts.length === 1) return route({ page });
   return notFound;
@@ -120,6 +140,10 @@ export function format(r: Route): string {
       break;
     case "playlists":
       path = v.playlist === null ? "/playlists" : `/playlists/${v.playlist}`;
+      break;
+    case "pair":
+      path = "/pair";
+      if (v.code !== "") params.set("code", v.code);
       break;
     case "notFound":
       path = v.path;

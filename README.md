@@ -8,12 +8,13 @@ acoustic-bot is self-hosted and non-commercial. Some of its features sit against
 - What v1 will do: [docs/prd/v1.md](docs/prd/v1.md)
 - Decisions: [docs/adr/](docs/adr/)
 - Terms: [GLOSSARY.md](GLOSSARY.md)
+- The Stream Deck plugin (MIT): [stream-deck/](stream-deck/README.md)
 
 ## Development
 
 You need Go (see `go.mod`), Node (see `web/.nvmrc`), pnpm and [golangci-lint](https://golangci-lint.run/welcome/install/) at the version CI pins (`.github/workflows/ci.yml`). The pnpm version is pinned in `web/package.json`; `corepack enable` installs exactly that one (without it, `scripts/dev.sh` runs it through corepack).
 
-Install the Git hooks once per clone. Before each commit they lint and type-check what changed (Go and web UI), and before each push they run the Go tests:
+Install the Git hooks once per clone. Before each commit they lint and type-check what changed (Go, web UI and Stream Deck plugin), and before each push they run the Go tests:
 
 ```sh
 go tool lefthook install
@@ -27,7 +28,8 @@ scripts/lint-go.sh                 # golangci-lint at CI's version
 (cd web && pnpm run lint)          # ESLint the web UI
 (cd web && pnpm run check)         # type-check the web UI
 (cd web && pnpm run build)         # build the web UI into web/dist/ui, embedded by `go build`
-scripts/licence-audit.sh           # the CI licence audit
+(cd stream-deck && pnpm run check) # type-check and test the Stream Deck plugin (lint and build likewise)
+scripts/licence-audit.sh           # the CI licence audit (run `pnpm install` in web/ and stream-deck/ first)
 scripts/image-smoke-test.sh IMAGE  # checks a built image
 ```
 

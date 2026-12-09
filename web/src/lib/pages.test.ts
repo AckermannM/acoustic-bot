@@ -1,6 +1,6 @@
 // Which pages a User may open (pages.ts).
 import { describe, expect, it } from "vitest";
-import { mayOpen, pageInfo, type Page } from "./pages";
+import { mayOpen, pageInfo, profilePages, type Page } from "./pages";
 
 type Signed = Parameters<typeof mayOpen>[1];
 
@@ -32,6 +32,37 @@ describe("mayOpen", () => {
     expect(mayOpen(pageInfo("egresses"), owner, egress(true))).toBe(true);
     expect(mayOpen(pageInfo("egresses"), owner, egress(false))).toBe(false);
     expect(mayOpen(pageInfo("egresses"), session(false), egress(true))).toBe(false);
+  });
+
+  it("opens the Sounds to those who may play a Sound on the Host or any Instance, or manage them", () => {
+    const sounds = pageInfo("sounds");
+    expect(mayOpen(sounds, session(false))).toBe(false);
+    expect(mayOpen(sounds, session(false, ["library.view"]), {}, ["playback.control"])).toBe(false);
+    expect(mayOpen(sounds, session(false, ["sounds.play"]))).toBe(true);
+    expect(mayOpen(sounds, session(false, ["sounds.manage"]))).toBe(true);
+    expect(mayOpen(sounds, session(false), {}, ["sounds.play"])).toBe(true);
+  });
+
+  it("counts Permissions held on an Instance only for pages that say so", () => {
+    expect(mayOpen(pageInfo("users"), session(false), {}, ["users.manage"])).toBe(false);
+  });
+
+  it("hides the Sounds while the soundboard is off", () => {
+    const off = { soundboard: { on: false, name: "the soundboard", reason: "", forced: false } };
+    expect(mayOpen(pageInfo("sounds"), session(true), off)).toBe(false);
+  });
+
+  it("opens the pair page as My apps, outside the User's menu", () => {
+    expect(may(session(false), "pair")).toBe(false);
+    expect(may(session(false, ["companion.authorise"]), "pair")).toBe(true);
+    expect(profilePages.map((p) => p.page)).not.toContain("pair");
+  });
+
+  it("opens My apps to those who may authorise their own, while Companion Apps are on", () => {
+    expect(may(session(false), "apps")).toBe(false);
+    expect(may(session(false, ["companion.authorise"]), "apps")).toBe(true);
+    const off = { "companion-apps": { on: false, name: "Companion Apps", reason: "", forced: false } };
+    expect(mayOpen(pageInfo("apps"), session(true), off)).toBe(false);
   });
 
   it("opens the SinusBot import report to Owners only, whatever their Permissions", () => {

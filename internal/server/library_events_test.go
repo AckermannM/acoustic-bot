@@ -30,24 +30,51 @@ type eventStream struct {
 // snapshot of every Instance.
 func (h *host) events(c *client) *eventStream {
 	h.t.Helper()
-	srv := httptest.NewServer(h.h)
-	h.t.Cleanup(srv.Close)
-	header := http.Header{"Cookie": {c.cookie.String()}}
-	conn, res, err := websocket.Dial(h.t.Context(), srv.URL+"/api/v1/events", &websocket.DialOptions{HTTPHeader: header})
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	if res.Body != nil {
-		res.Body.Close()
-	}
-	h.t.Cleanup(func() { _ = conn.CloseNow() })
-	ctx, cancel := context.WithTimeout(h.t.Context(), 5*time.Second)
-	h.t.Cleanup(cancel)
-	s := &eventStream{t: h.t, conn: conn, ctx: ctx}
+	s := h.openEvents(c)
 	if e := s.next(); e.Type != "instances" {
 		h.t.Fatalf("first event = %+v, want every Instance", e)
 	}
 	return s
+}
+
+// openEvents opens the events WebSocket as c, with its session cookie or,
+// for a Companion App, its token.
+func (h *host) openEvents(c *client) *eventStream {
+	h.t.Helper()
+	conn, status := h.dialEvents(c)
+	if conn == nil {
+		h.t.Fatalf("open the events WebSocket: status = %d", status)
+	}
+	ctx, cancel := context.WithTimeout(h.t.Context(), 5*time.Second)
+	h.t.Cleanup(cancel)
+	return &eventStream{t: h.t, conn: conn, ctx: ctx}
+}
+
+// dialEvents dials the events WebSocket as c and returns the connection,
+// or nil and the status of the refusal.
+func (h *host) dialEvents(c *client) (*websocket.Conn, int) {
+	h.t.Helper()
+	srv := httptest.NewServer(h.h)
+	h.t.Cleanup(srv.Close)
+	header := http.Header{}
+	if c.cookie != nil {
+		header.Set("Cookie", c.cookie.String())
+	}
+	if c.bearer != "" {
+		header.Set("Authorization", "Bearer "+c.bearer)
+	}
+	conn, res, err := websocket.Dial(h.t.Context(), srv.URL+"/api/v1/events", &websocket.DialOptions{HTTPHeader: header})
+	if res != nil && res.Body != nil {
+		res.Body.Close()
+	}
+	if err != nil {
+		if res == nil {
+			h.t.Fatal(err)
+		}
+		return nil, res.StatusCode
+	}
+	h.t.Cleanup(func() { _ = conn.CloseNow() })
+	return conn, res.StatusCode
 }
 
 // next reads the next event of any type.

@@ -45,10 +45,15 @@ describe("parse", () => {
   });
 
   it("reads the other pages, with ?instance= anywhere", () => {
-    for (const page of ["queue", "users", "roles", "activity", "settings", "egresses", "import", "account", "voice", "about"] as const) {
+    for (const page of ["queue", "sounds", "users", "roles", "activity", "settings", "egresses", "import", "account", "voice", "apps", "about"] as const) {
       expect(parse(`/${page}`)).toStrictEqual({ view: { page }, instance: null });
     }
     expect(parse("/users?instance=4")).toStrictEqual({ view: { page: "users" }, instance: 4 });
+  });
+
+  it("reads the pair page with the code an app links to", () => {
+    expect(parse("/pair?code=BCDF-GHJK")).toStrictEqual({ view: { page: "pair", code: "BCDF-GHJK" }, instance: null });
+    expect(parse("/pair")).toStrictEqual({ view: { page: "pair", code: "" }, instance: null });
   });
 
   it("tolerates a trailing slash", () => {
@@ -98,9 +103,12 @@ describe("format", () => {
     expect(format(library(12))).toBe("/library/folders/12");
     expect(format({ view: { page: "voice" }, instance: null })).toBe("/voice");
     expect(format({ view: { page: "egresses" }, instance: null })).toBe("/egresses");
+    expect(format({ view: { page: "sounds" }, instance: 2 })).toBe("/sounds?instance=2");
     expect(format({ view: { page: "queue" }, instance: 3 })).toBe("/queue?instance=3");
     expect(format({ view: { page: "playlists", playlist: null }, instance: null })).toBe("/playlists");
     expect(format({ view: { page: "playlists", playlist: 6 }, instance: null })).toBe("/playlists/6");
+    expect(format({ view: { page: "pair", code: "BCDF-GHJK" }, instance: null })).toBe("/pair?code=BCDF-GHJK");
+    expect(format({ view: { page: "pair", code: "" }, instance: null })).toBe("/pair");
   });
 
   it("adds the search and the picked Instance as parameters", () => {

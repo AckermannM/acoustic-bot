@@ -1,0 +1,153 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "io.github.ackermannm.acoustic-bot",
+  "Name": "acoustic-bot",
+  "Version": "0.1.0.0",
+  "Author": "acoustic-bot",
+  "Description": "Play Sounds and control the music on your acoustic-bot Host from your Stream Deck.",
+  "URL": "https://github.com/AckermannM/acoustic-bot",
+  "Icon": "imgs/plugin",
+  "Category": "acoustic-bot",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "bin/plugin.js",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    },
+    {
+      "Platform": "mac",
+      "MinimumVersion": "12"
+    },
+    {
+      "Platform": "linux",
+      "MinimumVersion": "0"
+    }
+  ],
+  "Nodejs": {
+    "Version": "20"
+  },
+  "Actions": [
+    {
+      "Name": "Play Sound",
+      "UUID": "io.github.ackermannm.acoustic-bot.play-sound",
+      "Icon": "imgs/play-sound",
+      "Tooltip": "Plays a Sound where you are, or on a pinned Instance.",
+      "PropertyInspectorPath": "ui/play-sound.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/play-sound-key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "Name": "Stop Sounds",
+      "UUID": "io.github.ackermannm.acoustic-bot.stop-sounds",
+      "Icon": "imgs/stop-sounds",
+      "Tooltip": "Stops the Sound where you are, or on a pinned Instance.",
+      "PropertyInspectorPath": "ui/target.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/stop-sounds-key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "Name": "Skip",
+      "UUID": "io.github.ackermannm.acoustic-bot.skip",
+      "Icon": "imgs/skip",
+      "Tooltip": "Plays what comes next where you are, or on a pinned Instance.",
+      "PropertyInspectorPath": "ui/target.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/skip-key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "Name": "Pause/Resume",
+      "UUID": "io.github.ackermannm.acoustic-bot.pause-resume",
+      "Icon": "imgs/pause-resume",
+      "Tooltip": "Pauses or resumes the music where you are, or on a pinned Instance.",
+      "PropertyInspectorPath": "ui/target.html",
+      "DisableAutomaticStates": true,
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/pause-key",
+          "TitleAlignment": "bottom"
+        },
+        {
+          "Image": "imgs/resume-key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "Name": "Volume +",
+      "UUID": "io.github.ackermannm.acoustic-bot.volume-up",
+      "Icon": "imgs/volume-up",
+      "Tooltip": "Turns the volume up where you are, or on a pinned Instance.",
+      "PropertyInspectorPath": "ui/volume.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/volume-up-key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "Name": "Volume −",
+      "UUID": "io.github.ackermannm.acoustic-bot.volume-down",
+      "Icon": "imgs/volume-down",
+      "Tooltip": "Turns the volume down where you are, or on a pinned Instance.",
+      "PropertyInspectorPath": "ui/volume.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/volume-down-key",
+          "TitleAlignment": "bottom"
+        }
+      ]
+    },
+    {
+      "Name": "Now playing",
+      "UUID": "io.github.ackermannm.acoustic-bot.now-playing",
+      "Icon": "imgs/now-playing",
+      "Tooltip": "Shows what plays where you are, or on a pinned Instance.",
+      "PropertyInspectorPath": "ui/target.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/now-playing-key",
+          "TitleAlignment": "middle"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# Written by `pnpm run build`.
+*.sdPlugin/bin/
+*.sdPlugin/ui/*.js
+*.sdPlugin/LICENSES.txt

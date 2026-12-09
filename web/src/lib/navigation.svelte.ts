@@ -11,6 +11,7 @@ const here = () => location.pathname + location.search;
 export function pageView(p: Page): View {
   if (p === "library") return { page: "library", folder: null, query: "", sort: defaultSort };
   if (p === "playlists") return { page: "playlists", playlist: null };
+  if (p === "pair") return { page: "pair", code: "" };
   return { page: p };
 }
 

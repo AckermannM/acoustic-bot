@@ -122,6 +122,7 @@ func (a *api) deleteUser(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "User deleted", "user_id", u.ID, "by", c.user.ID)
+	a.accessChanged.wake()
 	w.WriteHeader(http.StatusNoContent)
 }
 

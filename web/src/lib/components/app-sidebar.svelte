@@ -8,7 +8,7 @@
   import NavUser from "$lib/components/nav-user.svelte";
   import type { About, Session } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
-  import { mayOpen, pages, type Page } from "$lib/pages";
+  import { mayOpen, pages, profilePages, type Page } from "$lib/pages";
   import { follow } from "$lib/navigation.svelte";
 
   let {
@@ -39,10 +39,11 @@
     ["Music", "Administration"]
       .map((section) => ({
         section,
-        items: pages.filter((p) => p.section === section && mayOpen(p, session, about?.features)),
+        items: pages.filter((p) => p.section === section && mayOpen(p, session, about?.features, instances.permissions)),
       }))
       .filter((s) => s.items.length > 0),
   );
+  const profile = $derived(profilePages.filter((p) => mayOpen(p, session, about?.features, instances.permissions)));
   const version = $derived(about ? `${about.name} ${about.version} · ${about.licence}` : "Source code");
 </script>
 
@@ -101,7 +102,7 @@
         </Sidebar.MenuButton>
       </Sidebar.MenuItem>
     </Sidebar.Menu>
-    <NavUser {session} {onOpen} {onSignOut} />
+    <NavUser {session} pages={profile} {onOpen} {onSignOut} />
   </Sidebar.Footer>
   <Sidebar.Rail />
 </Sidebar.Root>

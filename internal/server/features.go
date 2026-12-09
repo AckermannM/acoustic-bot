@@ -39,8 +39,14 @@ var ytdlpRuns = &setup{missing: (*api).cantRunYtDlp, card: cardYtDlp}
 var serving = map[feature.ID]serves{
 	feature.PasswordReset: {setup: &setup{missing: (*api).cantEmail, card: cardSMTP}},
 	// Queued Streams go, so yt-dlp doesn't run for them later.
-	feature.Streaming: {setup: ytdlpRuns, drop: func(a *api) { a.o.Instances.ForgetStreams() }},
+	feature.Streaming: {setup: ytdlpRuns, drop: func(a *api) {
+		if a.o.Instances != nil {
+			a.o.Instances.ForgetStreams()
+		}
+	}},
 	feature.Downloads: {setup: ytdlpRuns},
+	// Apps waiting to pair have to ask again once Companion Apps are back.
+	feature.CompanionApps: {drop: func(a *api) { a.pairings.drop() }},
 }
 
 // featureInfo is a Feature switch as the Features card shows it.
@@ -142,6 +148,7 @@ func (a *api) setFeature(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !*req.On {
 		a.dropWork(sw.ID)
 	}
+	a.accessChanged.wake()
 	if before.Saved != *req.On {
 		a.o.Log.InfoContext(r.Context(), "Feature switch saved", "feature", sw.Key, "on", *req.On, "by", c.user.ID)
 		action := activity.FeatureTurnedOff
@@ -167,14 +174,14 @@ func (a *api) featureOn(w http.ResponseWriter, r *http.Request, id feature.ID) b
 		return false
 	}
 	if !on {
-		writeError(w, http.StatusConflict, a.features.Reason(id))
+		a.writeFeatureOff(w, id)
 	}
 	return on
 }
 
 // dropWork drops the work queued for the feature id, which is off.
 func (a *api) dropWork(id feature.ID) {
-	if drop := serving[id].drop; drop != nil && a.o.Instances != nil {
+	if drop := serving[id].drop; drop != nil {
 		drop(a)
 	}
 }

@@ -87,6 +87,16 @@ type Store interface {
 	SetInstanceShuffle(ctx context.Context, id int64, on bool) error
 	DeleteInstance(ctx context.Context, id int64) error
 
+	// Sounds returns every Sound, by name.
+	Sounds(ctx context.Context) ([]store.Sound, error)
+	CreateSound(ctx context.Context, blob, name string, duration time.Duration, addedBy int64, now time.Time) (store.Sound, error)
+	Sound(ctx context.Context, id int64) (store.Sound, error)
+	EditSound(ctx context.Context, id int64, name string, volume int) error
+	DeleteSound(ctx context.Context, id int64) (store.Sound, bool, error)
+	SoundMaxLength(ctx context.Context) (time.Duration, error)
+	SoundCooldown(ctx context.Context) (time.Duration, error)
+	SetSoundboardSettings(ctx context.Context, v store.SoundboardSettings) error
+
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
@@ -120,8 +130,9 @@ type Store interface {
 	// DeleteItems deletes folders, with everything inside them, and
 	// Tracks, all or nothing, once allow agrees to what would go.
 	DeleteItems(ctx context.Context, items store.Items, allow func(store.Deletion) error) (store.Deletion, error)
-	// WatchLibrary hears which folders' contents change.
-	WatchLibrary() *store.LibraryWatcher
+	// WatchChanges hears which folders' contents change, and whether the
+	// Sounds do.
+	WatchChanges() *store.ChangeWatcher
 
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	PlaylistsWithTrack(ctx context.Context, trackID int64) ([]store.Playlist, error)
@@ -161,6 +172,15 @@ type Store interface {
 	// with them, with their use since a time.
 	UsableEgresses(ctx context.Context, userID int64, since time.Time) ([]store.EgressAccess, error)
 	EgressUses(ctx context.Context, egressID int64) ([]store.EgressUse, error)
+
+	// CreateAppGrant authorises a Companion App and returns its grant
+	// with its token, shown once.
+	CreateAppGrant(ctx context.Context, g store.AppGrant, now time.Time) (store.AppGrant, string, error)
+	AppGrants(ctx context.Context, userID int64) ([]store.AppGrant, error)
+	// AppGrantByToken returns the grant and User a token stands for, and
+	// records its use.
+	AppGrantByToken(ctx context.Context, token string, now time.Time) (store.AppGrant, store.User, error)
+	DeleteAppGrant(ctx context.Context, userID, id int64) (store.AppGrant, error)
 }
 
 // Options configures the handler.
@@ -219,6 +239,9 @@ type Options struct {
 	// Log is the server log, which warns of Host problems as they start
 	// and records Feature switch changes; nil means slog.Default().
 	Log *slog.Logger
+	// Now is the time the Sound cooldown and device-code pairing count
+	// by; nil means time.Now.
+	Now func() time.Time
 }
 
 // New returns the root handler.
@@ -230,12 +253,20 @@ func newHandler(o Options, extra ...route) http.Handler {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	a := &api{
 		o:               o,
 		features:        feature.New(o.Store, o.Features),
 		resetsPerClient: newRateLimit(20, time.Hour),
 		resetsPerUser:   newRateLimit(3, time.Hour),
 		lastProblems:    &lastProblems{},
+		soundCooldown:   newCooldown(),
+
+		pairings:             newPairings(),
+		deviceCodesPerClient: newRateLimit(20, time.Hour),
+		wrongUserCodes:       newRateLimit(10, 10*time.Minute),
 	}
 	// Problems that start with the Host are warned of now, and work
 	// queued for a feature that is off is dropped.
@@ -270,10 +301,25 @@ type api struct {
 	resetsPerUser   *rateLimit
 	// lastProblems has each Host problem warned of as it starts.
 	lastProblems *lastProblems
+	// soundCooldown holds when each User last started a Sound.
+	soundCooldown *cooldown
+	// pairings are the Companion Apps waiting to pair. Apps may ask for
+	// so many device codes per client, and a User may type so many wrong
+	// user codes.
+	pairings             *pairings
+	deviceCodesPerClient *rateLimit
+	wrongUserCodes       *rateLimit
+	// accessChanged wakes the events WebSockets when access may have
+	// ended without anything else changing: a Companion App revoked, a
+	// User deleted, a Feature switch turned. Each checks its caller again.
+	accessChanged wakeup
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
-// There is no other way to add one, so none can skip the check.
+// There is no other way to add one, so none can skip the check. A route
+// admits a Companion App's token only if its need declares the Scope
+// that does (need.withScope); the PRD keeps Streams, downloads,
+// Playlists, Queue removal, Library writes, settings and admin out.
 func (a *api) routes() []route {
 	return append([]route{
 		{"GET /api/v1/health", public, a.health},
@@ -293,9 +339,10 @@ func (a *api) routes() []route {
 		{"POST /api/v1/password-reset", public, a.resetPassword},
 		{"POST /api/v1/password-reset/email", public.when(feature.PasswordReset), a.emailPasswordReset},
 
-		{"GET /api/v1/instances", signedIn, a.listInstances},
+		{"GET /api/v1/instances", signedIn.withScope(access.ScopePlaybackRead), a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
-		{"GET /api/v1/instances/{id}", signedIn, a.getInstance},
+		{"GET /api/v1/instances/where-i-am", whereIAmNeed, a.getWhereIAm},
+		{"GET /api/v1/instances/{id}", onInstance().withScope(access.ScopePlaybackRead), a.getInstance},
 		{"PATCH /api/v1/instances/{id}", onInstance(access.InstanceSettings), a.editInstance},
 		{"DELETE /api/v1/instances/{id}", requires(access.ManageInstances), a.deleteInstance},
 		{"POST /api/v1/instances/{id}/connect", onInstance(access.InstanceConnect), a.connectInstance},
@@ -304,12 +351,12 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/move", onInstance(access.InstanceConnect), a.moveInstance},
 		{"POST /api/v1/instances/{id}/play", onInstance(access.PlaybackControl), a.playOnInstance},
 		{"POST /api/v1/instances/{id}/stop", onInstance(access.PlaybackControl), a.stopInstance},
-		{"POST /api/v1/instances/{id}/volume", onInstance(access.PlaybackControl), a.setInstanceVolume},
-		{"POST /api/v1/instances/{id}/next", onInstance(access.PlaybackControl), a.next},
-		{"POST /api/v1/instances/{id}/previous", onInstance(access.PlaybackControl), a.previous},
-		{"POST /api/v1/instances/{id}/pause", onInstance(access.PlaybackControl), a.pause},
-		{"POST /api/v1/instances/{id}/resume", onInstance(access.PlaybackControl), a.resume},
-		{"POST /api/v1/instances/{id}/seek", onInstance(access.PlaybackControl), a.seek},
+		{"POST /api/v1/instances/{id}/volume", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.setInstanceVolume},
+		{"POST /api/v1/instances/{id}/next", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.next},
+		{"POST /api/v1/instances/{id}/previous", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.previous},
+		{"POST /api/v1/instances/{id}/pause", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.pause},
+		{"POST /api/v1/instances/{id}/resume", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.resume},
+		{"POST /api/v1/instances/{id}/seek", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.seek},
 		{"POST /api/v1/instances/{id}/playlist", onInstance(access.PlaybackControl), a.playPlaylist},
 		// Playing a link starts playback, which needs control; going
 		// through an Egress needs Stream from links.
@@ -317,14 +364,14 @@ func (a *api) routes() []route {
 		// Play & save starts playback too.
 		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.downloadLink},
 		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary).when(feature.Downloads), a.saveNowPlaying},
-		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
+		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
-		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.enqueue},
-		{"POST /api/v1/instances/{id}/queue/front", onInstance(access.PlaybackControl), a.enqueueFront},
+		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.enqueue},
+		{"POST /api/v1/instances/{id}/queue/front", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.enqueueFront},
 		{"DELETE /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.clearQueue},
 		{"DELETE /api/v1/instances/{id}/queue/{item}", onInstance(access.PlaybackControl), a.removeFromQueue},
 		{"POST /api/v1/instances/{id}/queue/{item}/move", onInstance(access.PlaybackControl), a.moveInQueue},
-		{"GET /api/v1/events", signedIn, a.events},
+		{"GET /api/v1/events", eventsNeed, a.events},
 
 		{"GET /api/v1/tracks", requires(access.LibraryView), a.listTracks},
 		{"GET /api/v1/search", requires(access.LibraryView), a.search},
@@ -349,6 +396,22 @@ func (a *api) routes() []route {
 		{"POST /api/v1/playlists/{id}/tracks", requires(access.PlaylistsEditOwn, access.PlaylistsEditAny), a.addToPlaylist},
 		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary).when(feature.Downloads), a.refreshPlaylist},
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
+
+		{"GET /api/v1/sounds", listSoundsNeed.withScope(access.ScopeSoundsRead), a.listSounds},
+		{"POST /api/v1/sounds/{id}/play", soundControlNeed.withScope(access.ScopeSoundsPlay), a.playSound},
+		{"POST /api/v1/sounds/stop", soundControlNeed.withScope(access.ScopeSoundsPlay), a.stopSound},
+		{"POST /api/v1/sounds", manageSoundsNeed, a.uploadSounds},
+		{"PATCH /api/v1/sounds/{id}", manageSoundsNeed, a.editSound},
+		{"DELETE /api/v1/sounds/{id}", manageSoundsNeed, a.deleteSound},
+
+		{"GET /api/v1/apps", myAppsNeed, a.listApps},
+		{"POST /api/v1/apps", personalTokenNeed, a.createPersonalToken},
+		{"DELETE /api/v1/apps/{id}", myAppsNeed, a.revokeApp},
+		{"POST /api/v1/apps/device-codes", deviceCodeNeed, a.requestDeviceCode},
+		{"POST /api/v1/apps/device-codes/token", deviceCodeNeed, a.pollDeviceCode},
+		{"GET /api/v1/apps/device-codes/{userCode}", approvePairsNeed, a.showPairing},
+		{"POST /api/v1/apps/device-codes/{userCode}/approve", approvePairsNeed, a.approvePairing},
+		{"POST /api/v1/apps/device-codes/{userCode}/deny", approvePairsNeed, a.denyPairing},
 
 		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},
@@ -460,8 +523,14 @@ func (p *statusProbe) Header() http.Header         { return p.header }
 func (p *statusProbe) Write(b []byte) (int, error) { return len(b), nil }
 func (p *statusProbe) WriteHeader(status int)      { p.status = status }
 
+// apiError is an error answer: a sentence fit to show the User and, for
+// a refusal an app may act on, a stable code.
 type apiError struct {
-	Error string `json:"error"`
+	Error string      `json:"error"`
+	Code  refusalCode `json:"code,omitempty"`
+	// Feature is the key of the Feature switch that is off, with
+	// codeFeatureOff.
+	Feature string `json:"feature,omitempty"`
 }
 
 type about struct {
@@ -488,4 +557,42 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, apiError{Error: msg})
+}
+
+// refusalCode names a refusal in a way an app can rely on, unlike its
+// sentence. docs/companion-app-api.md lists them: they are part of the
+// API, so a code once given keeps its meaning.
+type refusalCode string
+
+// The refusal codes.
+const (
+	// codeNotWhereIAm: "where I am" found no Instance.
+	codeNotWhereIAm refusalCode = "not-where-i-am"
+	// codeNotInThatChannel: a Sound was played on a named Instance whose
+	// channel holds none of the User's linked Voice identities.
+	codeNotInThatChannel refusalCode = "not-in-that-channel"
+	// codeInstanceOffline: the Instance isn't connected.
+	codeInstanceOffline refusalCode = "instance-offline"
+	// codeNothingPlaying, codeNothingPaused, codeNotSeekable and
+	// codeNothingBefore: the Instance's playback refused a control.
+	codeNothingPlaying refusalCode = "nothing-playing"
+	codeNothingPaused  refusalCode = "nothing-paused"
+	codeNotSeekable    refusalCode = "not-seekable"
+	codeNothingBefore  refusalCode = "nothing-before"
+	// codeFeatureOff: a Feature switch is off; the answer's feature names
+	// it.
+	codeFeatureOff refusalCode = "feature-off"
+	// codeSoundCooldown: the User's cooldown between Sounds applies.
+	codeSoundCooldown refusalCode = "sound-cooldown"
+)
+
+// writeRefusal answers status with the sentence msg and the code.
+func writeRefusal(w http.ResponseWriter, status int, code refusalCode, msg string) {
+	writeJSON(w, status, apiError{Error: msg, Code: code})
+}
+
+// writeFeatureOff answers 409 for the Feature switch id, which is off,
+// with the reason.
+func (a *api) writeFeatureOff(w http.ResponseWriter, id feature.ID) {
+	writeJSON(w, http.StatusConflict, apiError{Error: a.features.Reason(id), Code: codeFeatureOff, Feature: feature.Get(id).Key})
 }

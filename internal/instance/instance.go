@@ -64,6 +64,8 @@ type Status struct {
 	// never applies to the Queue.
 	Repeat  store.RepeatMode `json:"repeat"`
 	Shuffle bool             `json:"shuffle"`
+	// Sound is the Sound that plays over the music, nil for none.
+	Sound *Sound `json:"sound"`
 }
 
 // Track is a Track, a Station or a Stream as an Instance plays it.
@@ -1069,7 +1071,7 @@ func (m *Manager) Status(id int64) Status {
 	switch {
 	case stopped:
 		st = ended
-		st.Queue, st.Playlist = []QueueItem{}, nil
+		st.Queue, st.Playlist, st.Sound = []QueueItem{}, nil, nil
 	case !ok:
 		st = Status{State: Disconnected, Queue: []QueueItem{}}
 	default:
@@ -1150,6 +1152,10 @@ type run struct {
 	followTried string
 	// here is the channel the Session was last seen in, "" until it is.
 	here string
+	// present are the UIDs of the clients last seen in that channel,
+	// sorted. Watchers hear when they change: that changes who may play
+	// a Sound there.
+	present []string
 	// asked is the last move the Instance was asked for, with the
 	// channel's password.
 	asked askedMove
@@ -1402,20 +1408,8 @@ func (r *run) playLocked(p playing, announce bool) error {
 // from the position from on. It returns the audio, and p as a new start
 // to tag it with on the Player. r.mu is held.
 func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playing, error) {
-	if r.player == nil {
-		enc, err := r.m.o.NewEncoder()
-		if err != nil {
-			return nil, p, fmt.Errorf("start the audio encoder: %w", err)
-		}
-		r.player = audio.NewPlayer(audio.PlayerOptions{
-			Encoder: enc,
-			Volume:  r.gainLocked(),
-			Log:     r.m.log.With("instance", r.id),
-			OnEnd:   r.ended,
-		})
-		if r.session != nil {
-			r.player.Attach(r.session)
-		}
+	if err := r.startPlayerLocked(); err != nil {
+		return nil, p, err
 	}
 	var src io.ReadCloser
 	var err error
@@ -1435,6 +1429,29 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 	r.plays++
 	p.play, p.from, p.heard = r.plays, from, nil
 	return src, p, nil
+}
+
+// startPlayerLocked starts the audio pipeline, with its one encoder, if it
+// isn't running yet. r.mu is held.
+func (r *run) startPlayerLocked() error {
+	if r.player != nil {
+		return nil
+	}
+	enc, err := r.m.o.NewEncoder()
+	if err != nil {
+		return fmt.Errorf("start the audio encoder: %w", err)
+	}
+	r.player = audio.NewPlayer(audio.PlayerOptions{
+		Encoder:    enc,
+		Volume:     r.gainLocked(),
+		Log:        r.m.log.With("instance", r.id),
+		OnEnd:      r.ended,
+		OnSoundEnd: r.soundEnded,
+	})
+	if r.session != nil {
+		r.player.Attach(r.session)
+	}
+	return nil
 }
 
 // nowPlayingTimeout bounds counting a play and announcing it.
@@ -1573,6 +1590,9 @@ func (r *run) getStatus() Status {
 			st.Position = (p.from + pos).Milliseconds()
 			st.Duration = t.Duration.Milliseconds()
 			st.Paused = r.player.Paused()
+		}
+		if s, ok := r.player.Sound().(Sound); ok {
+			st.Sound = &s
 		}
 	}
 	st.Queue = slices.Clone(r.queue)

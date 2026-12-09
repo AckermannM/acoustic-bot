@@ -10,6 +10,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -23,6 +24,19 @@ type linkSettings struct {
 type activitySettings struct {
 	// RetentionDays is how many days entries are kept.
 	RetentionDays int `json:"retentionDays"`
+}
+
+// soundboardSettings are the soundboard's Host settings. PUT
+// /api/v1/settings/soundboard replaces the whole object, so a client sends
+// both fields: one left out is 0, which the maximum length refuses and the
+// cooldown takes as no wait.
+type soundboardSettings struct {
+	// MaxLengthSeconds is the longest Sound an upload may add. Sounds
+	// already there play whatever their length.
+	MaxLengthSeconds int `json:"maxLengthSeconds"`
+	// CooldownSeconds is how long a User waits after starting a Sound
+	// before they may start another; 0 is no wait.
+	CooldownSeconds int `json:"cooldownSeconds"`
 }
 
 // hostSettings are the Host settings with nothing to them but a value:
@@ -68,6 +82,30 @@ func (a *api) hostSettings() []route {
 		// Entries older than the new retention go at once.
 		saved: func(ctx context.Context) error { return a.o.Store.PruneActivity(ctx, time.Now()) },
 	}.routes("activity", need)...)
+	out = append(out, hostSetting[soundboardSettings]{
+		name:  "the soundboard's settings",
+		shape: "a JSON object with maxLengthSeconds and cooldownSeconds",
+		get: func(ctx context.Context) (soundboardSettings, error) {
+			maxLen, err := a.o.Store.SoundMaxLength(ctx)
+			if err != nil {
+				return soundboardSettings{}, err
+			}
+			cooldown, err := a.o.Store.SoundCooldown(ctx)
+			return soundboardSettings{
+				MaxLengthSeconds: int(maxLen / time.Second),
+				CooldownSeconds:  int(cooldown / time.Second),
+			}, err
+		},
+		set: func(ctx context.Context, s soundboardSettings) error {
+			return a.o.Store.SetSoundboardSettings(ctx, store.SoundboardSettings{
+				MaxLength: time.Duration(s.MaxLengthSeconds) * time.Second,
+				Cooldown:  time.Duration(s.CooldownSeconds) * time.Second,
+			})
+		},
+		invalid: store.ErrBadSoundboardSettings,
+		why: fmt.Sprintf("The maximum Sound length is %d to %d s and the cooldown 0 to %d s.",
+			store.MinSoundMaxLength/time.Second, store.MaxSoundMaxLength/time.Second, store.MaxSoundCooldown/time.Second),
+	}.routes("soundboard", need.when(feature.Soundboard))...)
 	return out
 }
 

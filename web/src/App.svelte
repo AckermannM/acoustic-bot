@@ -11,7 +11,10 @@
   import Activity from "$lib/components/activity.svelte";
   import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
+  import MyApps from "$lib/components/my-apps.svelte";
+  import PairApp from "$lib/components/pair-app.svelte";
   import Egresses from "$lib/components/egresses.svelte";
+  import Sounds from "$lib/components/sounds.svelte";
   import ImportReport from "$lib/components/import-report.svelte";
   import AboutPage from "$lib/components/about.svelte";
   import AppSidebar from "$lib/components/app-sidebar.svelte";
@@ -66,7 +69,7 @@
   const view = $derived(nav.route.view);
   /** The page shown; null for an unknown path. */
   const page = $derived<Page | null>(view.page === "notFound" ? null : view.page);
-  const may = (s: Session, p: Page) => mayOpen(pageInfo(p), s, features);
+  const may = (s: Session, p: Page) => mayOpen(pageInfo(p), s, features, instances.permissions);
 
   // A link with a one-time token (an invite, a password reset, an email
   // confirmation) shows its own page, signed in or not, until it's done.
@@ -239,8 +242,19 @@
             <Account {session} {emailEnabled} onSignOut={doSignOut} onChanged={reloadSession} />
           {:else if view.page === "egresses"}
             <Egresses {session} />
+          {:else if view.page === "sounds"}
+            <Sounds {instances} manage={session.permissions.includes("sounds.manage")} />
           {:else if view.page === "voice"}
             <VoiceIdentities />
+          {:else if view.page === "apps"}
+            <MyApps {instances} onPair={() => open("pair")} />
+          {:else if view.page === "pair"}
+            <PairApp
+              code={view.code}
+              {instances}
+              onCode={(code) => nav.go({ ...nav.route, view: { page: "pair", code } }, "redirect")}
+              onApproved={() => open("apps")}
+            />
           {:else if view.page === "about"}
             <AboutPage {about} sourceUrl={upstreamSourceUrl} />
           {:else if view.page === "queue"}

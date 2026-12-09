@@ -24,6 +24,12 @@ const (
 	// SettingActivityRetention holds how many days the activity log keeps
 	// entries.
 	SettingActivityRetention SettingKey = "activity_retention_days"
+	// SettingSoundMaxLength holds the longest Sound an upload may add, in
+	// seconds.
+	SettingSoundMaxLength SettingKey = "sounds.max_length_s"
+	// SettingSoundCooldown holds how long a User waits between Sounds, in
+	// seconds.
+	SettingSoundCooldown SettingKey = "sounds.cooldown_s"
 	// SettingYtDlp holds yt-dlp's update settings.
 	SettingYtDlp SettingKey = "ytdlp.settings"
 	// SettingYtDlpLast holds the last yt-dlp update's result.
@@ -71,11 +77,18 @@ func (s *Store) Setting(ctx context.Context, key SettingKey, v any) (bool, error
 
 // SetSetting saves v, as JSON, as the Host setting key.
 func (s *Store) SetSetting(ctx context.Context, key SettingKey, v any) error {
+	return setSetting(ctx, s.db, key, v)
+}
+
+// setSetting is SetSetting through e, a database or a transaction.
+func setSetting(ctx context.Context, e interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, key SettingKey, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	_, err = e.ExecContext(ctx, `
 		INSERT INTO settings (key, value) VALUES (?, ?)
 		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, string(raw))
 	return err

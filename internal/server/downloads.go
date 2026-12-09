@@ -66,7 +66,7 @@ func (a *api) downloadOff(w http.ResponseWriter, err error) bool {
 	if !errors.Is(err, downloads.ErrOff) {
 		return false
 	}
-	writeError(w, http.StatusConflict, a.features.Reason(feature.Downloads))
+	a.writeFeatureOff(w, feature.Downloads)
 	return true
 }
 

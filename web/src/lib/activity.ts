@@ -10,6 +10,9 @@ const phrases: Record<string, string> = {
   "station.added": "added the Station {s}",
   "station.edited": "edited the Station {s}",
   "station.deleted": "deleted the Station {s}",
+  "sound.added": "added the Sound {s}",
+  "sound.edited": "edited the Sound {s}",
+  "sound.deleted": "deleted the Sound {s}",
   "folder.created": "created the folder {s}",
   "folder.edited": "edited the folder {s}",
   "folder.deleted": "deleted the folder {s}",
@@ -47,6 +50,8 @@ const phrases: Record<string, string> = {
   "egress.unshared": "stopped sharing the Egress {s}",
   "feature.turned_on": "turned on {s}",
   "feature.turned_off": "turned off {s}",
+  "app.authorised": "authorised the app {s}",
+  "app.revoked": "revoked the app {s}",
 };
 
 /**

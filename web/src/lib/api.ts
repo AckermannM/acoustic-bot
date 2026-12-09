@@ -1,6 +1,7 @@
 // The web UI's only way to the Host: everything goes through /api/v1.
 import type { FeatureKey, Features } from "./features";
 import type { Card } from "./problems";
+import { retryAfterSeconds } from "./retry-after";
 
 export type About = {
   name: string;
@@ -24,11 +25,17 @@ export type Session = {
   pendingEmail: string | null;
 };
 
-/** An error answer from the API, with its HTTP status. */
+/**
+ * An error answer from the API, with its HTTP status, the code a refusal
+ * carries, such as "sound-cooldown", and the seconds its Retry-After
+ * header asks to wait.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code: string | null = null,
+    readonly retryAfter: number | null = null,
   ) {
     super(message);
   }
@@ -57,14 +64,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   });
   if (!res.ok) {
     let message = `${method} /api/v1${path}: ${res.status} ${res.statusText}`;
+    let code: string | null = null;
     try {
-      const err = (await res.json()) as { error?: string };
+      const err = (await res.json()) as { error?: string; code?: string };
       if (err.error) message = err.error;
+      if (err.code) code = err.code;
     } catch {
       // not JSON: keep the status line
     }
     if (res.status === 403) forbiddenListeners.forEach((f) => f());
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code, retryAfterSeconds(res.headers.get("Retry-After")));
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -167,9 +176,16 @@ export type Instance = {
     playlist: PlaylistStatus | null;
     repeat: RepeatMode;
     shuffle: boolean;
+    /** The Sound it plays over the music, or null. */
+    sound: PlayingSound | null;
   };
   /** What the signed-in User may do on this Instance. */
   permissions: string[];
+  /**
+   * Whether one of the User's linked Voice identities is in the
+   * Instance's channel: a Sound plays only there.
+   */
+  youAreHere: boolean;
 };
 
 export type RepeatMode = "off" | "one" | "playlist";
@@ -362,7 +378,12 @@ export type LiveEvent =
    * Library. It carries no Library data: whoever shows one of them fetches
    * it again. Only Users who may view the Library get it.
    */
-  | { type: "library"; folders: (number | null)[] };
+  | { type: "library"; folders: (number | null)[] }
+  /**
+   * A Sound was added, edited or deleted. It carries no Sounds: whoever
+   * shows them fetches them again. Only Users who may list Sounds get it.
+   */
+  | { type: "sounds" };
 
 /**
  * Listens to the Host's live events over the /api/v1/events WebSocket,
@@ -418,6 +439,31 @@ export type Track = {
 /** Every Track. */
 export const listTracks = () => call<Track[]>("GET", "/tracks");
 
+/** A Sound: a short clip for the soundboard, metadata only, never its audio. */
+export type Sound = {
+  id: number;
+  name: string;
+  durationMs: number;
+  /** Its own volume in percent, null for the default. */
+  volume: number | null;
+  /** Who added it, null once that User is gone. */
+  addedBy: { id: number; username: string } | null;
+  createdAt: string;
+};
+
+/** Every Sound, by name. */
+export const listSounds = () => call<Sound[]>("GET", "/sounds");
+
+/** A Sound as an Instance plays it. */
+export type PlayingSound = { id: number; name: string };
+
+/** Plays a Sound on an Instance, in place of any Sound playing there. */
+export const playSound = (id: number, instance: number) =>
+  call<Instance>("POST", `/sounds/${id}/play`, { instance });
+
+/** Stops the Sound playing on an Instance, whoever started it. */
+export const stopSound = (instance: number) => call<Instance>("POST", "/sounds/stop", { instance });
+
 /**
  * What uploading one file did: the Track it added, or with duplicate the
  * Track already on the same audio in that folder, which it didn't add again.
@@ -434,8 +480,22 @@ export function uploadTrack(
   folderId: number | null,
   onProgress: (sent: number) => void,
 ): Promise<Uploaded> {
-  // fetch can't report upload progress; XMLHttpRequest can.
   const path = folderId === null ? "/tracks" : `/tracks?folder=${folderId}`;
+  return postFile<Uploaded[]>(path, file, onProgress, (b) => Array.isArray(b) && b.length === 1).then((b) => b[0]);
+}
+
+/**
+ * Posts one file as multipart/form-data in the field "file", telling
+ * onProgress the fraction sent so far, and resolves with the answer if
+ * fits says it is the one expected. It fails with an ApiError otherwise.
+ */
+function postFile<T>(
+  path: string,
+  file: File,
+  onProgress: (sent: number) => void,
+  fits: (body: unknown) => boolean,
+): Promise<T> {
+  // fetch can't report upload progress; XMLHttpRequest can.
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/v1${path}`);
@@ -443,14 +503,15 @@ export function uploadTrack(
     xhr.responseType = "json";
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
-      const body = xhr.response as Uploaded[] | { error?: string } | null;
-      if (xhr.status >= 200 && xhr.status < 300 && Array.isArray(body) && body.length === 1) {
-        resolve(body[0]);
+      const body = xhr.response as unknown;
+      if (xhr.status >= 200 && xhr.status < 300 && fits(body)) {
+        resolve(body as T);
         return;
       }
       if (xhr.status === 403) forbiddenListeners.forEach((f) => f());
-      const message = body && !Array.isArray(body) && body.error;
-      reject(new ApiError(xhr.status, message || `POST /api/v1${path}: ${xhr.status} ${xhr.statusText}`));
+      const error = (body as { error?: unknown } | null)?.error;
+      const message = typeof error === "string" && error ? error : `POST /api/v1${path}: ${xhr.status} ${xhr.statusText}`;
+      reject(new ApiError(xhr.status, message));
     };
     xhr.onerror = () => reject(new Error("The upload broke off."));
     const form = new FormData();
@@ -458,6 +519,24 @@ export function uploadTrack(
     xhr.send(form);
   });
 }
+
+/** What uploading files as Sounds did: the Sounds added and the files rejected, with why. */
+export type SoundUpload = { added: Sound[]; rejected: { file: string; reason: string }[] };
+
+/**
+ * Uploads one file as a Sound, named after the file, telling onProgress
+ * the fraction sent so far. A file that isn't audio, or is longer than the
+ * maximum Sound length, comes back among the rejected.
+ */
+export const uploadSound = (file: File, onProgress: (sent: number) => void) =>
+  postFile<SoundUpload>("/sounds", file, onProgress, (b) => typeof b === "object" && b !== null && "added" in b);
+
+/** Renames a Sound or sets its own volume, 1 to 100, or null for the default. */
+export const editSound = (id: number, edit: Partial<{ name: string; volume: number | null }>) =>
+  call<Sound>("PATCH", `/sounds/${id}`, edit);
+
+/** Deletes a Sound. If it is playing, it plays to its end. */
+export const deleteSound = (id: number) => call<void>("DELETE", `/sounds/${id}`);
 
 /** Changes a Track's metadata or moves it to a folder (null: the top). Its audio stays as uploaded. */
 export const editTrack = (
@@ -653,6 +732,55 @@ export const listOwnVoiceIdentities = () =>
 export const unlinkOwnVoiceIdentity = (id: number) =>
   call<void>("DELETE", `/session/voice-identities/${id}`);
 
+/** What a Companion App may call; each route admits at most one. */
+export type Scope = "sounds:read" | "sounds:play" | "playback:read" | "playback:control";
+
+/** A Companion App the signed-in User authorised. Its token is never shown again. */
+export type App = {
+  id: number;
+  name: string;
+  /** Paired through a code, or a personal token the User created. */
+  kind: "paired" | "personal";
+  scopes: Scope[];
+  /** The Instances it may use; null for all. */
+  instances: number[] | null;
+  createdAt: string;
+  /** null until its token is first used; it moves at most once a minute. */
+  lastUsedAt: string | null;
+};
+
+/** The signed-in User's own Companion Apps (My apps). */
+export const listApps = () => call<App[]>("GET", "/apps");
+
+/** Creates a personal token; the answer holds the token, shown this once. */
+export const createPersonalToken = (name: string, scopes: Scope[], instances: number[]) =>
+  call<App & { token: string }>("POST", "/apps", { name, scopes, instances });
+
+/** Revokes one of the signed-in User's apps: its token stops working at once. */
+export const revokeApp = (id: number) => call<void>("DELETE", `/apps/${id}`);
+
+/** An app waiting to pair, as its user code shows it. */
+export type Pairing = {
+  /** XXXX-XXXX */
+  userCode: string;
+  name: string;
+  /** The scopes it asks for; the User may keep fewer. */
+  scopes: Scope[];
+  expiresAt: string;
+};
+
+/** The app waiting with a user code, typed in any case, with or without its dash. */
+export const getPairing = (userCode: string) =>
+  call<Pairing>("GET", `/apps/device-codes/${encodeURIComponent(userCode)}`);
+
+/** Approves a pairing with some of the scopes asked for, on instances (none for all). */
+export const approvePairing = (userCode: string, scopes: Scope[], instances: number[]) =>
+  call<App>("POST", `/apps/device-codes/${encodeURIComponent(userCode)}/approve`, { scopes, instances });
+
+/** Denies a pairing: the app hears so and gets no token. */
+export const denyPairing = (userCode: string) =>
+  call<void>("POST", `/apps/device-codes/${encodeURIComponent(userCode)}/deny`);
+
 /** Links a Voice identity to a User by hand (manage Users). */
 export const linkVoiceIdentity = (userId: number, uid: string) =>
   call<VoiceIdentity>("POST", `/users/${userId}/voice-identities`, { uid });
@@ -752,6 +880,18 @@ export type LinkSettings = { playlistMax: number };
 export const getLinkSettings = () => call<LinkSettings>("GET", "/settings/links");
 
 export const saveLinkSettings = (s: LinkSettings) => call<LinkSettings>("PUT", "/settings/links", s);
+
+/**
+ * The soundboard's Host settings: the longest Sound an upload may add, and
+ * how long a User waits between Sounds (0 for no wait).
+ */
+export type SoundboardSettings = { maxLengthSeconds: number; cooldownSeconds: number };
+
+export const getSoundboardSettings = () => call<SoundboardSettings>("GET", "/settings/soundboard");
+
+/** Replaces the whole object: send both fields, not only the one that changed. */
+export const saveSoundboardSettings = (s: SoundboardSettings) =>
+  call<SoundboardSettings>("PUT", "/settings/soundboard", s);
 
 /** Whether YouTube cookies are set for yt-dlp; once saved, they are never shown again. */
 export const getYtDlpCookies = () => call<{ set: boolean }>("GET", "/settings/ytdlp/cookies");

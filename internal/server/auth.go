@@ -39,6 +39,9 @@ type need struct {
 	// onInstance checks perms on the Instance named by the path's {id},
 	// so Grants for that Instance count.
 	onInstance bool
+	// anyInstance also counts perms held on any one Instance, through an
+	// Instance-scoped Grant, as well as on the Host.
+	anyInstance bool
 	// all asks for every one of perms, not any.
 	all bool
 	// owner asks for an Owner, whatever their Grants.
@@ -50,6 +53,17 @@ type need struct {
 	// refuses everyone with 409 and its reason, before anything else is
 	// checked (ADR-0004).
 	features []feature.ID
+	// scopes admit a Companion App's token whose grant holds any of
+	// them, on top of the Permissions; none refuses every token. A route
+	// the PRD doesn't open to apps has none.
+	scopes []access.Scope
+}
+
+// withScope returns n that also admits a Companion App whose grant
+// holds any of the Scopes ss.
+func (n need) withScope(ss ...access.Scope) need {
+	n.scopes = append(slices.Clip(n.scopes), ss...)
+	return n
 }
 
 // when returns n that also needs the feature id on.
@@ -80,6 +94,12 @@ func onInstance(ps ...access.Permission) need {
 // the Instance the path's {id} names.
 func onInstanceAll(ps ...access.Permission) need {
 	return need{signedIn: true, perms: ps, onInstance: true, all: true}
+}
+
+// anywhere asks for a session whose User holds any of ps on the Host or
+// on any one Instance.
+func anywhere(ps ...access.Permission) need {
+	return need{signedIn: true, perms: ps, anyInstance: true}
 }
 
 // allows reports whether perms meet n's Permissions.
@@ -113,8 +133,11 @@ func (n need) String() string {
 			sep = " and "
 		}
 		s := strings.Join(names, sep)
-		if n.onInstance {
+		switch {
+		case n.onInstance:
 			s += " on the Instance"
+		case n.anyInstance:
+			s += " on the Host or any Instance"
 		}
 		return s
 	case n.signedIn:
@@ -126,12 +149,20 @@ func (n need) String() string {
 	}
 }
 
-// caller is the signed-in User making a request.
+// caller is the signed-in User making a request, in person or through a
+// Companion App.
 type caller struct {
 	user   store.User
 	policy access.Policy
-	// perms are the User's Permissions on the Host.
+	// perms are the caller's Permissions on the Host: the User's, cut
+	// down to what an app's Scopes admit.
 	perms access.Set
+	// app is the grant of the Companion App whose token the request
+	// carries; nil for a session.
+	app *store.AppGrant
+	// voiceUIDs are the UIDs of the User's linked Voice identities: they
+	// tell where the User is on the Voice servers.
+	voiceUIDs []string
 }
 
 // principal is the caller as the Policy sees them. The web UI doesn't know
@@ -141,9 +172,44 @@ func (c *caller) principal() access.Principal {
 	return access.Principal{Owner: c.user.Owner, User: c.user.ID}
 }
 
-// on returns the caller's Permissions on in.
+// on returns the caller's Permissions on in. An app has none on an
+// Instance its grant doesn't cover, and only what its Scopes admit on one
+// it does.
 func (c *caller) on(in store.Instance) access.Set {
-	return c.policy.On(c.principal(), access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress})
+	s := c.policy.On(c.principal(), access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress})
+	return c.app.Cut(s, in.ID)
+}
+
+// mayAt reports whether c may use in and meets n's Permissions there. It
+// filters the Instances "where I am" finds.
+func (c *caller) mayAt(n need, in store.Instance) bool {
+	return c.mayUse(in.ID) && n.allows(c.on(in))
+}
+
+// onUnknown returns the Permissions to check c against for an Instance
+// that doesn't exist: those on the Host, so that a refusal doesn't tell
+// whether it exists. For an app limited to some Instances, that is none,
+// as for any Instance outside them.
+func (c *caller) onUnknown() access.Set {
+	if c.limited() {
+		return access.Set{}
+	}
+	return c.perms
+}
+
+// limited reports whether c is an app limited to some Instances.
+func (c *caller) limited() bool { return c.app.Limited() }
+
+// mayUse reports whether c may use the Instance id at all: always for a
+// session, and for an app if its grant covers it. Listing Instances and
+// "where I am" keep only those c may use.
+func (c *caller) mayUse(id int64) bool { return c.app.Covers(id) }
+
+// hearsOfInstance reports whether c hears of the Instance id on the
+// events WebSocket: a session always, an app with playback:read if its
+// grant covers it.
+func (c *caller) hearsOfInstance(id int64) bool {
+	return c.app.Allows(access.ScopePlaybackRead) && c.app.Covers(id)
 }
 
 // callerFor looks up what u may do.
@@ -152,7 +218,14 @@ func (a *api) callerFor(ctx context.Context, u store.User) (*caller, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &caller{user: u, policy: p}
+	vis, err := a.o.Store.UserVoiceIdentities(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	c := &caller{user: u, policy: p, voiceUIDs: make([]string, 0, len(vis))}
+	for _, v := range vis {
+		c.voiceUIDs = append(c.voiceUIDs, v.UID)
+	}
 	c.perms = p.Host(c.principal())
 	return c, nil
 }
@@ -180,13 +253,26 @@ func (a *api) guard(rt route) http.Handler {
 			rt.h(w, r, nil)
 			return
 		}
-		c, err := a.caller(r)
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusUnauthorized, "Sign in first.")
+		_, byApp := bearerToken(r)
+		// Off, a token is refused with 409 rather than 401, so the app
+		// keeps it for when Companion Apps are back.
+		if byApp && !a.featureOn(w, r, feature.CompanionApps) {
 			return
 		}
-		if err != nil {
+		c, missing, err := a.whoIs(r)
+		switch missing {
+		case appRevoked:
+			writeError(w, http.StatusUnauthorized, appUnknown)
+			return
+		case signedOut:
+			writeError(w, http.StatusUnauthorized, "Sign in first.")
+			return
+		case lookupFailed:
 			internalError(w, r, "look up session", err)
+			return
+		}
+		if !c.app.AllowsAny(rt.need.scopes) {
+			writeError(w, http.StatusForbidden, appRefusal(rt.need.scopes))
 			return
 		}
 		if rt.need.owner && !c.user.Owner {
@@ -204,9 +290,24 @@ func (a *api) guard(rt route) http.Handler {
 			case !errors.Is(err, store.ErrNotFound):
 				internalError(w, r, "look up Instance", err)
 				return
+			default:
+				perms = c.onUnknown()
+			}
+			// A route that asks no Permission there still refuses an app
+			// the Instance is outside of, known or not.
+			if (err == nil && !c.mayUse(in.ID)) || (err != nil && c.limited()) {
+				writeError(w, http.StatusForbidden, appOutsideInstance)
+				return
 			}
 		}
-		if !rt.need.allows(perms) {
+		allowed := rt.need.allows(perms)
+		if rt.need.anyInstance {
+			if allowed, err = a.allowedAnywhere(r.Context(), rt.need, c); err != nil {
+				internalError(w, r, "list Instances", err)
+				return
+			}
+		}
+		if !allowed {
 			writeError(w, http.StatusForbidden, "You lack the Permission "+rt.need.String()+".")
 			return
 		}
@@ -214,18 +315,17 @@ func (a *api) guard(rt route) http.Handler {
 	})
 }
 
-// caller returns the User whose session cookie r carries, or
-// store.ErrNotFound.
-func (a *api) caller(r *http.Request) (*caller, error) {
-	ck, err := r.Cookie(sessionCookie)
-	if err != nil || ck.Value == "" {
-		return nil, store.ErrNotFound
+// allowedAnywhere reports whether c meets n's Permissions on the Host or,
+// for a need that counts them, on one of the Host's Instances.
+func (a *api) allowedAnywhere(ctx context.Context, n need, c *caller) (bool, error) {
+	if allowed := n.allows(c.perms); allowed || !n.anyInstance {
+		return allowed, nil
 	}
-	u, err := a.o.Store.SessionUser(r.Context(), ck.Value, time.Now())
+	all, err := a.o.Store.Instances(ctx)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	return a.callerFor(r.Context(), u)
+	return slices.ContainsFunc(all, func(in store.Instance) bool { return n.allows(c.on(in)) }), nil
 }
 
 type credentials struct {
