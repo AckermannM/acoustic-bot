@@ -94,7 +94,8 @@ type Store interface {
 	EditSound(ctx context.Context, id int64, name string, volume int) error
 	DeleteSound(ctx context.Context, id int64) (store.Sound, bool, error)
 	SoundMaxLength(ctx context.Context) (time.Duration, error)
-	SetSoundMaxLength(ctx context.Context, d time.Duration) error
+	SoundCooldown(ctx context.Context) (time.Duration, error)
+	SetSoundboardSettings(ctx context.Context, v store.SoundboardSettings) error
 
 	CreateTrack(ctx context.Context, blob string, folder int64, meta store.TrackMeta, addedBy int64, now time.Time) (store.Track, error)
 	Tracks(ctx context.Context) ([]store.Track, error)
@@ -237,7 +238,8 @@ type Options struct {
 	// Log is the server log, which warns of Host problems as they start
 	// and records Feature switch changes; nil means slog.Default().
 	Log *slog.Logger
-	// Now is the time the Sound cooldown counts by; nil means time.Now.
+	// Now is the time the Sound cooldown and device-code pairing count
+	// by; nil means time.Now.
 	Now func() time.Time
 }
 
@@ -259,6 +261,7 @@ func newHandler(o Options, extra ...route) http.Handler {
 		resetsPerClient: newRateLimit(20, time.Hour),
 		resetsPerUser:   newRateLimit(3, time.Hour),
 		lastProblems:    &lastProblems{},
+		soundCooldown:   newCooldown(),
 
 		pairings:             newPairings(),
 		deviceCodesPerClient: newRateLimit(20, time.Hour),
@@ -297,6 +300,8 @@ type api struct {
 	resetsPerUser   *rateLimit
 	// lastProblems has each Host problem warned of as it starts.
 	lastProblems *lastProblems
+	// soundCooldown holds when each User last started a Sound.
+	soundCooldown *cooldown
 	// pairings are the Companion Apps waiting to pair. Apps may ask for
 	// so many device codes per client, and a User may type so many wrong
 	// user codes.

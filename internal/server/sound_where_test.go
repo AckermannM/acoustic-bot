@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -86,6 +87,7 @@ func TestASoundPlaysOnTheInstanceInMyChannel(t *testing.T) {
 		t.Fatalf("stop where I am: status = %d; want 200 naming the Lounge", res.Code)
 	}
 	h.waitSound(lounge.ID, "")
+	h.clock.add(time.Minute) // past the cooldown between Sounds
 	h.mustPlayOn(pat.do(http.MethodPost, fmt.Sprintf("/api/v1/sounds/%d/play", h.rimshot), `{}`), lounge.ID, "Rimshot")
 }
 
