@@ -163,19 +163,13 @@ func TestPlayASoundOnTheInstanceIsWhatPlayingASoundThereNeeds(t *testing.T) {
 	}
 }
 
-func TestPlayingASoundNeedsAConnectedInstanceAndAPickedOne(t *testing.T) {
+func TestPlayingASoundNeedsAConnectedInstanceAndAKnownSound(t *testing.T) {
 	h := newSoundHost(t)
 	idle := h.create(loungeJSON)
 
 	res := h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/sounds/%d/play", h.rimshot), fmt.Sprintf(`{"instance":%d}`, idle.ID))
 	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "isn't connected") {
 		t.Errorf("disconnected: status = %d, body %s; want 409 with the reason", res.Code, res.Body)
-	}
-	// "Where I am" isn't served yet.
-	for _, body := range []string{`{"instance":null}`, `{}`} {
-		if res := h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/sounds/%d/play", h.rimshot), body); res.Code != http.StatusBadRequest {
-			t.Errorf("play with %s: status = %d, want 400", body, res.Code)
-		}
 	}
 	if code := playSound(h.owner, 999, idle.ID); code != http.StatusNotFound {
 		t.Errorf("an unknown Sound: status = %d, want 404", code)
