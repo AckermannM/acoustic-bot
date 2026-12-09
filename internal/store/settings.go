@@ -24,6 +24,9 @@ const (
 	// SettingActivityRetention holds how many days the activity log keeps
 	// entries.
 	SettingActivityRetention SettingKey = "activity_retention_days"
+	// SettingSoundMaxLength holds the longest Sound an upload may add, in
+	// seconds.
+	SettingSoundMaxLength SettingKey = "sounds.max_length_s"
 	// SettingYtDlp holds yt-dlp's update settings.
 	SettingYtDlp SettingKey = "ytdlp.settings"
 	// SettingYtDlpLast holds the last yt-dlp update's result.

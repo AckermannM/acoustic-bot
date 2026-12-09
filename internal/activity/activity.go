@@ -30,6 +30,10 @@ const (
 	StationEdited  Action = "station.edited"
 	StationDeleted Action = "station.deleted"
 
+	SoundAdded   Action = "sound.added"
+	SoundEdited  Action = "sound.edited"
+	SoundDeleted Action = "sound.deleted"
+
 	FolderCreated Action = "folder.created"
 	FolderEdited  Action = "folder.edited"
 	FolderDeleted Action = "folder.deleted"

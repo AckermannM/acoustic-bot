@@ -51,6 +51,12 @@ describe("whatHappened", () => {
     expect(whatHappened(entry("playlist.reimported", "Mix"))).toBe("updated the Playlist Mix from SinusBot");
   });
 
+  it("says who added, edited and deleted a Sound", () => {
+    expect(whatHappened(entry("sound.added", "Airhorn"))).toBe("added the Sound Airhorn");
+    expect(whatHappened(entry("sound.edited", "Airhorn"))).toBe("edited the Sound Airhorn");
+    expect(whatHappened(entry("sound.deleted", "Airhorn"))).toBe("deleted the Sound Airhorn");
+  });
+
   it("names the Instance it was done on", () => {
     expect(whatHappened(entry("queue.skipped", "Band – Song", "Lounge"))).toBe("skipped Band – Song on Lounge");
     expect(whatHappened(entry("queue.cleared", "3 items", "Lounge"))).toBe("cleared 3 items from the Queue on Lounge");
