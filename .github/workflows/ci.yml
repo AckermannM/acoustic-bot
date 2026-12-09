@@ -57,6 +57,35 @@ jobs:
       - run: pnpm run check
       - run: pnpm run build
 
+  stream-deck:
+    name: Stream Deck plugin
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: stream-deck
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: stream-deck/package.json
+      # Node 20: the oldest OpenDeck runs plugins with (stream-deck/.nvmrc).
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: stream-deck/.nvmrc
+          cache: pnpm
+          cache-dependency-path: stream-deck/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # The scripts below must run on that Node, not one pnpm brings.
+      - run: pnpm exec node --version | grep -x "v$(cat .nvmrc)"
+      - run: pnpm run lint
+      - run: pnpm run check
+      - run: pnpm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stream-deck-plugin
+          path: stream-deck/dist/*.streamDeckPlugin
+          if-no-files-found: error
+
   licences:
     name: Licence audit
     runs-on: ubuntu-24.04
@@ -75,4 +104,6 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: web
+      - run: pnpm install --frozen-lockfile
+        working-directory: stream-deck
       - run: scripts/licence-audit.sh

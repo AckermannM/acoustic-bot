@@ -1,0 +1,71 @@
+/* The property inspectors' look, close to the Stream Deck app's own. */
+body {
+  margin: 0;
+  padding: 8px 12px;
+  background: #2d2d2d;
+  color: #d8d8d8;
+  font: 12px/1.4 system-ui, sans-serif;
+}
+h2 {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #9a9a9a;
+  text-transform: uppercase;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.row > label {
+  flex: 0 0 72px;
+  color: #9a9a9a;
+}
+.field {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+input,
+select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid #3d3d3d;
+  border-radius: 3px;
+  background: #3d3d3d;
+  color: #d8d8d8;
+  font: inherit;
+}
+.copy-field {
+  font-family: ui-monospace, monospace;
+}
+button {
+  padding: 4px 10px;
+  border: 1px solid #5a5a5a;
+  border-radius: 3px;
+  background: #4a4a4a;
+  color: #e8e8e8;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover {
+  background: #555;
+}
+p {
+  margin: 6px 0;
+}
+.hint {
+  color: #9a9a9a;
+}
+.reason,
+.refusal {
+  color: #ff8a80;
+}
+summary {
+  cursor: pointer;
+  color: #9a9a9a;
+}

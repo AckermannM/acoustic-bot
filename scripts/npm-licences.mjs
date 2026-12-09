@@ -8,7 +8,7 @@
 // a font is a separate work shipped alongside the program, not combined with
 // its code.
 //
-// usage: pnpm licenses list --prod --json | node scripts/web-licences.mjs ID [ID...] [font:ID...]
+// usage: pnpm licenses list --prod --json | node scripts/npm-licences.mjs ID [ID...] [font:ID...]
 import { readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -55,6 +55,6 @@ for (const [group, packages] of Object.entries(groups)) {
   }
 }
 if (failed) {
-  console.error("some npm packages are under licences not compatible with AGPL-3.0-or-later");
+  console.error("some npm packages are under licences not on the allow-list");
   process.exit(1);
 }
