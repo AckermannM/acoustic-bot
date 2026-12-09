@@ -296,7 +296,7 @@ func noSuchInstance(w http.ResponseWriter) {
 const notConnectedMsg = "The Instance isn't connected."
 
 func notConnected(w http.ResponseWriter) {
-	writeError(w, http.StatusConflict, notConnectedMsg)
+	writeRefusal(w, http.StatusConflict, codeInstanceOffline, notConnectedMsg)
 }
 
 // readJSON decodes a small JSON request body into v, or answers 400 with
@@ -353,15 +353,85 @@ func (a *api) listInstances(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// getWhereIAm answers the Instance "where I am" (see whereIAm) among the
-// ones c may use, as getInstance shows it. The playback routes name their
-// Instance in the path, so an app that controls playback "where I am"
-// (a Stream Deck's Skip key, say) looks it up here first.
+// whereIAmNeed admits a session, or an app with either playback Scope:
+// getWhereIAm then checks the one its purpose needs.
+var whereIAmNeed = signedIn.withScope(access.ScopePlaybackRead, access.ScopePlaybackControl)
+
+// whereIAmPurpose is what the caller will do on the Instance "where I
+// am": the ?for= of getWhereIAm.
+type whereIAmPurpose struct {
+	// scope is what an app needs for it.
+	scope access.Scope
+	// need is what the caller needs on a candidate Instance.
+	need need
+}
+
+// whereIAmPurposes are the values of ?for=. Reading an Instance needs no
+// Permission, only that the caller may use it.
+var whereIAmPurposes = map[string]whereIAmPurpose{
+	"read":    {access.ScopePlaybackRead, onInstance()},
+	"control": {access.ScopePlaybackControl, onInstance(access.PlaybackControl)},
+}
+
+// getWhereIAm answers the Instance "where I am" (see whereIAm), as
+// getInstance shows it, among the ones c may use for the purpose ?for=
+// names: "read" (the default) or "control", which needs control playback
+// there. The playback routes name their Instance in the path, so an app
+// that controls playback "where I am" (a Stream Deck's Skip key, say)
+// looks it up here first.
 func (a *api) getWhereIAm(w http.ResponseWriter, r *http.Request, c *caller) {
-	in, ok := a.whereIAm(w, r, c, func(in store.Instance) bool { return c.mayUse(in.ID) })
+	name := r.URL.Query().Get("for")
+	if name == "" {
+		name = "read"
+	}
+	p, ok := whereIAmPurposes[name]
+	if !ok {
+		writeError(w, http.StatusBadRequest, `Set for to "read" or "control".`)
+		return
+	}
+	if !c.app.Allows(p.scope) {
+		writeError(w, http.StatusForbidden, appRefusal([]access.Scope{p.scope}))
+		return
+	}
+	in, ok := a.whereIAm(w, r, c, p.need)
 	if ok {
 		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
 	}
+}
+
+// notWhereIAmMessage refuses a "where I am" request that finds no Instance.
+const notWhereIAmMessage = "You aren't in a channel with an Instance you may use."
+
+// whereIAm returns the Instance "where I am": of the connected Instances
+// in a channel with one of c's linked Voice identities, the one with the
+// lowest ID that c may use and where c meets n (see caller.mayAt). With
+// none it answers 409. It serves both this route and a Sound played or
+// stopped "where I am".
+func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller, n need) (store.Instance, bool) {
+	vis, err := a.o.Store.UserVoiceIdentities(r.Context(), c.user.ID)
+	if err != nil {
+		internalError(w, r, "list Voice identities", err)
+		return store.Instance{}, false
+	}
+	uids := make([]string, 0, len(vis))
+	for _, v := range vis {
+		uids = append(uids, v.UID)
+	}
+	for _, id := range a.o.Instances.Where(uids) {
+		in, err := a.o.Store.Instance(r.Context(), id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			internalError(w, r, "look up Instance", err)
+			return store.Instance{}, false
+		}
+		if c.mayAt(n, in) {
+			return in, true
+		}
+	}
+	writeRefusal(w, http.StatusConflict, codeNotWhereIAm, notWhereIAmMessage)
+	return store.Instance{}, false
 }
 
 func (a *api) getInstance(w http.ResponseWriter, r *http.Request, c *caller) {

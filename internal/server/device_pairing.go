@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
@@ -278,9 +277,8 @@ func (a *api) requestDeviceCode(w http.ResponseWriter, r *http.Request, _ *calle
 	if !readJSON(w, r, &req, "Send a JSON object with name and scopes.") {
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || utf8.RuneCountInString(name) > maxAppName {
-		writeError(w, http.StatusBadRequest, "Name the app in 1 to "+strconv.Itoa(maxAppName)+" characters.")
+	name, ok := appName(w, req.Name)
+	if !ok {
 		return
 	}
 	if !validScopes(w, req.Scopes) {
@@ -305,8 +303,7 @@ func (a *api) requestDeviceCode(w http.ResponseWriter, r *http.Request, _ *calle
 // validScopes reports whether scopes are some and all exist, and
 // otherwise answers 400.
 func validScopes(w http.ResponseWriter, scopes []access.Scope) bool {
-	if len(scopes) == 0 {
-		writeError(w, http.StatusBadRequest, "Pick at least one scope.")
+	if !someScopes(w, scopes) {
 		return false
 	}
 	for _, s := range scopes {
@@ -314,6 +311,16 @@ func validScopes(w http.ResponseWriter, scopes []access.Scope) bool {
 			writeError(w, http.StatusBadRequest, "There is no scope "+strconv.Quote(string(s))+".")
 			return false
 		}
+	}
+	return true
+}
+
+// someScopes reports whether scopes are some, and otherwise answers 400:
+// for an app asking for Scopes and a User approving some of them alike.
+func someScopes(w http.ResponseWriter, scopes []access.Scope) bool {
+	if len(scopes) == 0 {
+		writeError(w, http.StatusBadRequest, "Pick at least one scope.")
+		return false
 	}
 	return true
 }
@@ -389,8 +396,7 @@ func (a *api) approvePairing(w http.ResponseWriter, r *http.Request, c *caller) 
 	if !readJSON(w, r, &req, "Send a JSON object with scopes and optionally instances.") {
 		return
 	}
-	if len(req.Scopes) == 0 {
-		writeError(w, http.StatusBadRequest, "Pick at least one scope.")
+	if !someScopes(w, req.Scopes) {
 		return
 	}
 	p, ok := a.pendingPairing(w, r, c, a.pairings.claim)
@@ -407,7 +413,7 @@ func (a *api) approvePairing(w http.ResponseWriter, r *http.Request, c *caller) 
 	}
 	g, token, ok := a.createApp(w, r, c, store.AppGrant{
 		User: c.user.ID, Name: p.name, Kind: store.AppPaired,
-		Scopes: access.OrderedScopes(req.Scopes), Instances: req.Instances,
+		Scopes: access.OrderedScopes(req.Scopes), Instances: store.InstancesOrAll(req.Instances),
 	})
 	if ok {
 		writeJSON(w, http.StatusCreated, newAppInfo(g))

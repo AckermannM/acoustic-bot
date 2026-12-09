@@ -32,7 +32,7 @@ var manageSoundsNeed = requires(access.ManageSounds).when(feature.Soundboard)
 // they may list the Sounds now, and for an app, whether it holds
 // sounds:read.
 func (a *api) mayHearOfSounds(ctx context.Context, c *caller) (bool, error) {
-	if c.app != nil && !c.app.HasScope(access.ScopeSoundsRead) {
+	if !c.app.Allows(access.ScopeSoundsRead) {
 		return false, nil
 	}
 	on, err := a.features.On(ctx, feature.Soundboard)
@@ -191,15 +191,23 @@ func (a *api) addSound(w http.ResponseWriter, r *http.Request, c *caller, file s
 	return s, "", true
 }
 
-// soundFromPath returns the Sound the path's {id} names, or answers 404.
+// noSuchSoundMsg is the 404 for a Sound that doesn't exist.
+const noSuchSoundMsg = "No such Sound."
+
+func noSuchSound(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, noSuchSoundMsg)
+}
+
+// soundFromPath returns the Sound the path's {id} names, or answers 404:
+// the one lookup of a Sound by path, for playing, editing and deleting.
 func (a *api) soundFromPath(w http.ResponseWriter, r *http.Request) (store.Sound, bool) {
-	id, ok := pathID(w, r, "No such Sound.")
+	id, ok := pathID(w, r, noSuchSoundMsg)
 	if !ok {
 		return store.Sound{}, false
 	}
 	s, err := a.o.Store.Sound(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "No such Sound.")
+		noSuchSound(w)
 		return store.Sound{}, false
 	}
 	if err != nil {
@@ -257,7 +265,7 @@ func (a *api) editSound(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	if err := a.o.Store.EditSound(r.Context(), s.ID, s.Name, s.Volume); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "No such Sound.")
+			noSuchSound(w)
 			return
 		}
 		internalError(w, r, "edit Sound", err)
@@ -275,7 +283,7 @@ func (a *api) editSound(w http.ResponseWriter, r *http.Request, c *caller) {
 // deleteSound deletes a Sound, and its blob once no Track or Sound uses
 // it. A Sound playing goes on to its end: its audio is open already.
 func (a *api) deleteSound(w http.ResponseWriter, r *http.Request, c *caller) {
-	id, ok := pathID(w, r, "No such Sound.")
+	id, ok := pathID(w, r, noSuchSoundMsg)
 	if !ok {
 		return
 	}
@@ -285,7 +293,7 @@ func (a *api) deleteSound(w http.ResponseWriter, r *http.Request, c *caller) {
 	defer a.o.Blobs.Unlock()
 	s, unused, err := a.o.Store.DeleteSound(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "No such Sound.")
+		noSuchSound(w)
 		return
 	}
 	if err != nil {

@@ -87,16 +87,18 @@ func (a *api) pauseOrResume(w http.ResponseWriter, r *http.Request, c *caller, d
 }
 
 // controlConflicts are the errors with which an Instance refuses a
-// playback control in the state it is in, and what the 409 for each says.
+// playback control in the state it is in, and the code and sentence of
+// the 409 for each.
 var controlConflicts = []struct {
-	err error
-	msg string
+	err  error
+	code refusalCode
+	msg  string
 }{
-	{instance.ErrNotConnected, notConnectedMsg},
-	{instance.ErrNothingPlaying, "Nothing is playing."},
-	{instance.ErrNotPaused, "Nothing is paused."},
-	{instance.ErrNotSeekable, "Can't seek in live audio."},
-	{instance.ErrNothingBefore, "There is nothing to go back to."},
+	{instance.ErrNotConnected, codeInstanceOffline, notConnectedMsg},
+	{instance.ErrNothingPlaying, codeNothingPlaying, "Nothing is playing."},
+	{instance.ErrNotPaused, codeNothingPaused, "Nothing is paused."},
+	{instance.ErrNotSeekable, codeNotSeekable, "Can't seek in live audio."},
+	{instance.ErrNothingBefore, codeNothingBefore, "There is nothing to go back to."},
 }
 
 // answerControl answers a playback control on the Instance in that
@@ -109,7 +111,7 @@ func (a *api) answerControl(w http.ResponseWriter, r *http.Request, c *caller, i
 	}
 	for _, x := range controlConflicts {
 		if errors.Is(err, x.err) {
-			writeError(w, http.StatusConflict, x.msg)
+			writeRefusal(w, http.StatusConflict, x.code, x.msg)
 			return
 		}
 	}

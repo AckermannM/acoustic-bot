@@ -18,7 +18,7 @@ export function pauseResume(live: Live): KeyAction<TargetSettings> {
     state: (settings) => (shownTarget(live, settings.instance)?.paused ? 1 : 0),
     watch: (settings) => watchTarget(live, settings.instance),
     async press({ settings, session }) {
-      const now = await target(session, live, settings.instance);
+      const now = await target(session, live, settings.instance, "control");
       live.update(await session.call((api) => (now.paused ? api.resume(now.id) : api.pause(now.id))));
     },
     inspector: targetInspector,

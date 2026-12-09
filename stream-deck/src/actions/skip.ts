@@ -13,7 +13,7 @@ export function skip(live: Live): KeyAction<TargetSettings> {
     settings: targetSettings,
     title: () => "",
     async press({ settings, session }) {
-      const id = settings.instance ?? (await target(session, live, null)).id;
+      const id = settings.instance ?? (await target(session, live, null, "control")).id;
       live.update(await session.call((api) => api.next(id)));
     },
     inspector: targetInspector,

@@ -28,7 +28,7 @@ function volume(live: Live, uuid: string, sign: 1 | -1): KeyAction<VolumeSetting
     settings: volumeSettings,
     title: () => "",
     async press({ settings, session }) {
-      const now = await target(session, live, settings.instance);
+      const now = await target(session, live, settings.instance, "control");
       const to = Math.min(100, Math.max(0, now.volume + sign * settings.step));
       live.update(await session.call((api) => api.setVolume(now.id, to)));
     },

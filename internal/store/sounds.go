@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -157,7 +158,8 @@ type SoundboardSettings struct {
 // ErrBadSoundboardSettings refuses a maximum Sound length outside
 // MinSoundMaxLength to MaxSoundMaxLength or a cooldown outside 0 to
 // MaxSoundCooldown, or either not in whole seconds.
-var ErrBadSoundboardSettings = errors.New("the maximum Sound length must be 1 to 60 whole seconds, the cooldown 0 to 60")
+var ErrBadSoundboardSettings = fmt.Errorf("the maximum Sound length must be %d to %d whole seconds, the cooldown 0 to %d",
+	int(MinSoundMaxLength/time.Second), int(MaxSoundMaxLength/time.Second), int(MaxSoundCooldown/time.Second))
 
 // SoundMaxLength returns the longest Sound an upload may add. It bounds
 // uploads only: Sounds already there play whatever their length.

@@ -75,8 +75,8 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 	ctx := conn.CloseRead(r.Context())
 	watch := a.o.Instances.Watch()
 	defer watch.Close()
-	library := a.o.Store.WatchLibrary()
-	defer library.Close()
+	changes := a.o.Store.WatchChanges()
+	defer changes.Close()
 	accessChanged, stop := a.accessChanged.listen()
 	defer stop()
 	byApp := c.app != nil
@@ -105,7 +105,7 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 		case <-ctx.Done():
 			return
 		case <-watch.C():
-		case <-library.C():
+		case <-changes.C():
 		case <-accessChanged:
 		}
 		c, ok := a.eventsCaller(ctx, conn, r, byApp)
@@ -114,12 +114,12 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 		}
 		// Library changes go first, whichever woke the loop, so an Instance
 		// change heard after one never overtakes it.
-		if folders := library.Changed(); len(folders) > 0 && c.app == nil && c.perms.Has(access.LibraryView) {
+		if folders := changes.FoldersChanged(); len(folders) > 0 && c.app == nil && c.perms.Has(access.LibraryView) {
 			if send(ctx, conn, libraryEvent(folders)) != nil {
 				return
 			}
 		}
-		if library.SoundsChanged() {
+		if changes.SoundsChanged() {
 			hear, err := a.mayHearOfSounds(ctx, c)
 			if err != nil {
 				slog.ErrorContext(ctx, "events: may list Sounds", "err", err)
@@ -161,15 +161,15 @@ func (a *api) eventsCaller(ctx context.Context, conn *websocket.Conn, r *http.Re
 			return nil, false
 		}
 	}
-	c, err := a.caller(r)
-	switch {
-	case errors.Is(err, store.ErrNotFound) && byApp:
+	c, missing, err := a.whoIs(r)
+	switch missing {
+	case appRevoked:
 		_ = conn.Close(closeAppRevoked, appUnknown)
 		return nil, false
-	case errors.Is(err, store.ErrNotFound):
+	case signedOut:
 		_ = conn.Close(websocket.StatusPolicyViolation, "signed out")
 		return nil, false
-	case err != nil:
+	case lookupFailed:
 		slog.ErrorContext(ctx, "events: look up session", "err", err)
 		_ = conn.Close(websocket.StatusInternalError, "")
 		return nil, false

@@ -114,7 +114,7 @@ A kind of call a **Companion App grant** admits: `sounds:read`, `sounds:play`, `
 _Avoid_: Permission (a **Scope** never adds one)
 
 **Activity log**:
-The record of who changed the **Library**, skipped or removed **Queue** items, changed **Roles**, **Grants** or **Owners**, turned a **Feature switch** on or off, authorised or revoked a **Companion App**, or signed in on a **Host**, read by **Users** with *manage Users* and kept 30 days unless the Host settings say otherwise.
+The record of who changed the **Library**, skipped or removed **Queue** items, changed **Roles**, **Grants** or **Owners**, turned a **Feature switch** on or off, added, edited or deleted **Sounds**, authorised or revoked a **Companion App**, or signed in on a **Host**, read by **Users** with *manage Users* and kept 30 days unless the Host settings say otherwise.
 _Avoid_: Audit log, history (that is **Play history**)
 
 ### Soundboard

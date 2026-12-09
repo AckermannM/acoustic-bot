@@ -875,6 +875,7 @@ export type SoundboardSettings = { maxLengthSeconds: number; cooldownSeconds: nu
 
 export const getSoundboardSettings = () => call<SoundboardSettings>("GET", "/settings/soundboard");
 
+/** Replaces the whole object: send both fields, not only the one that changed. */
 export const saveSoundboardSettings = (s: SoundboardSettings) =>
   call<SoundboardSettings>("PUT", "/settings/soundboard", s);
 

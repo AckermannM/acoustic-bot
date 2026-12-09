@@ -17,7 +17,7 @@ type Sound struct {
 	Volume int `json:"-"`
 }
 
-// NewSound is the Library's Sound s, whose audio is in the file at path,
+// NewSound is the stored Sound s, whose audio is in the file at path,
 // as an Instance plays it.
 func NewSound(s store.Sound, path string) Sound {
 	return Sound{ID: s.ID, Name: s.Name, Path: path, Volume: s.Volume}

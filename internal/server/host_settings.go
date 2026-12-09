@@ -26,7 +26,10 @@ type activitySettings struct {
 	RetentionDays int `json:"retentionDays"`
 }
 
-// soundboardSettings are the soundboard's Host settings.
+// soundboardSettings are the soundboard's Host settings. PUT
+// /api/v1/settings/soundboard replaces the whole object, so a client sends
+// both fields: one left out is 0, which the maximum length refuses and the
+// cooldown takes as no wait.
 type soundboardSettings struct {
 	// MaxLengthSeconds is the longest Sound an upload may add. Sounds
 	// already there play whatever their length.

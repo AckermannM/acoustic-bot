@@ -174,7 +174,7 @@ func (a *api) featureOn(w http.ResponseWriter, r *http.Request, id feature.ID) b
 		return false
 	}
 	if !on {
-		writeError(w, http.StatusConflict, a.features.Reason(id))
+		a.writeFeatureOff(w, id)
 	}
 	return on
 }

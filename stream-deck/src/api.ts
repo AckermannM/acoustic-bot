@@ -20,6 +20,9 @@ export type DevicePoll =
   | { status: "approved"; token: string }
   | { status: "denied" | "expired" };
 
+/** What the Instance "where I am" is looked up for: showing it, or a press. */
+export type WhereIAmPurpose = "read" | "control";
+
 export type Sound = { id: number; name: string };
 export type Instance = { id: number; name: string };
 
@@ -64,6 +67,11 @@ export class ApiError extends Error {
     message: string,
     /** Seconds the Host asked to wait (Retry-After), if it said. */
     readonly retryAfter: number | null = null,
+    /**
+     * The refusal's stable code, such as "not-where-i-am", if it has one
+     * (docs/companion-app-api.md, Errors).
+     */
+    readonly code: string | null = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -134,9 +142,13 @@ export class ApiClient {
     return instanceStatus(await this.call("POST", "/sounds/stop", { instance }));
   }
 
-  /** The Instance "where I am" (playback:read); 409 when there is none. */
-  async whereIAm(): Promise<InstanceStatus> {
-    return instanceStatus(await this.call("GET", "/instances/where-i-am"));
+  /**
+   * The Instance "where I am" that the app may use for purpose: "read" its
+   * status (playback:read) or "control" its playback (playback:control, and
+   * the User's control playback there). 409 when there is none.
+   */
+  async whereIAm(purpose: WhereIAmPurpose): Promise<InstanceStatus> {
+    return instanceStatus(await this.call("GET", `/instances/where-i-am?for=${purpose}`));
   }
 
   /** One Instance (playback:read). */
@@ -177,19 +189,25 @@ export class ApiClient {
       throw new ApiError(0, `Can't reach the Host at ${this.host}.`);
     }
     if (res.ok) return (await res.json()) as T;
-    throw new ApiError(res.status, await errorMessage(res), retryAfter(res));
+    const { message, code } = await refusal(res);
+    throw new ApiError(res.status, message, retryAfter(res), code);
   }
 }
 
-/** The Host's {"error": "…"} sentence, or one made up from the status. */
-async function errorMessage(res: Response): Promise<string> {
+/**
+ * The Host's {"error": "…", "code": "…"}: its sentence, or one made up from
+ * the status, and its code, if any.
+ */
+async function refusal(res: Response): Promise<{ message: string; code: string | null }> {
+  let message = `The Host answered ${res.status} ${res.statusText}.`.replace(/ \.$/, ".");
   try {
-    const body = (await res.json()) as { error?: unknown };
-    if (typeof body.error === "string" && body.error) return body.error;
+    const body = (await res.json()) as { error?: unknown; code?: unknown };
+    if (typeof body.error === "string" && body.error) message = body.error;
+    return { message, code: typeof body.code === "string" && body.code ? body.code : null };
   } catch {
     // Not JSON: a proxy's error page, say.
+    return { message, code: null };
   }
-  return `The Host answered ${res.status} ${res.statusText}.`.replace(/ \.$/, ".");
 }
 
 function retryAfter(res: Response): number | null {

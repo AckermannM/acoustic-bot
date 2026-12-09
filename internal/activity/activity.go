@@ -1,7 +1,8 @@
 // Package activity names what goes into the activity log (PRD 4.9): who
 // changed the Library, skipped or removed Queue items, changed Roles and
 // Grants, paired, paused, removed or shared an Egress, turned a Feature
-// switch on or off, authorised or revoked a Companion App, or signed in.
+// switch on or off, added, edited or deleted Sounds, authorised or revoked
+// a Companion App, or signed in.
 // Users with manage Users read it in the web UI.
 //
 // To log something, build an Entry and hand it to Record with a Recorder,

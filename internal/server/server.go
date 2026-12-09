@@ -130,8 +130,9 @@ type Store interface {
 	// DeleteItems deletes folders, with everything inside them, and
 	// Tracks, all or nothing, once allow agrees to what would go.
 	DeleteItems(ctx context.Context, items store.Items, allow func(store.Deletion) error) (store.Deletion, error)
-	// WatchLibrary hears which folders' contents change.
-	WatchLibrary() *store.LibraryWatcher
+	// WatchChanges hears which folders' contents change, and whether the
+	// Sounds do.
+	WatchChanges() *store.ChangeWatcher
 
 	Playlists(ctx context.Context) ([]store.Playlist, error)
 	PlaylistsWithTrack(ctx context.Context, trackID int64) ([]store.Playlist, error)
@@ -340,7 +341,7 @@ func (a *api) routes() []route {
 
 		{"GET /api/v1/instances", signedIn.withScope(access.ScopePlaybackRead), a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
-		{"GET /api/v1/instances/where-i-am", signedIn.withScope(access.ScopePlaybackRead), a.getWhereIAm},
+		{"GET /api/v1/instances/where-i-am", whereIAmNeed, a.getWhereIAm},
 		{"GET /api/v1/instances/{id}", onInstance().withScope(access.ScopePlaybackRead), a.getInstance},
 		{"PATCH /api/v1/instances/{id}", onInstance(access.InstanceSettings), a.editInstance},
 		{"DELETE /api/v1/instances/{id}", requires(access.ManageInstances), a.deleteInstance},
@@ -522,8 +523,14 @@ func (p *statusProbe) Header() http.Header         { return p.header }
 func (p *statusProbe) Write(b []byte) (int, error) { return len(b), nil }
 func (p *statusProbe) WriteHeader(status int)      { p.status = status }
 
+// apiError is an error answer: a sentence fit to show the User and, for
+// a refusal an app may act on, a stable code.
 type apiError struct {
-	Error string `json:"error"`
+	Error string      `json:"error"`
+	Code  refusalCode `json:"code,omitempty"`
+	// Feature is the key of the Feature switch that is off, with
+	// codeFeatureOff.
+	Feature string `json:"feature,omitempty"`
 }
 
 type about struct {
@@ -550,4 +557,39 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, apiError{Error: msg})
+}
+
+// refusalCode names a refusal in a way an app can rely on, unlike its
+// sentence. docs/companion-app-api.md lists them: they are part of the
+// API, so a code once given keeps its meaning.
+type refusalCode string
+
+// The refusal codes.
+const (
+	// codeNotWhereIAm: "where I am" found no Instance.
+	codeNotWhereIAm refusalCode = "not-where-i-am"
+	// codeInstanceOffline: the Instance isn't connected.
+	codeInstanceOffline refusalCode = "instance-offline"
+	// codeNothingPlaying, codeNothingPaused, codeNotSeekable and
+	// codeNothingBefore: the Instance's playback refused a control.
+	codeNothingPlaying refusalCode = "nothing-playing"
+	codeNothingPaused  refusalCode = "nothing-paused"
+	codeNotSeekable    refusalCode = "not-seekable"
+	codeNothingBefore  refusalCode = "nothing-before"
+	// codeFeatureOff: a Feature switch is off; the answer's feature names
+	// it.
+	codeFeatureOff refusalCode = "feature-off"
+	// codeSoundCooldown: the User's cooldown between Sounds applies.
+	codeSoundCooldown refusalCode = "sound-cooldown"
+)
+
+// writeRefusal answers status with the sentence msg and the code.
+func writeRefusal(w http.ResponseWriter, status int, code refusalCode, msg string) {
+	writeJSON(w, status, apiError{Error: msg, Code: code})
+}
+
+// writeFeatureOff answers 409 for the Feature switch id, which is off,
+// with the reason.
+func (a *api) writeFeatureOff(w http.ResponseWriter, id feature.ID) {
+	writeJSON(w, http.StatusConflict, apiError{Error: a.features.Reason(id), Code: codeFeatureOff, Feature: feature.Get(id).Key})
 }
