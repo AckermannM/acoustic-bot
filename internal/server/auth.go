@@ -53,17 +53,22 @@ type need struct {
 	// refuses everyone with 409 and its reason, before anything else is
 	// checked (ADR-0004).
 	features []feature.ID
-	// scope admits a Companion App's token, on top of the Permissions;
-	// "" refuses every token. A route the PRD doesn't open to apps has
-	// none.
-	scope access.Scope
+	// scopes admit a Companion App's token whose grant holds any of
+	// them, on top of the Permissions; none refuses every token. A route
+	// the PRD doesn't open to apps has none.
+	scopes []access.Scope
 }
 
 // withScope returns n that also admits a Companion App whose grant
-// holds the Scope s.
-func (n need) withScope(s access.Scope) need {
-	n.scope = s
+// holds any of the Scopes ss.
+func (n need) withScope(ss ...access.Scope) need {
+	n.scopes = append(slices.Clip(n.scopes), ss...)
 	return n
+}
+
+// admitsApp reports whether g holds one of the Scopes n admits apps by.
+func (n need) admitsApp(g *store.AppGrant) bool {
+	return slices.ContainsFunc(n.scopes, g.HasScope)
 }
 
 // when returns n that also needs the feature id on.
@@ -204,6 +209,13 @@ func (c *caller) mayUse(id int64) bool {
 	return c.app == nil || c.app.Covers(id)
 }
 
+// hearsOfInstance reports whether c hears of the Instance id on the
+// events WebSocket: a session always, an app with playback:read if its
+// grant covers it.
+func (c *caller) hearsOfInstance(id int64) bool {
+	return c.app == nil || (c.app.HasScope(access.ScopePlaybackRead) && c.app.Covers(id))
+}
+
 // callerFor looks up what u may do.
 func (a *api) callerFor(ctx context.Context, u store.User) (*caller, error) {
 	p, err := a.o.Store.Policy(ctx)
@@ -247,7 +259,7 @@ func (a *api) guard(rt route) http.Handler {
 		c, err := a.caller(r)
 		switch {
 		case errors.Is(err, store.ErrNotFound) && byApp:
-			writeError(w, http.StatusUnauthorized, "The token is unknown or was revoked. Authorise the app again.")
+			writeError(w, http.StatusUnauthorized, appUnknown)
 			return
 		case errors.Is(err, store.ErrNotFound):
 			writeError(w, http.StatusUnauthorized, "Sign in first.")
@@ -256,8 +268,8 @@ func (a *api) guard(rt route) http.Handler {
 			internalError(w, r, "look up session", err)
 			return
 		}
-		if c.app != nil && !c.app.HasScope(rt.need.scope) {
-			writeError(w, http.StatusForbidden, appRefusal(rt.need.scope))
+		if c.app != nil && !rt.need.admitsApp(c.app) {
+			writeError(w, http.StatusForbidden, appRefusal(rt.need.scopes))
 			return
 		}
 		if rt.need.owner && !c.user.Owner {
@@ -313,17 +325,24 @@ func (a *api) allowedAnywhere(ctx context.Context, n need, c *caller) (bool, err
 	return slices.ContainsFunc(all, func(in store.Instance) bool { return n.allows(c.on(in)) }), nil
 }
 
+// appUnknown refuses a token that is unknown or was revoked.
+const appUnknown = "The token is unknown or was revoked. Authorise the app again."
+
 // appOutsideInstance refuses an app on an Instance its grant doesn't
 // cover, or on an unknown one when it is limited to some.
 const appOutsideInstance = "The app may not use this Instance."
 
-// appRefusal is the 403 for an app whose grant lacks the Scope a route
-// asks for, or "" for a route no app may call.
-func appRefusal(s access.Scope) string {
-	if s == "" {
+// appRefusal is the 403 for an app whose grant lacks every Scope a route
+// admits apps by, or none for a route no app may call.
+func appRefusal(ss []access.Scope) string {
+	if len(ss) == 0 {
 		return "A Companion App can't do this; sign in to the web UI."
 	}
-	return "The app lacks the scope " + string(s) + "."
+	names := make([]string, len(ss))
+	for i, s := range ss {
+		names[i] = string(s)
+	}
+	return "The app lacks the scope " + strings.Join(names, " or ") + "."
 }
 
 // bearerToken returns the token of the request's "Authorization: Bearer"

@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -20,7 +21,8 @@ const eventWriteTimeout = 10 * time.Second
 
 // event is one message on the /api/v1/events WebSocket:
 //
-//   - "instances": every Instance, sent first;
+//   - "instances": every Instance, sent first; for a Companion App, those
+//     it hears of (see events);
 //   - "instance": one Instance that changed, or is new: its connection,
 //     what it plays (the Sound included), its Queue, volume or settings;
 //   - "instanceRemoved": the Instance with that ID was deleted;
@@ -42,10 +44,26 @@ type event struct {
 	Folders   []*int64       `json:"folders,omitempty"`
 }
 
+// eventsNeed admits a session, or a Companion App that may hear of
+// something: now-playing (playback:read) or the Sounds (sounds:read).
+var eventsNeed = signedIn.withScope(access.ScopePlaybackRead, access.ScopeSoundsRead)
+
+// Close codes of the events WebSocket for a Companion App, after the HTTP
+// statuses a request would get: its token is unknown or was revoked
+// (authorise it again), or Companion Apps were turned off (keep the token
+// for when they are back on).
+const (
+	closeAppRevoked = websocket.StatusCode(4401)
+	closeAppsOff    = websocket.StatusCode(4409)
+)
+
 // events streams live events over a WebSocket, so that clients see
 // now-playing, Queue and Library changes without polling. The session and the
 // User's Permissions are checked again for every event; when the session
-// ends, so does the stream.
+// ends, so does the stream. A Companion App hears of the Instances its
+// grant covers if it holds playback:read, of the Sounds if it holds
+// sounds:read, and never of the Library; revoking it, or turning
+// Companion Apps off, closes its stream at once.
 func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 	// Accept refuses browsers on other origins.
 	conn, err := websocket.Accept(w, r, nil)
@@ -59,6 +77,9 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 	defer watch.Close()
 	library := a.o.Store.WatchLibrary()
 	defer library.Close()
+	accessChanged, stop := a.accessChanged.listen()
+	defer stop()
+	byApp := c.app != nil
 
 	all, err := a.o.Store.Instances(ctx)
 	if err != nil {
@@ -66,9 +87,15 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 		_ = conn.Close(websocket.StatusInternalError, "")
 		return
 	}
+	// shown are the Instances c was told of, so that it hears when one
+	// it knows goes, even once its grant no longer covers it.
+	shown := map[int64]bool{}
 	snapshot := event{Type: "instances", Instances: make([]instanceInfo, 0, len(all))}
 	for _, in := range all {
-		snapshot.Instances = append(snapshot.Instances, a.instanceInfo(in, c))
+		if c.hearsOfInstance(in.ID) {
+			snapshot.Instances = append(snapshot.Instances, a.instanceInfo(in, c))
+			shown[in.ID] = true
+		}
 	}
 	if send(ctx, conn, snapshot) != nil {
 		return
@@ -79,20 +106,15 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 			return
 		case <-watch.C():
 		case <-library.C():
+		case <-accessChanged:
 		}
-		c, err := a.caller(r)
-		if errors.Is(err, store.ErrNotFound) {
-			_ = conn.Close(websocket.StatusPolicyViolation, "signed out")
-			return
-		}
-		if err != nil {
-			slog.ErrorContext(ctx, "events: look up session", "err", err)
-			_ = conn.Close(websocket.StatusInternalError, "")
+		c, ok := a.eventsCaller(ctx, conn, r, byApp)
+		if !ok {
 			return
 		}
 		// Library changes go first, whichever woke the loop, so an Instance
 		// change heard after one never overtakes it.
-		if folders := library.Changed(); len(folders) > 0 && c.perms.Has(access.LibraryView) {
+		if folders := library.Changed(); len(folders) > 0 && c.app == nil && c.perms.Has(access.LibraryView) {
 			if send(ctx, conn, libraryEvent(folders)) != nil {
 				return
 			}
@@ -107,16 +129,52 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 			}
 		}
 		for _, id := range watch.Changed() {
+			if !shown[id] && !c.hearsOfInstance(id) {
+				continue
+			}
 			e, err := a.instanceEvent(ctx, id, c)
 			if err != nil {
 				slog.ErrorContext(ctx, "events: look up Instance", "instance", id, "err", err)
 				continue
 			}
+			shown[id] = e.Type == "instance"
 			if send(ctx, conn, e) != nil {
 				return
 			}
 		}
 	}
+}
+
+// eventsCaller looks up who makes r again, for the events WebSocket conn.
+// When they may no longer hear events it closes conn, saying why, and
+// returns false.
+func (a *api) eventsCaller(ctx context.Context, conn *websocket.Conn, r *http.Request, byApp bool) (*caller, bool) {
+	if byApp {
+		on, err := a.features.On(ctx, feature.CompanionApps)
+		if err != nil {
+			slog.ErrorContext(ctx, "events: read Feature switch", "err", err)
+			_ = conn.Close(websocket.StatusInternalError, "")
+			return nil, false
+		}
+		if !on {
+			_ = conn.Close(closeAppsOff, a.features.Reason(feature.CompanionApps))
+			return nil, false
+		}
+	}
+	c, err := a.caller(r)
+	switch {
+	case errors.Is(err, store.ErrNotFound) && byApp:
+		_ = conn.Close(closeAppRevoked, appUnknown)
+		return nil, false
+	case errors.Is(err, store.ErrNotFound):
+		_ = conn.Close(websocket.StatusPolicyViolation, "signed out")
+		return nil, false
+	case err != nil:
+		slog.ErrorContext(ctx, "events: look up session", "err", err)
+		_ = conn.Close(websocket.StatusInternalError, "")
+		return nil, false
+	}
+	return c, true
 }
 
 func (a *api) instanceEvent(ctx context.Context, id int64, c *caller) (event, error) {

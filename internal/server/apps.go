@@ -133,7 +133,8 @@ func (a *api) authoriseApp(w http.ResponseWriter, r *http.Request, c *caller, g 
 }
 
 // revokeApp revokes one of the caller's own Companion App grants: its
-// token stops working on its next request.
+// token stops working on its next request, and its events WebSockets
+// close.
 func (a *api) revokeApp(w http.ResponseWriter, r *http.Request, c *caller) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -150,6 +151,7 @@ func (a *api) revokeApp(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	slog.InfoContext(r.Context(), "Companion App revoked", "app", g.ID, "by", c.user.ID)
+	a.accessChanged.wake()
 	a.record(r, c.user, activity.AppRevoked, g.Name, "")
 	w.WriteHeader(http.StatusNoContent)
 }

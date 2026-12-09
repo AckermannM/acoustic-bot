@@ -28,9 +28,9 @@ What the token may do is, at the time of each request:
 
 | Scope | Admits |
 |-------|--------|
-| `sounds:read` | `GET /api/v1/sounds` |
+| `sounds:read` | `GET /api/v1/sounds`; `sounds` events on the [WebSocket](#live-updates-websocket) |
 | `sounds:play` | `POST /api/v1/sounds/{id}/play`, `POST /api/v1/sounds/stop` |
-| `playback:read` | `GET /api/v1/instances`, `GET /api/v1/instances/{id}` (its status, with the Queue) |
+| `playback:read` | `GET /api/v1/instances`, `GET /api/v1/instances/{id}` (its status, with the Queue); Instance events on the [WebSocket](#live-updates-websocket) |
 | `playback:control` | `POST /api/v1/instances/{id}/pause`, `/resume`, `/next`, `/previous`, `/seek`, `/volume`, `PUT /api/v1/instances/{id}/repeat`, `POST /api/v1/instances/{id}/queue` and `/queue/front` |
 
 Every other route refuses every token with `403`: Streams, downloads, Playlists, removing from the Queue, Library and Sound changes, settings, administration, and My apps itself (an app can't list or revoke apps).
@@ -85,6 +85,44 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 ```
 
 `seek` takes `positionMs` from the Track's start or `offsetMs` from where it plays now. `repeat` takes `off`, `one` or `playlist`. `queue` and `queue/front` take `trackId`, `stationId` or `folderId` from the Library.
+
+## Live updates (WebSocket)
+
+Rather than polling, an app can open the events WebSocket with its token:
+
+```
+GET wss://music.example.org/api/v1/events
+Authorization: Bearer acb_…
+```
+
+The upgrade request is judged like any other request (see [Errors](#errors)): it needs `playback:read` or `sounds:read`, or it is refused with `403`. Send the header from a WebSocket client that can set one (Node.js, Python, a native app); browsers can't. Don't send an `Origin` header naming another site, or the upgrade is refused.
+
+The app sends nothing. The Host sends JSON text messages, each with a `type`:
+
+| `type` | Scope | Carries |
+|--------|-------|---------|
+| `instances` | (always, first) | `instances`: every Instance the app may use, as `GET /api/v1/instances` lists them. Without `playback:read`, `[]`. |
+| `instance` | `playback:read` | `instance`: one Instance that changed or is new, as `GET /api/v1/instances/{id}` shows it: what it plays (`status.playing`, `status.sound`), its Queue (`status.queue`), paused, position, volume. |
+| `instanceRemoved` | `playback:read` | `id`: an Instance the app was told of was deleted. |
+| `sounds` | `sounds:read` | Nothing else: a Sound was added, renamed or deleted. Fetch `GET /api/v1/sounds` again. |
+
+```json
+{"type":"instances","instances":[{"id":1,"name":"Lounge","connected":true,"status":{"state":"connected","playing":{"id":42,"title":"Song","artist":"Band"},"paused":false,"queue":[],"sound":null},"permissions":["playback.control"]}]}
+{"type":"instance","instance":{"id":1,"status":{"sound":{"id":3,"name":"Airhorn"}}}}
+{"type":"instanceRemoved","id":1}
+{"type":"sounds"}
+```
+
+(The Instance objects are cut short here.) An app hears only of the Instances its grant covers, and the User's Permissions apply as they are at each event. It never hears of Library changes.
+
+The Host closes the connection when the app may no longer listen:
+
+| Close code | Means | What an app should do |
+|------------|-------|-----------------------|
+| `4401` | The token was revoked, or its User deleted. The reason says so. | Forget the token and ask to be authorised again. |
+| `4409` | An Owner switched Companion Apps off. The reason says so. | Keep the token; reconnect later (it is refused with `409` until they are back on). |
+
+Any other close (the Host restarting, the network) is worth a reconnect after a pause.
 
 ## Errors
 
