@@ -154,3 +154,19 @@ func TestAChangedCooldownAppliesToTheNextPlay(t *testing.T) {
 		}
 	}
 }
+
+func TestACompanionAppsPlayCountsTowardItsUsersCooldown(t *testing.T) {
+	h := newSoundHost(t)
+	lounge := h.connected(loungeJSON)
+	deck := h.app(h.owner.personalToken("Deck", []string{"sounds:play"}).Token)
+
+	if code := playSound(deck, h.rimshot, lounge.ID); code != http.StatusOK {
+		t.Fatalf("the app's play: status = %d, want 200", code)
+	}
+	if code := playSound(h.owner, h.rimshot, lounge.ID); code != http.StatusTooManyRequests {
+		t.Errorf("the Owner's play in the web UI right after: status = %d, want 429", code)
+	}
+	if code := playSound(deck, h.rimshot, lounge.ID); code != http.StatusTooManyRequests {
+		t.Errorf("the app's second play: status = %d, want 429", code)
+	}
+}
