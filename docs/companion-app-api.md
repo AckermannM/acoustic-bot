@@ -1,0 +1,101 @@
+# Companion App API
+
+A **Companion App** (a Stream Deck plugin, a script, a generic HTTP tool) acts for one User through the same `/api/v1` the web UI uses, with a token instead of a sign-in. This page covers the plain HTTP calls an app makes.
+
+## Getting a token
+
+Open **My apps** from the account menu in the web UI and choose **Create a personal token**. Name it, tick its scopes and, optionally, the Instances it may use (none ticked: every Instance). The token, starting `acb_`, is shown **once**: copy it then. The Host keeps only its hash.
+
+Creating a token needs the *authorise my own* Permission (the Listener Role has it). My apps lists each app with its scopes, Instances, when you authorised it and when it was last used (to the minute), and **Revoke** stops its token at once.
+
+## Authentication
+
+Send the token on every request:
+
+```
+Authorization: Bearer acb_…
+```
+
+A request with a token is judged by the token alone; a session cookie sent with it is ignored. Requests from scripts carry no `Origin` header and pass the Host's cross-origin protection unchanged.
+
+What the token may do is, at the time of each request:
+
+- the User's current Permissions (losing a Role limits the app on its next request),
+- cut down to what the route's scope admits, if the token holds that scope,
+- on the Instances the grant names, or every Instance if it names none.
+
+## Scopes
+
+| Scope | Admits |
+|-------|--------|
+| `sounds:read` | `GET /api/v1/sounds` |
+| `sounds:play` | `POST /api/v1/sounds/{id}/play`, `POST /api/v1/sounds/stop` |
+| `playback:read` | `GET /api/v1/instances`, `GET /api/v1/instances/{id}` (its status, with the Queue) |
+| `playback:control` | `POST /api/v1/instances/{id}/pause`, `/resume`, `/next`, `/previous`, `/seek`, `/volume`, `PUT /api/v1/instances/{id}/repeat`, `POST /api/v1/instances/{id}/queue` and `/queue/front` |
+
+Every other route refuses every token with `403`: Streams, downloads, Playlists, removing from the Queue, Library and Sound changes, settings, administration, and My apps itself (an app can't list or revoke apps).
+
+With a grant limited to some Instances, `GET /api/v1/instances` lists only those, and any other Instance is refused with `403`.
+
+## Calls
+
+The examples use `HOST=https://music.example.org` and `TOKEN=acb_…`.
+
+List the Sounds (`sounds:read`):
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/sounds"
+```
+
+Play a Sound (`sounds:play`). `instance` is the Instance's ID, or `null` for "where I am": the Instance in the TeamSpeak channel of one of your linked Voice identities. Instances the token may not use are skipped. The answer is the Instance it played on.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"instance":null}' "$HOST/api/v1/sounds/3/play"
+```
+
+Stop the Sound that plays, whoever started it (`sounds:play`):
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"instance":1}' "$HOST/api/v1/sounds/stop"
+```
+
+List the Instances and what they play (`playback:read`); one Instance, with its Queue, is `GET /api/v1/instances/{id}`:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances"
+```
+
+Control playback (`playback:control`):
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances/1/pause"
+curl -X POST -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances/1/resume"
+curl -X POST -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances/1/next"
+curl -X POST -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/instances/1/previous"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"volume":40}' "$HOST/api/v1/instances/1/volume"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"offsetMs":10000}' "$HOST/api/v1/instances/1/seek"
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"mode":"one"}' "$HOST/api/v1/instances/1/repeat"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"trackId":42}' "$HOST/api/v1/instances/1/queue"
+```
+
+`seek` takes `positionMs` from the Track's start or `offsetMs` from where it plays now. `repeat` takes `off`, `one` or `playlist`. `queue` and `queue/front` take `trackId`, `stationId` or `folderId` from the Library.
+
+## Errors
+
+Errors are JSON, `{"error": "…"}`, with a sentence fit to show the User.
+
+| Status | Means | What an app should do |
+|--------|-------|-----------------------|
+| `401` | The token is unknown, was revoked, or its User was deleted. | Forget the token and ask to be authorised again. |
+| `403` | The token lacks the route's scope, the User lacks the Permission, the Instance is outside the grant, or no token may call the route. | Show the reason; don't retry. |
+| `404` | No such Sound, Track or Instance. | Show the reason. |
+| `409` | Companion Apps, or a feature such as the soundboard, are switched off on the Host; or the Instance isn't connected, nothing plays, or "where I am" found no Instance. | Keep the token; show the reason and try again later. |
+| `429` | The Sound cooldown applies; `Retry-After` says how many seconds are left. | Wait that long. |
+
+While an Owner has Companion Apps switched off (or `ACOUSTIC_BOT_COMPANION_APPS_ENABLED=false`), every request with a token gets `409` with the reason instead of `401`, so an app keeps its token for when they are back on.

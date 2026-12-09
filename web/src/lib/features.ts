@@ -4,7 +4,7 @@
 
 /** The Feature switches, by the key the API names them. */
 export type FeatureKey =
-    | "password-reset"
+  | "password-reset"
   | "egress"
   | "streaming"
   | "downloads"

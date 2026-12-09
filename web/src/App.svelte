@@ -11,6 +11,7 @@
   import Activity from "$lib/components/activity.svelte";
   import Account from "$lib/components/account.svelte";
   import VoiceIdentities from "$lib/components/voice-identities.svelte";
+  import MyApps from "$lib/components/my-apps.svelte";
   import Egresses from "$lib/components/egresses.svelte";
   import Sounds from "$lib/components/sounds.svelte";
   import ImportReport from "$lib/components/import-report.svelte";
@@ -244,6 +245,8 @@
             <Sounds {instances} manage={session.permissions.includes("sounds.manage")} />
           {:else if view.page === "voice"}
             <VoiceIdentities />
+          {:else if view.page === "apps"}
+            <MyApps {instances} />
           {:else if view.page === "about"}
             <AboutPage {about} sourceUrl={upstreamSourceUrl} />
           {:else if view.page === "queue"}

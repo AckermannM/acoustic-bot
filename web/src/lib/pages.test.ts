@@ -52,6 +52,13 @@ describe("mayOpen", () => {
     expect(mayOpen(pageInfo("sounds"), session(true), off)).toBe(false);
   });
 
+  it("opens My apps to those who may authorise their own, while Companion Apps are on", () => {
+    expect(may(session(false), "apps")).toBe(false);
+    expect(may(session(false, ["companion.authorise"]), "apps")).toBe(true);
+    const off = { "companion-apps": { on: false, name: "Companion Apps", reason: "", forced: false } };
+    expect(mayOpen(pageInfo("apps"), session(true), off)).toBe(false);
+  });
+
   it("opens the SinusBot import report to Owners only, whatever their Permissions", () => {
     const all = ["users.manage", "roles.manage", "library.view"];
     expect(may(session(false, all), "import")).toBe(false);

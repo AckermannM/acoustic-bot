@@ -718,6 +718,33 @@ export const listOwnVoiceIdentities = () =>
 export const unlinkOwnVoiceIdentity = (id: number) =>
   call<void>("DELETE", `/session/voice-identities/${id}`);
 
+/** What a Companion App may call; each route admits at most one. */
+export type Scope = "sounds:read" | "sounds:play" | "playback:read" | "playback:control";
+
+/** A Companion App the signed-in User authorised. Its token is never shown again. */
+export type App = {
+  id: number;
+  name: string;
+  /** Paired through a code, or a personal token the User created. */
+  kind: "paired" | "personal";
+  scopes: Scope[];
+  /** The Instances it may use; null for all. */
+  instances: number[] | null;
+  createdAt: string;
+  /** null until its token is first used; it moves at most once a minute. */
+  lastUsedAt: string | null;
+};
+
+/** The signed-in User's own Companion Apps (My apps). */
+export const listApps = () => call<App[]>("GET", "/apps");
+
+/** Creates a personal token; the answer holds the token, shown this once. */
+export const createPersonalToken = (name: string, scopes: Scope[], instances: number[]) =>
+  call<App & { token: string }>("POST", "/apps", { name, scopes, instances });
+
+/** Revokes one of the signed-in User's apps: its token stops working at once. */
+export const revokeApp = (id: number) => call<void>("DELETE", `/apps/${id}`);
+
 /** Links a Voice identity to a User by hand (manage Users). */
 export const linkVoiceIdentity = (userId: number, uid: string) =>
   call<VoiceIdentity>("POST", `/users/${userId}/voice-identities`, { uid });

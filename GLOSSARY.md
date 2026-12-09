@@ -105,8 +105,16 @@ _Avoid_: Anonymous, everyone
 An external client (e.g. a Stream Deck plugin) that a **User** authorises to act on their behalf with a scoped subset of that **User**'s permissions.
 _Avoid_: Integration, bot, API client
 
+**Companion App grant**:
+What a **User** authorised one **Companion App** to do: its **Scopes** and, optionally, the **Instances** it may use, with a token shown once. It is either paired (through a short code the User approves) or a personal token the User created, and lives until revoked or the **User** is deleted. Listed under *My apps*.
+_Avoid_: API key, OAuth client, Grant (that is a **Role** handed out)
+
+**Scope**:
+A kind of call a **Companion App grant** admits: `sounds:read`, `sounds:play`, `playback:read` or `playback:control`. An app's rights are its **User**'s current **Permissions** cut down to its **Scopes** and **Instances**.
+_Avoid_: Permission (a **Scope** never adds one)
+
 **Activity log**:
-The record of who changed the **Library**, skipped or removed **Queue** items, changed **Roles**, **Grants** or **Owners**, turned a **Feature switch** on or off, or signed in on a **Host**, read by **Users** with *manage Users* and kept 30 days unless the Host settings say otherwise.
+The record of who changed the **Library**, skipped or removed **Queue** items, changed **Roles**, **Grants** or **Owners**, turned a **Feature switch** on or off, authorised or revoked a **Companion App**, or signed in on a **Host**, read by **Users** with *manage Users* and kept 30 days unless the Host settings say otherwise.
 _Avoid_: Audit log, history (that is **Play history**)
 
 ### Soundboard

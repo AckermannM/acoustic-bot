@@ -8,7 +8,7 @@
 // desc for a sort other than A–Z by name; /playlists and
 // /playlists/{id} for an open Playlist; /queue; /sounds; /users, /roles, /activity,
 // /settings, /egresses, /import (the last SinusBot import's report),
-// /account, /voice and /about. ?instance= names the picked Instance
+// /account, /voice, /apps (My apps) and /about. ?instance= names the picked Instance
 // anywhere but on the Instance page, whose path names it. Dialogs, the
 // selection and selection mode are never in the URL.
 
@@ -38,6 +38,7 @@ export type View =
         | "import"
         | "account"
         | "voice"
+        | "apps"
         | "about";
     }
   /** A path the web UI doesn't know, kept as it was. */
@@ -68,6 +69,7 @@ const simplePages = [
   "import",
   "account",
   "voice",
+  "apps",
   "about",
 ] as const;
 
