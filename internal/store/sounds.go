@@ -138,25 +138,60 @@ const (
 	MaxSoundMaxLength = time.Minute
 )
 
-// ErrBadSoundMaxLength refuses a maximum Sound length outside
-// MinSoundMaxLength to MaxSoundMaxLength, or not in whole seconds.
-var ErrBadSoundMaxLength = errors.New("the maximum Sound length must be 1 to 60 whole seconds")
+// DefaultSoundCooldown is how long a User waits between Sounds until an
+// Owner sets another cooldown (PRD 5.1).
+const DefaultSoundCooldown = 3 * time.Second
+
+// MaxSoundCooldown is the longest Sound cooldown; 0 turns it off.
+const MaxSoundCooldown = time.Minute
+
+// SoundboardSettings are the soundboard's Host settings.
+type SoundboardSettings struct {
+	// MaxLength is the longest Sound an upload may add.
+	MaxLength time.Duration
+	// Cooldown is how long a User waits after starting a Sound before
+	// they may start another, on any Instance.
+	Cooldown time.Duration
+}
+
+// ErrBadSoundboardSettings refuses a maximum Sound length outside
+// MinSoundMaxLength to MaxSoundMaxLength or a cooldown outside 0 to
+// MaxSoundCooldown, or either not in whole seconds.
+var ErrBadSoundboardSettings = errors.New("the maximum Sound length must be 1 to 60 whole seconds, the cooldown 0 to 60")
 
 // SoundMaxLength returns the longest Sound an upload may add. It bounds
 // uploads only: Sounds already there play whatever their length.
 func (s *Store) SoundMaxLength(ctx context.Context) (time.Duration, error) {
-	secs := int(DefaultSoundMaxLength / time.Second)
-	if _, err := s.Setting(ctx, SettingSoundMaxLength, &secs); err != nil {
+	return s.seconds(ctx, SettingSoundMaxLength, DefaultSoundMaxLength)
+}
+
+// SoundCooldown returns how long a User waits after starting a Sound
+// before they may start another.
+func (s *Store) SoundCooldown(ctx context.Context) (time.Duration, error) {
+	return s.seconds(ctx, SettingSoundCooldown, DefaultSoundCooldown)
+}
+
+// seconds returns the Host setting key, saved in whole seconds, or def
+// if it was never saved.
+func (s *Store) seconds(ctx context.Context, key SettingKey, def time.Duration) (time.Duration, error) {
+	secs := int(def / time.Second)
+	if _, err := s.Setting(ctx, key, &secs); err != nil {
 		return 0, err
 	}
 	return time.Duration(secs) * time.Second, nil
 }
 
-// SetSoundMaxLength sets the maximum Sound length, or returns
-// ErrBadSoundMaxLength.
-func (s *Store) SetSoundMaxLength(ctx context.Context, d time.Duration) error {
-	if d < MinSoundMaxLength || d > MaxSoundMaxLength || d%time.Second != 0 {
-		return ErrBadSoundMaxLength
+// SetSoundboardSettings saves the soundboard's settings, both or
+// neither, or returns ErrBadSoundboardSettings.
+func (s *Store) SetSoundboardSettings(ctx context.Context, v SoundboardSettings) error {
+	if v.MaxLength < MinSoundMaxLength || v.MaxLength > MaxSoundMaxLength || v.MaxLength%time.Second != 0 ||
+		v.Cooldown < 0 || v.Cooldown > MaxSoundCooldown || v.Cooldown%time.Second != 0 {
+		return ErrBadSoundboardSettings
 	}
-	return s.SetSetting(ctx, SettingSoundMaxLength, int(d/time.Second))
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := setSetting(ctx, tx, SettingSoundMaxLength, int(v.MaxLength/time.Second)); err != nil {
+			return err
+		}
+		return setSetting(ctx, tx, SettingSoundCooldown, int(v.Cooldown/time.Second))
+	})
 }

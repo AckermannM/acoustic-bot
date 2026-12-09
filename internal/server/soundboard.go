@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
@@ -85,7 +86,34 @@ func (a *api) playSound(w http.ResponseWriter, r *http.Request, c *caller) {
 		internalError(w, r, "find the Sound's audio", err)
 		return
 	}
-	a.answerControl(w, r, c, in, "play Sound", a.o.Instances.PlaySound(in.ID, instance.NewSound(s, path)))
+	undo, ok := a.startSoundCooldown(w, r, c)
+	if !ok {
+		return
+	}
+	err = a.o.Instances.PlaySound(in.ID, instance.NewSound(s, path))
+	if err != nil {
+		undo()
+	}
+	a.answerControl(w, r, c, in, "play Sound", err)
+}
+
+// startSoundCooldown starts c's User's cooldown between Sounds, Host-wide,
+// and returns a func that takes it back should the Sound not start. Within
+// the cooldown it answers 429 with the seconds left.
+func (a *api) startSoundCooldown(w http.ResponseWriter, r *http.Request, c *caller) (func(), bool) {
+	d, err := a.o.Store.SoundCooldown(r.Context())
+	if err != nil {
+		internalError(w, r, "look up the Sound cooldown", err)
+		return nil, false
+	}
+	wait, undo := a.soundCooldown.start(c.user.ID, a.o.Now(), d)
+	if wait > 0 {
+		secs := strconv.Itoa(int((wait + time.Second - 1) / time.Second))
+		w.Header().Set("Retry-After", secs)
+		writeError(w, http.StatusTooManyRequests, "Wait "+secs+" s before your next Sound.")
+		return nil, false
+	}
+	return undo, true
 }
 
 // pathSound returns the Sound the path's {id} names, or store.ErrNotFound.
