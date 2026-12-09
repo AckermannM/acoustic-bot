@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/password"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -44,6 +46,16 @@ type need struct {
 	// egress means the caller is an Egress, not a User: the handler
 	// checks its credential, and sessions don't count.
 	egress bool
+	// features are the Feature switches that must be on. One that is off
+	// refuses everyone with 409 and its reason, before anything else is
+	// checked (ADR-0004).
+	features []feature.ID
+}
+
+// when returns n that also needs the features ids on.
+func (n need) when(ids ...feature.ID) need {
+	n.features = append(slices.Clip(n.features), ids...)
+	return n
 }
 
 var (
@@ -155,9 +167,15 @@ type route struct {
 }
 
 // guard runs rt's handler only for a caller who meets its need. A refused
-// request never reaches the handler, so it changes nothing.
+// request never reaches the handler, so it changes nothing. A feature
+// switched off is refused first, to everyone: off means off, whoever asks.
 func (a *api) guard(rt route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, id := range rt.need.features {
+			if !a.featureOn(w, r, id) {
+				return
+			}
+		}
 		if !rt.need.signedIn {
 			rt.h(w, r, nil)
 			return

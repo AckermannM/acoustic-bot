@@ -1,7 +1,8 @@
 <script lang="ts">
   // yt-dlp's daily self-update, in Host settings: the version in use, how
   // the last update went, the channel and the Egress its check runs
-  // through.
+  // through. While Egresses are off there is no Egress to pick: the check
+  // runs direct, and the Host keeps the one picked for when they are back.
   import { formatWhen } from "$lib/format";
   import SettingsCard from "$lib/components/settings-card.svelte";
   import { Label } from "$lib/components/ui/label/index.js";
@@ -15,7 +16,7 @@
     type YtDlpOutcome,
   } from "$lib/api";
 
-  let { session }: { session: { user: { id: number } } } = $props();
+  let { session, egressesOn }: { session: { user: { id: number } }; egressesOn: boolean } = $props();
 
   let ytdlp = $state<YtDlp | null>(null);
   let egresses = $state<Egress[]>([]);
@@ -30,6 +31,10 @@
   }
 
   async function load() {
+    if (!egressesOn) {
+      fill(await getYtDlp());
+      return;
+    }
     const [y, all] = await Promise.all([getYtDlp(), listEgresses()]);
     fill(y);
     // The check uses the Egress as the picking Owner's: only one they
@@ -54,8 +59,13 @@
   save={async () => fill(await saveYtDlp({ channel, egressId: egress === "" ? null : Number(egress) }))}
 >
   {#snippet description()}
-    Once a day the Host updates yt-dlp, checks the new version with a short extraction through the Egress picked
-    here and keeps the previous version if the check fails.
+    {#if egressesOn}
+      Once a day the Host updates yt-dlp, checks the new version with a short extraction through the Egress picked
+      here and keeps the previous version if the check fails.
+    {:else}
+      Once a day the Host updates yt-dlp, checks the new version with a short extraction and keeps the previous
+      version if the check fails.
+    {/if}
   {/snippet}
   {#snippet intro()}
     {#if ytdlp}
@@ -87,19 +97,21 @@
         Nightly: fixes sooner, but less tested
       </label>
     </fieldset>
-    <div class="grid gap-2">
-      <Label for="ytdlp-egress">Check through</Label>
-      <select id="ytdlp-egress" class="h-9 rounded-md border bg-background px-2" bind:value={egress}>
-        <option value="">No Egress</option>
-        {#each egresses as e (e.id)}
-          <option value={String(e.id)}>{e.name} ({e.owner.username})</option>
-        {/each}
-      </select>
-      <p class="text-sm text-muted-foreground">
-        Only an Egress you paired or that is shared with you can be picked. On a Host with no Egress paired the check
-        runs direct. Otherwise, if no Egress is picked or the picked one is offline or paused, the update is skipped,
-        shown as not tested and tried again an hour later.
-      </p>
-    </div>
+    {#if egressesOn}
+      <div class="grid gap-2">
+        <Label for="ytdlp-egress">Check through</Label>
+        <select id="ytdlp-egress" class="h-9 rounded-md border bg-background px-2" bind:value={egress}>
+          <option value="">No Egress</option>
+          {#each egresses as e (e.id)}
+            <option value={String(e.id)}>{e.name} ({e.owner.username})</option>
+          {/each}
+        </select>
+        <p class="text-sm text-muted-foreground">
+          Only an Egress you paired or that is shared with you can be picked. On a Host with no Egress paired the
+          check runs direct. Otherwise, if no Egress is picked or the picked one is offline or paused, the update is
+          skipped, shown as not tested and tried again an hour later.
+        </p>
+      </div>
+    {/if}
   {/snippet}
 </SettingsCard>

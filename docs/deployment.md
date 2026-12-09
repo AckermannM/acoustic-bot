@@ -36,6 +36,7 @@ Configuration comes from environment variables. You can also set any of them as 
 | `ACOUSTIC_BOT_SMTP_PASSWORD` | none | Best set as `ACOUSTIC_BOT_SMTP_PASSWORD_FILE`. |
 | `ACOUSTIC_BOT_SMTP_FROM` | none | The sender, such as `acoustic-bot <bot@example.org>`. |
 | `ACOUSTIC_BOT_PASSWORD_RESET_ENABLED` | none | Forces the password reset by email Feature switch (below): `true` or `false`, in any case. |
+| `ACOUSTIC_BOT_EGRESS_ENABLED` | none | Forces the Egresses Feature switch (below): `true` or `false`, in any case. |
 
 ## Feature switches
 
@@ -48,6 +49,7 @@ A switch only allows a feature: one that is on still needs its setup, and the Fe
 | Switch | Variable | Off means |
 |---|---|---|
 | Password reset by email | `ACOUSTIC_BOT_PASSWORD_RESET_ENABLED` | The sign-in form offers no reset by email, and reset links already sent by email wait until it is back on. Reset links a User manager issues, `!reset` in chat and invites keep working. |
+| Egresses | `ACOUSTIC_BOT_EGRESS_ENABLED` | The web UI shows no Egresses and the Egress API answers `409`. Downloads, Streams and the yt-dlp update check go direct from the Host at once; one already under way through an Egress may finish. Paired Egresses, their shares and the update check's Egress are kept for when it is back on. An Egress that connects meanwhile is turned away and keeps trying. |
 
 ## Email
 

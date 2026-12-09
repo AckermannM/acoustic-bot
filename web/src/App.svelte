@@ -52,6 +52,8 @@
   loadAbout();
   const emailEnabled = $derived(about?.emailEnabled ?? false);
   const resetByEmail = $derived(about?.passwordResetByEmail ?? false);
+  // Which Feature switches are on; what is off is hidden.
+  const features = $derived(about?.features ?? {});
 
   // undefined while loading; null when signed out.
   let session = $state<Session | null | undefined>(undefined);
@@ -63,7 +65,7 @@
   const view = $derived(nav.route.view);
   /** The page shown; null for an unknown path. */
   const page = $derived<Page | null>(view.page === "notFound" ? null : view.page);
-  const may = (s: Session, p: Page) => mayOpen(pageInfo(p), s);
+  const may = (s: Session, p: Page) => mayOpen(pageInfo(p), s, features);
 
   // A link with a one-time token (an invite, a password reset, an email
   // confirmation) shows its own page, signed in or not, until it's done.
@@ -216,6 +218,8 @@
                 onclick={(e) => follow(e, () => open("library"))}>Go to the Library</a
               >
             </section>
+          {:else if info.feature && features[info.feature] === false}
+            <p class="text-muted-foreground" role="status">An Owner turned off {info.title} in Host settings.</p>
           {:else if !may(session, page)}
             <p class="text-muted-foreground" role="status">
               You don't have the Permission to open {info.title}.
@@ -223,11 +227,11 @@
           {:else if view.page === "users"}
             <Users {session} {emailEnabled} />
           {:else if view.page === "roles"}
-            <Roles {session} onChanged={reloadSession} />
+            <Roles {session} {features} onChanged={reloadSession} />
           {:else if view.page === "activity"}
             <Activity />
           {:else if view.page === "settings"}
-            <HostSettings {session} onChanged={loadAbout} />
+            <HostSettings {session} {features} onChanged={loadAbout} />
           {:else if view.page === "import"}
             <ImportReport />
           {:else if view.page === "account"}

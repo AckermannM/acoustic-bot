@@ -378,19 +378,20 @@ func (a *api) routes() []route {
 		{"DELETE /api/v1/grants/{id}", requires(access.ManageRoles), a.deleteGrant},
 		{"GET /api/v1/activity", requires(access.ManageUsers), a.listActivity},
 
-		{"GET /api/v1/egresses", signedIn, a.listEgresses},
-		{"POST /api/v1/egresses/pairings", requires(access.PairEgress), a.createEgressPairing},
-		{"PATCH /api/v1/egresses/{id}", signedIn, a.editEgress},
-		{"DELETE /api/v1/egresses/{id}", signedIn, a.revokeEgress},
-		{"GET /api/v1/egresses/{id}/shares", signedIn, a.listEgressShares},
-		{"POST /api/v1/egresses/{id}/shares", signedIn, a.shareEgress},
-		{"DELETE /api/v1/egresses/{id}/shares/{user}", signedIn, a.unshareEgress},
-		{"GET /api/v1/egresses/{id}/uses", signedIn, a.listEgressUses},
-		{"POST /api/v1/egresses/{id}/test", signedIn, a.testEgress},
+		{"GET /api/v1/egresses", signedIn.when(feature.Egress), a.listEgresses},
+		{"POST /api/v1/egresses/pairings", requires(access.PairEgress).when(feature.Egress), a.createEgressPairing},
+		{"PATCH /api/v1/egresses/{id}", signedIn.when(feature.Egress), a.editEgress},
+		{"DELETE /api/v1/egresses/{id}", signedIn.when(feature.Egress), a.revokeEgress},
+		{"GET /api/v1/egresses/{id}/shares", signedIn.when(feature.Egress), a.listEgressShares},
+		{"POST /api/v1/egresses/{id}/shares", signedIn.when(feature.Egress), a.shareEgress},
+		{"DELETE /api/v1/egresses/{id}/shares/{user}", signedIn.when(feature.Egress), a.unshareEgress},
+		{"GET /api/v1/egresses/{id}/uses", signedIn.when(feature.Egress), a.listEgressUses},
+		{"POST /api/v1/egresses/{id}/test", signedIn.when(feature.Egress), a.testEgress},
 		// Called by an Egress, which proves itself with its pairing token
-		// or its credential instead of a session.
-		{"POST " + wire.PairPath, public, a.pairEgress},
-		{"GET " + wire.TunnelPath, byEgress, a.egressTunnel},
+		// or its credential instead of a session. While Egresses are off
+		// the 409 keeps it trying, where a 401 would make it give up.
+		{"POST " + wire.PairPath, public.when(feature.Egress), a.pairEgress},
+		{"GET " + wire.TunnelPath, byEgress.when(feature.Egress), a.egressTunnel},
 		{"GET /api/v1/imports/sinusbot/last", signedIn, a.lastImportReport},
 	}, a.hostSettings()...)
 }
@@ -409,10 +410,15 @@ func (a *api) about(w http.ResponseWriter, r *http.Request, _ *caller) {
 	if err != nil {
 		slog.WarnContext(r.Context(), "read SMTP settings", "err", err)
 	}
-	resetByEmail, err := a.features.On(r.Context(), feature.PasswordReset)
-	if err != nil {
-		slog.WarnContext(r.Context(), "read Feature switch", "err", err)
+	features := map[string]bool{}
+	for _, sw := range feature.All() {
+		on, err := a.features.On(r.Context(), sw.ID)
+		if err != nil {
+			slog.WarnContext(r.Context(), "read Feature switch", "feature", sw.Key, "err", err)
+		}
+		features[sw.Key] = on
 	}
+	resetByEmail := features[feature.Get(feature.PasswordReset).Key]
 	writeJSON(w, http.StatusOK, about{
 		Name:         "acoustic-bot",
 		Version:      a.o.Version,
@@ -421,6 +427,7 @@ func (a *api) about(w http.ResponseWriter, r *http.Request, _ *caller) {
 		EmailEnabled: email,
 
 		PasswordResetByEmail: email && resetByEmail,
+		Features:             features,
 	})
 }
 
@@ -470,6 +477,9 @@ type about struct {
 	// password?" by email: its Feature switch is on and the Host can send
 	// email.
 	PasswordResetByEmail bool `json:"passwordResetByEmail"`
+	// Features tells the web UI which Feature switches are on, by key, so
+	// it hides what is off.
+	Features map[string]bool `json:"features"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

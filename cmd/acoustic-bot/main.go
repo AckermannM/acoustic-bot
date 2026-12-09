@@ -151,16 +151,19 @@ func serve() error {
 	if err := egresses.ListenProxy(ctx, "127.0.0.1:0"); err != nil {
 		return err
 	}
-	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Log: log})
+	// While the Egress Feature switch is off, yt-dlp jobs go direct.
+	egressOn := feature.New(db, cfg.Features).OnFunc(feature.Egress)
+	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: egresses, Enabled: egressOn, Log: log})
 
 	// yt-dlp updates itself into the data volume; the yt-dlp there comes
 	// first on the PATH, ahead of the image's.
 	ytdlpUpdater := ytdlp.NewUpdater(ytdlp.Options{
-		Dir:    filepath.Join(cfg.DataDir, "yt-dlp"),
-		Env:    ytdlp.Python{},
-		Store:  db,
-		Router: router.Routes(),
-		Log:    log,
+		Dir:           filepath.Join(cfg.DataDir, "yt-dlp"),
+		Env:           ytdlp.Python{},
+		Store:         db,
+		Router:        router.Routes(),
+		EgressEnabled: egressOn,
+		Log:           log,
 	})
 	if err := os.Setenv("PATH", ytdlpUpdater.BinDir()+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		return err

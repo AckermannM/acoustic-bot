@@ -9,6 +9,8 @@ export type About = {
   emailEnabled: boolean;
   /** Whether to offer a password reset by email: its Feature switch is on and the Host can send email. */
   passwordResetByEmail: boolean;
+  /** Which Feature switches are on, by key; the web UI hides what is off. */
+  features: Record<string, boolean>;
 };
 
 export type Session = {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -17,6 +18,9 @@ type fixture struct {
 	db     *store.Store
 	hub    *egress.Hub
 	router *egress.Router
+	// switches are the Host's Feature switches, which the Router asks
+	// whether Egresses are on.
+	switches *feature.Switches
 
 	hasOwner bool
 }
@@ -29,7 +33,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 	hub, _ := newHub(t)
-	return &fixture{t: t, db: db, hub: hub, router: egress.NewRouter(egress.RouterOptions{Store: db, Hub: hub})}
+	switches := feature.New(db, feature.Overrides{})
+	router := egress.NewRouter(egress.RouterOptions{Store: db, Hub: hub, Enabled: switches.OnFunc(feature.Egress)})
+	return &fixture{t: t, db: db, hub: hub, router: router, switches: switches}
 }
 
 // user adds a User; the first is the Host's Owner.
@@ -139,6 +145,42 @@ func TestOnAHostWithNoEgressJobsGoDirect(t *testing.T) {
 	defer r.Done(t.Context())
 	if got := via(t, r); got != "direct" {
 		t.Errorf("the job goes %s, want direct", got)
+	}
+}
+
+// egressesOn turns the Egress Feature switch on or off.
+func (f *fixture) egressesOn(on bool) {
+	f.t.Helper()
+	if err := f.switches.Set(f.t.Context(), feature.Egress, on); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestWithEgressesOffJobsGoDirectAndBackThroughTheEgressOnceOn(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	alices := f.paired(alice, "Alice's")
+	f.share(alices, bob)
+	f.online(alices, "alice")
+	f.egressesOn(false)
+
+	for _, job := range []egress.Job{
+		{User: bob, URL: "https://youtu.be/x"},
+		{Origin: bob, URL: "https://youtu.be/x"},
+		// Pinned, as the yt-dlp update check's.
+		{User: alice, Egress: alices, URL: egress.CheckURL},
+	} {
+		if got, err := f.route(job); err != nil || got != "direct" {
+			t.Errorf("off, job %+v: %q, %v; want direct", job, got, err)
+		}
+	}
+	if _, err := f.route(egress.Job{URL: "https://youtu.be/x"}); !errors.Is(err, egress.ErrNotAUser) {
+		t.Errorf("off, a Guest's job: err = %v, want ErrNotAUser", err)
+	}
+
+	f.egressesOn(true)
+	if got, err := f.route(egress.Job{User: bob, URL: "https://youtu.be/x"}); err != nil || got != "hello from alice" {
+		t.Errorf("on again, bob's job: %q, %v; want through alice's shared Egress", got, err)
 	}
 }
 

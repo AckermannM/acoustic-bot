@@ -15,9 +15,14 @@
 
   let {
     session,
+    features,
     onChanged,
-  }: { session: { email: string | null; user: { id: number; owner: boolean } }; onChanged: () => void } =
-    $props();
+  }: {
+    session: { email: string | null; user: { id: number; owner: boolean } };
+    /** Which Feature switches are on, by key. */
+    features: Record<string, boolean>;
+    onChanged: () => void;
+  } = $props();
 
   // A change that may start or end a Host problem opens the Health card
   // afresh.
@@ -40,7 +45,10 @@
   {#if session.user.owner}
     <SmtpSettings email={session.email} onChanged={changed} />
 
-    <YtDlpSettings {session} />
+    <!-- Loaded afresh when Egresses are switched on or off. -->
+    {#key features.egress !== false}
+      <YtDlpSettings {session} egressesOn={features.egress !== false} />
+    {/key}
 
     <YtDlpCookiesSettings />
 

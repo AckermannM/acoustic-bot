@@ -123,6 +123,10 @@ type Options struct {
 	Env    Env
 	Store  Store
 	Router egress.Routes
+	// EgressEnabled reports whether the Egress Feature switch is on; nil
+	// means always. While it is off the check runs direct and the picked
+	// Egress is kept for when it is back on.
+	EgressEnabled func(ctx context.Context) (bool, error)
 	// Image is the program name of the image's yt-dlp, found on the
 	// PATH; "yt-dlp" if empty.
 	Image string
@@ -268,11 +272,33 @@ func (u *Updater) settings(ctx context.Context) (Settings, error) {
 	return s, nil
 }
 
+// egressesOn reports whether the Egress Feature switch is on.
+func (u *Updater) egressesOn(ctx context.Context) (bool, error) {
+	if u.o.EgressEnabled == nil {
+		return true, nil
+	}
+	return u.o.EgressEnabled(ctx)
+}
+
 // Configure saves an Owner's settings; the next update uses them. The
-// Egress must be one s.PickedBy paired or that is shared with them.
+// Egress must be one s.PickedBy paired or that is shared with them. While
+// the Egress Feature switch is off only the channel changes: the Egress
+// picked before is kept.
 func (u *Updater) Configure(ctx context.Context, s Settings) error {
 	if s.Channel != Stable && s.Channel != Nightly {
 		return ErrUnknownChannel
+	}
+	on, err := u.egressesOn(ctx)
+	if err != nil {
+		return err
+	}
+	if !on {
+		saved, err := u.settings(ctx)
+		if err != nil {
+			return err
+		}
+		saved.Channel = s.Channel
+		return u.o.Store.SetSetting(ctx, store.SettingYtDlp, saved)
 	}
 	if s.Egress == 0 {
 		s.PickedBy = 0
@@ -323,8 +349,13 @@ func (u *Updater) update(ctx context.Context) Result {
 		return end(Failed, "Couldn't run the yt-dlp in use: "+err.Error())
 	}
 	// The way out is settled first: without one the update is skipped.
+	// With Egresses off, it is direct.
+	egresses, err := u.egressesOn(ctx)
+	if err != nil {
+		return end(Failed, "Couldn't read the Egress Feature switch: "+err.Error())
+	}
 	proxy := ""
-	if s.Egress != 0 {
+	if egresses && s.Egress != 0 {
 		route, err := u.o.Router.Route(ctx, egress.Job{User: s.PickedBy, Egress: s.Egress, Purpose: Purpose, URL: egress.CheckURL})
 		switch {
 		case errors.Is(err, egress.ErrOffline):
@@ -340,10 +371,12 @@ func (u *Updater) update(ctx context.Context) Result {
 		}
 		defer route.Done(context.WithoutCancel(ctx))
 		proxy = route.Proxy()
-	} else if paired, err := u.o.Store.AnyEgress(ctx); err != nil {
-		return end(Failed, "Couldn't look for Egresses: "+err.Error())
-	} else if paired {
-		return end(NotTested, "No Egress is picked for the check in Host settings, so the update was skipped.")
+	} else if egresses {
+		if paired, err := u.o.Store.AnyEgress(ctx); err != nil {
+			return end(Failed, "Couldn't look for Egresses: "+err.Error())
+		} else if paired {
+			return end(NotTested, "No Egress is picked for the check in Host settings, so the update was skipped.")
+		}
 	}
 
 	if err := os.MkdirAll(u.venvs(), 0o755); err != nil {

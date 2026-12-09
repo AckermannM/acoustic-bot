@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
@@ -33,7 +34,13 @@ func (a *api) getYtDlp(w http.ResponseWriter, r *http.Request, _ *caller) {
 		return
 	}
 	info := ytdlpInfo{Version: st.Version, Channel: st.Settings.Channel, LastUpdate: st.Last}
-	if st.Settings.Egress != 0 {
+	// While Egresses are off the picked one is kept but not shown.
+	egresses, err := a.features.On(r.Context(), feature.Egress)
+	if err != nil {
+		internalError(w, r, "read Feature switch", err)
+		return
+	}
+	if egresses && st.Settings.Egress != 0 {
 		info.EgressID = &st.Settings.Egress
 	}
 	writeJSON(w, http.StatusOK, info)

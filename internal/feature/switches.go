@@ -46,6 +46,12 @@ func (s *Switches) On(ctx context.Context, id ID) (bool, error) {
 	return st.On, err
 }
 
+// OnFunc returns On for the feature id alone, for packages that need to
+// know whether one feature is on without depending on Switches.
+func (s *Switches) OnFunc(id ID) func(ctx context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) { return s.On(ctx, id) }
+}
+
 // State returns where the switch id stands.
 func (s *Switches) State(ctx context.Context, id ID) (State, error) {
 	sw := Get(id)

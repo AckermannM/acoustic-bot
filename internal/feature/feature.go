@@ -25,6 +25,10 @@ const (
 	// Reset links a User manager issues, and !reset in chat, are not part
 	// of it.
 	PasswordReset ID = iota
+	// Egress is the residential Egress: pairing, sharing and using one.
+	// Off, yt-dlp jobs go direct from the Host; pairings and shares are
+	// kept.
+	Egress
 
 	count
 )
@@ -50,6 +54,12 @@ var switches = [count]Switch{
 		Name:        "password reset by email",
 		Description: "Anyone may ask for a link by email to reset a forgotten password.",
 		Env:         "ACOUSTIC_BOT_PASSWORD_RESET_ENABLED",
+	},
+	Egress: {
+		Key:         "egress",
+		Name:        "Egresses",
+		Description: "Users may pair Egresses at home, and links are fetched through them. Off, links are fetched from the Host; pairings are kept.",
+		Env:         "ACOUSTIC_BOT_EGRESS_ENABLED",
 	},
 }
 
