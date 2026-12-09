@@ -206,7 +206,7 @@ func (r *Router) Handle(ctx context.Context, instanceID int64, m voice.Message) 
 		return fmt.Sprintf("Unknown command %s%s. Send %shelp for the commands you may use.", prefix, name, prefix)
 	}
 
-	if off, err := r.off(ctx, cmd); err != nil {
+	if off, err := r.off(ctx, cmd.When...); err != nil {
 		r.log.Error("chat: read Feature switch", "instance", instanceID, "err", err)
 		return internalErrorReply
 	} else if off != nil {
@@ -258,13 +258,13 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 	return policy.On(who, access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress}), nil
 }
 
-// off returns the first of the Feature switches c needs that is off, or
-// nil if none is.
-func (r *Router) off(ctx context.Context, c Command) (*feature.Switch, error) {
+// off returns the first of the Feature switches ids that is off, or nil
+// if none is.
+func (r *Router) off(ctx context.Context, ids ...feature.ID) (*feature.Switch, error) {
 	if r.o.FeatureOn == nil {
 		return nil, nil
 	}
-	for _, id := range c.When {
+	for _, id := range ids {
 		on, err := r.o.FeatureOn(ctx, id)
 		if err != nil {
 			return nil, err
@@ -290,7 +290,7 @@ func (r *Router) help(call Call) string {
 		if !allowed(c, call.Permissions) {
 			continue
 		}
-		if off, err := r.off(call.Ctx, c); off != nil || err != nil {
+		if off, err := r.off(call.Ctx, c.When...); off != nil || err != nil {
 			continue
 		}
 		b.WriteString("\n" + prefix + c.Name)

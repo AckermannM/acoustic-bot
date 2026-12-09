@@ -151,6 +151,10 @@ func TestWithPasswordResetByEmailOffNobodyAsksForOneAndSentLinksWaitForItToComeB
 			t.Errorf("%s asks while off: status = %d, body %s, want 409 with the reason", name, res.Code, res.Body)
 		}
 	}
+	// The switch comes before reading the request.
+	if res := newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset/email", `not JSON`); res.Code != http.StatusConflict {
+		t.Errorf("a malformed request while off: status = %d, want 409", res.Code)
+	}
 	res := newClient(t, h.h).do(http.MethodPost, "/api/v1/password-reset", newPassword(emailed, "new horse battery"))
 	if res.Code != http.StatusConflict || decode(t, res)["error"] != reason {
 		t.Errorf("an emailed link while off: status = %d, body %s, want 409 with the reason", res.Code, res.Body)

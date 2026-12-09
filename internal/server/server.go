@@ -241,6 +241,9 @@ func newHandler(o Options, extra ...route) http.Handler {
 	// queued for a feature that is off is dropped.
 	a.recheckProblems(context.Background())
 	a.dropWorkOfFeaturesOff(context.Background())
+	if o.YtDlp != nil {
+		o.YtDlp.AfterUpdate(a.recheckProblems)
+	}
 	mux := http.NewServeMux()
 	for _, rt := range append(a.routes(), extra...) {
 		h := a.guard(rt)
@@ -288,7 +291,7 @@ func (a *api) routes() []route {
 		{"POST /api/v1/email/confirm", public, a.confirmEmail},
 		{"POST /api/v1/invites/accept", public, a.acceptInvite},
 		{"POST /api/v1/password-reset", public, a.resetPassword},
-		{"POST /api/v1/password-reset/email", public, a.emailPasswordReset},
+		{"POST /api/v1/password-reset/email", public.when(feature.PasswordReset), a.emailPasswordReset},
 
 		{"GET /api/v1/instances", signedIn, a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},

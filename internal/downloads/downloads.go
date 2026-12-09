@@ -131,7 +131,7 @@ type Result struct {
 	// the Playlist's. A refresh gives those it added to the Playlist.
 	Tracks []store.Track
 	// Playlist is the Library Playlist of a playlist link, nil for one
-	// video.
+	// video or if none of a playlist's items was saved.
 	Playlist *store.Playlist
 	// Added is how many of the Tracks are new to the Library.
 	Added int
@@ -251,11 +251,17 @@ func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source strin
 		return Result{}, ytdlp.ErrEmptyPlaylist
 	}
 	res := d.items(ctx, entries, folder, egress.Job{User: user}, user)
-	if len(res.Tracks) == 0 && res.Stopped > 0 {
-		return Result{}, ErrOff
-	}
-	if len(res.Tracks) == 0 {
+	switch {
+	case len(res.Tracks) > 0:
+	case res.Stopped == 0:
 		return Result{}, ErrNoneSaved
+	case res.Failed == 0:
+		// Switched off before anything was tried.
+		return Result{}, ErrOff
+	default:
+		// Nothing saved, so no Playlist, but the caller hears what
+		// failed and what wasn't started.
+		return res, nil
 	}
 	ids := make([]int64, len(res.Tracks))
 	for i, t := range res.Tracks {

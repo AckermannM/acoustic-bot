@@ -86,7 +86,8 @@
       const failures =
         (saved.failed > 0 ? `; ${count(saved.failed)} couldn't be downloaded` : "") +
         (saved.stopped > 0 ? `; ${count(saved.stopped)} weren't started. ${saved.reason}` : "");
-      if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
+      if (saved.tracks.length === 0) toast.error(`Nothing was saved${failures}`);
+      else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
       else toast.info(`${what} is in the Library already`);
       return saved.instance;
     });

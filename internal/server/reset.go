@@ -113,7 +113,7 @@ func (a *api) emailPasswordReset(w http.ResponseWriter, r *http.Request, _ *call
 	if !readJSON(w, r, &req, "Send a JSON object with login: a username or email address.") {
 		return
 	}
-	if !a.featureOn(w, r, feature.PasswordReset) || !a.canEmail(w, r) {
+	if !a.canEmail(w, r) {
 		return
 	}
 	if !a.resetsPerClient.allow(clientIP(r), time.Now()) {

@@ -160,6 +160,18 @@ type Updater struct {
 	o Options
 	// mu serialises updates.
 	mu sync.Mutex
+	// listenersMu guards listeners.
+	listenersMu sync.Mutex
+	// listeners run after each update.
+	listeners []func(ctx context.Context)
+}
+
+// AfterUpdate has f run after each update, whatever its outcome, as the
+// yt-dlp in use may have changed.
+func (u *Updater) AfterUpdate(f func(ctx context.Context)) {
+	u.listenersMu.Lock()
+	defer u.listenersMu.Unlock()
+	u.listeners = append(u.listeners, f)
 }
 
 // NewUpdater returns an Updater as o says.
@@ -330,6 +342,12 @@ func (u *Updater) Update(ctx context.Context) Result {
 	u.o.Log.InfoContext(ctx, "yt-dlp update", "outcome", r.Outcome, "from", r.From, "to", r.To, "message", r.Message)
 	if err := u.o.Store.SetSetting(ctx, store.SettingYtDlpLast, r); err != nil {
 		u.o.Log.ErrorContext(ctx, "record the yt-dlp update", "err", err)
+	}
+	u.listenersMu.Lock()
+	listeners := slices.Clone(u.listeners)
+	u.listenersMu.Unlock()
+	for _, f := range listeners {
+		f(ctx)
 	}
 	return r
 }

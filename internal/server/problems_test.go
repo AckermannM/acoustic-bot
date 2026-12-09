@@ -3,10 +3,13 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/AckermannM/acoustic-bot/internal/feature"
@@ -164,6 +167,8 @@ func (brokenYtDlp) Status(context.Context) (ytdlp.Status, error) {
 
 func (brokenYtDlp) Configure(context.Context, ytdlp.Settings) error { return nil }
 
+func (brokenYtDlp) AfterUpdate(func(context.Context)) {}
+
 func TestDownloadingForcedOnWhileYtDlpDoesntRunIsAHostProblem(t *testing.T) {
 	const warning = `"Downloading links is forced on by ACOUSTIC_BOT_DOWNLOADS_ENABLED, but yt-dlp doesn't run." problem=downloads-forced-on`
 	h, log := newLoggedHost(t, func(o *server.Options) {
@@ -189,5 +194,50 @@ func TestDownloadingForcedOnWhileYtDlpDoesntRunIsAHostProblem(t *testing.T) {
 	h, _ = newLoggedHost(t, func(o *server.Options) { o.Features[feature.Downloads] = feature.ForcedOn })
 	if got := h.owner.problems(); len(got) != 0 {
 		t.Errorf("with yt-dlp running: problems = %+v, want none", got)
+	}
+}
+
+// failingPyPI is fakePyPI whose yt-dlp, any of them, doesn't run while
+// broken is set.
+type failingPyPI struct {
+	fakePyPI
+	broken *atomic.Bool
+}
+
+func (p failingPyPI) Version(ctx context.Context, bin string) (string, error) {
+	if p.broken.Load() {
+		return "", errors.New("yt-dlp: not found")
+	}
+	return p.fakePyPI.Version(ctx, bin)
+}
+
+func TestAYtDlpUpdateEndsTheProblemSoItIsWarnedOfAgainIfItReturns(t *testing.T) {
+	const warning = `"Streaming links is forced on by ACOUSTIC_BOT_STREAMING_ENABLED, but yt-dlp doesn't run." problem=streaming-forced-on`
+	var broken atomic.Bool
+	broken.Store(true)
+	var updater *ytdlp.Updater
+	h, log := newLoggedHost(t, func(o *server.Options) {
+		o.Features[feature.Streaming] = feature.ForcedOn
+		updater = ytdlp.NewUpdater(ytdlp.Options{
+			Dir:   filepath.Join(t.TempDir(), "yt-dlp"),
+			Env:   failingPyPI{broken: &broken},
+			Store: o.Store.(ytdlp.Store),
+			Log:   slog.New(slog.DiscardHandler),
+		})
+		o.YtDlp = updater
+	})
+	if got := log.warnings(); len(got) != 1 || got[0] != warning {
+		t.Fatalf("at startup, warned %q, want once %q", got, warning)
+	}
+	broken.Store(false)
+	if r := updater.Update(t.Context()); r.Outcome != ytdlp.Updated {
+		t.Fatalf("update = %+v, want updated", r)
+	}
+	// yt-dlp stops running again; the next look at the Host's settings
+	// finds the problem anew.
+	broken.Store(true)
+	h.owner.setFeature("password-reset", false)
+	if got := log.warnings(); len(got) != 2 || got[1] != warning {
+		t.Errorf("after the update ended it and it returned, warned %q, want it twice", got)
 	}
 }

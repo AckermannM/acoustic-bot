@@ -660,6 +660,26 @@ func TestSwitchingDownloadingOffBeforeAPlaylistsFirstItemSavesNoPlaylist(t *test
 	}
 }
 
+func TestSwitchingDownloadingOffAfterAFailedFirstItemSaysWhatFailedAndWhatStopped(t *testing.T) {
+	f := newFixture(t)
+	f.tube.broken[item(0).URL] = true
+	f.tube.during = func(link string) {
+		if link == item(0).URL {
+			f.off.Store(true)
+		}
+	}
+	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)
+	if err != nil {
+		t.Fatalf("err = %v, want the partial result", err)
+	}
+	if len(res.Tracks) != 0 || res.Failed != 1 || res.Stopped != 4 || res.Playlist != nil {
+		t.Errorf("result = %+v, want 1 failed, 4 not started, no Playlist", res)
+	}
+	if ps, _ := f.db.Playlists(t.Context()); len(ps) != 0 {
+		t.Errorf("Playlists = %+v, want none", ps)
+	}
+}
+
 func TestSwitchingDownloadingOffStopsARefreshBetweenItems(t *testing.T) {
 	f := newFixture(t)
 	res, err := f.d.Download(t.Context(), mix, f.user.ID, curator)

@@ -69,6 +69,9 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 		}
 		tracks = append(tracks, instance.NewTrack(t, path))
 	}
+	if len(tracks) == 0 && (res.Failed > 0 || res.Stopped > 0) {
+		return "Nothing was saved: " + strings.TrimPrefix(shortfall(res), ", ") + "."
+	}
 	if len(tracks) == 0 {
 		return "That playlist has nothing new in it."
 	}
@@ -89,13 +92,7 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 	}
 	said := fmt.Sprintf("Saved the Playlist %s (#%d): %d new %s in the Library", res.Playlist.Name, res.Playlist.ID,
 		res.Added, plural(res.Added, "Track", "Tracks"))
-	if res.Failed > 0 {
-		said += fmt.Sprintf(", %d %s couldn't be downloaded", res.Failed, plural(res.Failed, "item", "items"))
-	}
-	if res.Stopped > 0 {
-		said += fmt.Sprintf(", %d %s started: %s", res.Stopped, plural(res.Stopped, "item wasn't", "items weren't"),
-			strings.TrimSuffix(feature.Get(feature.Downloads).Reason(), "."))
-	}
+	said += shortfall(res)
 	switch {
 	case pos == 0 && len(tracks) == 1:
 		return fmt.Sprintf("%s. Playing %s now.", said, tracks[0].Name())
@@ -103,6 +100,21 @@ func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) st
 		return fmt.Sprintf("%s. Playing %s now; %d more are next in the Queue.", said, tracks[0].Name(), len(tracks)-1)
 	}
 	return fmt.Sprintf("%s. Queued its %d Tracks from position %d.", said, len(tracks), pos)
+}
+
+// shortfall says, each after ", ", how many of a playlist's items
+// couldn't be downloaded and how many weren't started, and why; "" if
+// none.
+func shortfall(res downloads.Result) string {
+	var said string
+	if res.Failed > 0 {
+		said += fmt.Sprintf(", %d %s couldn't be downloaded", res.Failed, plural(res.Failed, "item", "items"))
+	}
+	if res.Stopped > 0 {
+		said += fmt.Sprintf(", %d %s started: %s", res.Stopped, plural(res.Stopped, "item wasn't", "items weren't"),
+			strings.TrimSuffix(feature.Get(feature.Downloads).Reason(), "."))
+	}
+	return said
 }
 
 // plural is one if n is 1, else many.

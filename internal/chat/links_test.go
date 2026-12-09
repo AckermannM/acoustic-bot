@@ -25,15 +25,20 @@ type linker struct {
 	asked []int64
 	// wait, if set, holds every answer until it closes.
 	wait chan struct{}
+	// resolving, if set, runs while a link is looked up.
+	resolving func()
 }
 
 func (l *linker) Resolve(_ context.Context, link string, user int64) ([]instance.Track, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
-	wait := l.wait
+	wait, resolving := l.wait, l.resolving
 	l.mu.Unlock()
 	if wait != nil {
 		<-wait
+	}
+	if resolving != nil {
+		resolving()
 	}
 	switch link {
 	case "https://x/none":
@@ -141,6 +146,23 @@ func TestWithStreamingOffTheLinkCommandsSayWhyEvenToAnOwner(t *testing.T) {
 	}
 	if got := b.say(aliceTS, "!help"); strings.Contains(got, "ytstream") {
 		t.Errorf("!help = %q, want no link commands while off", got)
+	}
+}
+
+func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
+	b, p, l, _ := newLinkBot(t, both...)
+	b.say(bobTS, "!q blue monday")
+	l.resolving = func() {
+		if err := feature.New(b.db, feature.Overrides{}).Set(t.Context(), feature.Streaming, false); err != nil {
+			t.Error(err)
+		}
+	}
+	const want = "An Owner turned off streaming links in Host settings."
+	if got := b.say(bobTS, "!qytstream https://x/mix"); got != want {
+		t.Errorf("!qytstream = %q, want %q", got, want)
+	}
+	if len(p.queue) != 0 {
+		t.Errorf("queue = %+v, want no Streams", p.queue)
 	}
 }
 

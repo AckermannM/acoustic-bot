@@ -20,12 +20,18 @@ import (
 type links struct {
 	mu    sync.Mutex
 	asked []int64
+	// resolving, if set, runs while a link is looked up.
+	resolving func()
 }
 
 func (l *links) Resolve(_ context.Context, link string, user int64) ([]instance.Track, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
+	resolving := l.resolving
 	l.mu.Unlock()
+	if resolving != nil {
+		resolving()
+	}
 	switch link {
 	case "https://x/none":
 		return nil, egress.ErrNoEgress

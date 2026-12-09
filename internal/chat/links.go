@@ -121,6 +121,14 @@ func (r *Router) playLink(ctx context.Context, c Call, link string, now bool) st
 		r.log.Info("chat: a link didn't play", "url", link, "err", err)
 		return "Can't play that link: " + strings.TrimSuffix(err.Error(), ".") + "."
 	}
+	// Streaming may have been switched off, and the Queues emptied of
+	// Streams, while the link was looked up.
+	if off, err := r.off(ctx, feature.Streaming); err != nil {
+		r.log.Error("chat: read Feature switch", "instance", c.Instance.ID, "err", err)
+		return internalErrorReply
+	} else if off != nil {
+		return off.Reason()
+	}
 	pos, refused := r.playTracks(c, tracks, now, "a Stream")
 	if refused != "" {
 		return refused
