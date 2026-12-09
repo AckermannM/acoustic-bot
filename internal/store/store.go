@@ -26,8 +26,8 @@ type Store struct {
 	db *sql.DB
 	// index is the Library's search index, built when the store opens.
 	index *searchIndex
-	// watchers hear of every change to the Library.
-	watchers libraryWatchers
+	// watchers hear of every change to the Library and the Sounds.
+	watchers changeWatchers
 }
 
 // Open opens the database in dataDir, creating the directory and the
