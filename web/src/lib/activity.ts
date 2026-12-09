@@ -50,6 +50,8 @@ const phrases: Record<string, string> = {
   "egress.unshared": "stopped sharing the Egress {s}",
   "feature.turned_on": "turned on {s}",
   "feature.turned_off": "turned off {s}",
+  "app.authorised": "authorised the app {s}",
+  "app.revoked": "revoked the app {s}",
 };
 
 /**

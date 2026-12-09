@@ -53,6 +53,17 @@ type need struct {
 	// refuses everyone with 409 and its reason, before anything else is
 	// checked (ADR-0004).
 	features []feature.ID
+	// scope admits a Companion App's token, on top of the Permissions;
+	// "" refuses every token. A route the PRD doesn't open to apps has
+	// none.
+	scope access.Scope
+}
+
+// withScope returns n that also admits a Companion App whose grant
+// holds the Scope s.
+func (n need) withScope(s access.Scope) need {
+	n.scope = s
+	return n
 }
 
 // when returns n that also needs the feature id on.
@@ -138,12 +149,17 @@ func (n need) String() string {
 	}
 }
 
-// caller is the signed-in User making a request.
+// caller is the signed-in User making a request, in person or through a
+// Companion App.
 type caller struct {
 	user   store.User
 	policy access.Policy
-	// perms are the User's Permissions on the Host.
+	// perms are the caller's Permissions on the Host: the User's, cut
+	// down to what an app's Scopes admit.
 	perms access.Set
+	// app is the grant of the Companion App whose token the request
+	// carries; nil for a session.
+	app *store.AppGrant
 }
 
 // principal is the caller as the Policy sees them. The web UI doesn't know
@@ -153,9 +169,39 @@ func (c *caller) principal() access.Principal {
 	return access.Principal{Owner: c.user.Owner, User: c.user.ID}
 }
 
-// on returns the caller's Permissions on in.
+// on returns the caller's Permissions on in. An app has none on an
+// Instance its grant doesn't cover, and only what its Scopes admit on one
+// it does.
 func (c *caller) on(in store.Instance) access.Set {
-	return c.policy.On(c.principal(), access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress})
+	s := c.policy.On(c.principal(), access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress})
+	if c.app == nil {
+		return s
+	}
+	if !c.app.Covers(in.ID) {
+		return access.Set{}
+	}
+	return s.Admitted(c.app.Scopes)
+}
+
+// onUnknown returns the Permissions to check c against for an Instance
+// that doesn't exist: those on the Host, so that a refusal doesn't tell
+// whether it exists. For an app limited to some Instances, that is none,
+// as for any Instance outside them.
+func (c *caller) onUnknown() access.Set {
+	if c.limited() {
+		return access.Set{}
+	}
+	return c.perms
+}
+
+// limited reports whether c is an app limited to some Instances.
+func (c *caller) limited() bool { return c.app != nil && !c.app.AllInstances }
+
+// mayUse reports whether c may use the Instance id at all: always for a
+// session, and for an app if its grant covers it. Listing Instances and
+// "where I am" keep only those c may use.
+func (c *caller) mayUse(id int64) bool {
+	return c.app == nil || c.app.Covers(id)
 }
 
 // callerFor looks up what u may do.
@@ -192,13 +238,26 @@ func (a *api) guard(rt route) http.Handler {
 			rt.h(w, r, nil)
 			return
 		}
-		c, err := a.caller(r)
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusUnauthorized, "Sign in first.")
+		_, byApp := bearerToken(r)
+		// Off, a token is refused with 409 rather than 401, so the app
+		// keeps it for when Companion Apps are back.
+		if byApp && !a.featureOn(w, r, feature.CompanionApps) {
 			return
 		}
-		if err != nil {
+		c, err := a.caller(r)
+		switch {
+		case errors.Is(err, store.ErrNotFound) && byApp:
+			writeError(w, http.StatusUnauthorized, "The token is unknown or was revoked. Authorise the app again.")
+			return
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusUnauthorized, "Sign in first.")
+			return
+		case err != nil:
 			internalError(w, r, "look up session", err)
+			return
+		}
+		if c.app != nil && !c.app.HasScope(rt.need.scope) {
+			writeError(w, http.StatusForbidden, appRefusal(rt.need.scope))
 			return
 		}
 		if rt.need.owner && !c.user.Owner {
@@ -215,6 +274,14 @@ func (a *api) guard(rt route) http.Handler {
 				perms = c.on(in)
 			case !errors.Is(err, store.ErrNotFound):
 				internalError(w, r, "look up Instance", err)
+				return
+			default:
+				perms = c.onUnknown()
+			}
+			// A route that asks no Permission there still refuses an app
+			// the Instance is outside of, known or not.
+			if (err == nil && !c.mayUse(in.ID)) || (err != nil && c.limited()) {
+				writeError(w, http.StatusForbidden, appOutsideInstance)
 				return
 			}
 		}
@@ -246,9 +313,38 @@ func (a *api) allowedAnywhere(ctx context.Context, n need, c *caller) (bool, err
 	return slices.ContainsFunc(all, func(in store.Instance) bool { return n.allows(c.on(in)) }), nil
 }
 
-// caller returns the User whose session cookie r carries, or
+// appOutsideInstance refuses an app on an Instance its grant doesn't
+// cover, or on an unknown one when it is limited to some.
+const appOutsideInstance = "The app may not use this Instance."
+
+// appRefusal is the 403 for an app whose grant lacks the Scope a route
+// asks for, or "" for a route no app may call.
+func appRefusal(s access.Scope) string {
+	if s == "" {
+		return "A Companion App can't do this; sign in to the web UI."
+	}
+	return "The app lacks the scope " + string(s) + "."
+}
+
+// bearerToken returns the token of the request's "Authorization: Bearer"
+// header, if any.
+func bearerToken(r *http.Request) (string, bool) {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	token = strings.TrimSpace(token)
+	return token, token != ""
+}
+
+// caller returns who makes r: the Companion App whose token r carries,
+// judged by it alone, or else the User whose session cookie it carries.
+// Neither, or a token that is unknown or revoked, gives
 // store.ErrNotFound.
 func (a *api) caller(r *http.Request) (*caller, error) {
+	if token, ok := bearerToken(r); ok {
+		return a.appCaller(r.Context(), token)
+	}
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
 		return nil, store.ErrNotFound
@@ -258,6 +354,23 @@ func (a *api) caller(r *http.Request) (*caller, error) {
 		return nil, err
 	}
 	return a.callerFor(r.Context(), u)
+}
+
+// appCaller returns the Companion App whose token is token, acting for
+// its User with the User's Permissions as they are now, cut down to its
+// Scopes. It records the token's use.
+func (a *api) appCaller(ctx context.Context, token string) (*caller, error) {
+	g, u, err := a.o.Store.AppGrantByToken(ctx, token, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	c, err := a.callerFor(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	c.app = &g
+	c.perms = c.perms.Admitted(g.Scopes)
+	return c, nil
 }
 
 type credentials struct {

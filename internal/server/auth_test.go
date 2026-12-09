@@ -15,11 +15,14 @@ import (
 
 const sessionCookie = "acoustic_session"
 
-// client is a browser in miniature: it keeps the session cookie.
+// client is a browser in miniature: it keeps the session cookie. With a
+// bearer token it is a Companion App instead, which sends the token on
+// every request.
 type client struct {
 	t      *testing.T
 	h      http.Handler
 	cookie *http.Cookie
+	bearer string
 }
 
 func newClient(t *testing.T, h http.Handler) *client { return &client{t: t, h: h} }
@@ -38,6 +41,9 @@ func (c *client) do(method, target, body string, header ...string) *httptest.Res
 	}
 	if c.cookie != nil {
 		r.AddCookie(c.cookie)
+	}
+	if c.bearer != "" {
+		r.Header.Set("Authorization", "Bearer "+c.bearer)
 	}
 	rec := httptest.NewRecorder()
 	c.h.ServeHTTP(rec, r)

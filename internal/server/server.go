@@ -170,6 +170,15 @@ type Store interface {
 	// with them, with their use since a time.
 	UsableEgresses(ctx context.Context, userID int64, since time.Time) ([]store.EgressAccess, error)
 	EgressUses(ctx context.Context, egressID int64) ([]store.EgressUse, error)
+
+	// CreateAppGrant authorises a Companion App and returns its grant
+	// with its token, shown once.
+	CreateAppGrant(ctx context.Context, g store.AppGrant, now time.Time) (store.AppGrant, string, error)
+	AppGrants(ctx context.Context, userID int64) ([]store.AppGrant, error)
+	// AppGrantByToken returns the grant and User a token stands for, and
+	// records its use.
+	AppGrantByToken(ctx context.Context, token string, now time.Time) (store.AppGrant, store.User, error)
+	DeleteAppGrant(ctx context.Context, userID, id int64) (store.AppGrant, error)
 }
 
 // Options configures the handler.
@@ -282,7 +291,10 @@ type api struct {
 }
 
 // routes lists every /api/v1 endpoint with what it needs from the caller.
-// There is no other way to add one, so none can skip the check.
+// There is no other way to add one, so none can skip the check. A route
+// admits a Companion App's token only if its need declares the Scope
+// that does (need.withScope); the PRD keeps Streams, downloads,
+// Playlists, Queue removal, Library writes, settings and admin out.
 func (a *api) routes() []route {
 	return append([]route{
 		{"GET /api/v1/health", public, a.health},
@@ -302,9 +314,9 @@ func (a *api) routes() []route {
 		{"POST /api/v1/password-reset", public, a.resetPassword},
 		{"POST /api/v1/password-reset/email", public.when(feature.PasswordReset), a.emailPasswordReset},
 
-		{"GET /api/v1/instances", signedIn, a.listInstances},
+		{"GET /api/v1/instances", signedIn.withScope(access.ScopePlaybackRead), a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
-		{"GET /api/v1/instances/{id}", signedIn, a.getInstance},
+		{"GET /api/v1/instances/{id}", onInstance().withScope(access.ScopePlaybackRead), a.getInstance},
 		{"PATCH /api/v1/instances/{id}", onInstance(access.InstanceSettings), a.editInstance},
 		{"DELETE /api/v1/instances/{id}", requires(access.ManageInstances), a.deleteInstance},
 		{"POST /api/v1/instances/{id}/connect", onInstance(access.InstanceConnect), a.connectInstance},
@@ -313,12 +325,12 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/move", onInstance(access.InstanceConnect), a.moveInstance},
 		{"POST /api/v1/instances/{id}/play", onInstance(access.PlaybackControl), a.playOnInstance},
 		{"POST /api/v1/instances/{id}/stop", onInstance(access.PlaybackControl), a.stopInstance},
-		{"POST /api/v1/instances/{id}/volume", onInstance(access.PlaybackControl), a.setInstanceVolume},
-		{"POST /api/v1/instances/{id}/next", onInstance(access.PlaybackControl), a.next},
-		{"POST /api/v1/instances/{id}/previous", onInstance(access.PlaybackControl), a.previous},
-		{"POST /api/v1/instances/{id}/pause", onInstance(access.PlaybackControl), a.pause},
-		{"POST /api/v1/instances/{id}/resume", onInstance(access.PlaybackControl), a.resume},
-		{"POST /api/v1/instances/{id}/seek", onInstance(access.PlaybackControl), a.seek},
+		{"POST /api/v1/instances/{id}/volume", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.setInstanceVolume},
+		{"POST /api/v1/instances/{id}/next", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.next},
+		{"POST /api/v1/instances/{id}/previous", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.previous},
+		{"POST /api/v1/instances/{id}/pause", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.pause},
+		{"POST /api/v1/instances/{id}/resume", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.resume},
+		{"POST /api/v1/instances/{id}/seek", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.seek},
 		{"POST /api/v1/instances/{id}/playlist", onInstance(access.PlaybackControl), a.playPlaylist},
 		// Playing a link starts playback, which needs control; going
 		// through an Egress needs Stream from links.
@@ -326,10 +338,10 @@ func (a *api) routes() []route {
 		// Play & save starts playback too.
 		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.downloadLink},
 		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary).when(feature.Downloads), a.saveNowPlaying},
-		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl), a.setRepeat},
+		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
-		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.enqueue},
-		{"POST /api/v1/instances/{id}/queue/front", onInstance(access.PlaybackControl), a.enqueueFront},
+		{"POST /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.enqueue},
+		{"POST /api/v1/instances/{id}/queue/front", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.enqueueFront},
 		{"DELETE /api/v1/instances/{id}/queue", onInstance(access.PlaybackControl), a.clearQueue},
 		{"DELETE /api/v1/instances/{id}/queue/{item}", onInstance(access.PlaybackControl), a.removeFromQueue},
 		{"POST /api/v1/instances/{id}/queue/{item}/move", onInstance(access.PlaybackControl), a.moveInQueue},
@@ -359,12 +371,16 @@ func (a *api) routes() []route {
 		{"POST /api/v1/playlists/{id}/refresh", requires(access.DownloadToLibrary).when(feature.Downloads), a.refreshPlaylist},
 		{"DELETE /api/v1/playlists/{id}", requires(access.PlaylistsDeleteOwn, access.PlaylistsDeleteAny), a.deletePlaylist},
 
-		{"GET /api/v1/sounds", listSoundsNeed, a.listSounds},
-		{"POST /api/v1/sounds/{id}/play", soundControlNeed, a.playSound},
-		{"POST /api/v1/sounds/stop", soundControlNeed, a.stopSound},
+		{"GET /api/v1/sounds", listSoundsNeed.withScope(access.ScopeSoundsRead), a.listSounds},
+		{"POST /api/v1/sounds/{id}/play", soundControlNeed.withScope(access.ScopeSoundsPlay), a.playSound},
+		{"POST /api/v1/sounds/stop", soundControlNeed.withScope(access.ScopeSoundsPlay), a.stopSound},
 		{"POST /api/v1/sounds", manageSoundsNeed, a.uploadSounds},
 		{"PATCH /api/v1/sounds/{id}", manageSoundsNeed, a.editSound},
 		{"DELETE /api/v1/sounds/{id}", manageSoundsNeed, a.deleteSound},
+
+		{"GET /api/v1/apps", myAppsNeed, a.listApps},
+		{"POST /api/v1/apps", personalTokenNeed, a.createPersonalToken},
+		{"DELETE /api/v1/apps/{id}", myAppsNeed, a.revokeApp},
 
 		{"GET /api/v1/settings/smtp", ownerOnly, a.getSMTP},
 		{"PUT /api/v1/settings/smtp", ownerOnly, a.putSMTP},

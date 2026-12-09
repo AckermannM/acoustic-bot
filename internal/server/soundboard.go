@@ -52,7 +52,7 @@ func (a *api) soundInstance(w http.ResponseWriter, r *http.Request, c *caller) (
 		internalError(w, r, "look up Instance", err)
 		return store.Instance{}, false
 	}
-	allowed := onSoundInstance.allows(c.perms)
+	allowed := onSoundInstance.allows(c.onUnknown())
 	if found {
 		allowed = maySound(c, in)
 	}
@@ -97,10 +97,11 @@ func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller) (store
 	return store.Instance{}, false
 }
 
-// maySound reports whether c may play or stop a Sound on in. It filters
+// maySound reports whether c may play or stop a Sound on in: play a
+// Sound there and, for a Companion App, in within its grant. It filters
 // both a picked Instance and the ones "where I am" finds.
 func maySound(c *caller, in store.Instance) bool {
-	return onSoundInstance.allows(c.on(in))
+	return c.mayUse(in.ID) && onSoundInstance.allows(c.on(in))
 }
 
 // playSound plays the Sound the path names on the Instance the body

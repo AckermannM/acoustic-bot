@@ -12,13 +12,20 @@
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import { useSidebar } from "$lib/components/ui/sidebar/index.js";
   import type { Session } from "$lib/api";
-  import { profilePages, type Page } from "$lib/pages";
+  import type { Page, PageInfo } from "$lib/pages";
 
   let {
     session,
+    pages,
     onOpen,
     onSignOut,
-  }: { session: Session; onOpen: (p: Page) => void; onSignOut: () => void } = $props();
+  }: {
+    session: Session;
+    /** The profile pages the User may open. */
+    pages: PageInfo[];
+    onOpen: (p: Page) => void;
+    onSignOut: () => void;
+  } = $props();
   const sidebar = useSidebar();
 
   const initials = $derived(session.user.username.slice(0, 2).toUpperCase());
@@ -67,7 +74,7 @@
         </DropdownMenu.Label>
         <DropdownMenu.Separator />
         <DropdownMenu.Group>
-          {#each profilePages as p (p.page)}
+          {#each pages as p (p.page)}
             <DropdownMenu.Item onSelect={() => onOpen(p.page)}>
               <p.icon />
               {p.title}
