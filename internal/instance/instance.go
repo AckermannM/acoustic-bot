@@ -1402,20 +1402,8 @@ func (r *run) playLocked(p playing, announce bool) error {
 // from the position from on. It returns the audio, and p as a new start
 // to tag it with on the Player. r.mu is held.
 func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playing, error) {
-	if r.player == nil {
-		enc, err := r.m.o.NewEncoder()
-		if err != nil {
-			return nil, p, fmt.Errorf("start the audio encoder: %w", err)
-		}
-		r.player = audio.NewPlayer(audio.PlayerOptions{
-			Encoder: enc,
-			Volume:  r.gainLocked(),
-			Log:     r.m.log.With("instance", r.id),
-			OnEnd:   r.ended,
-		})
-		if r.session != nil {
-			r.player.Attach(r.session)
-		}
+	if err := r.startPlayerLocked(); err != nil {
+		return nil, p, err
 	}
 	var src io.ReadCloser
 	var err error
@@ -1435,6 +1423,29 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 	r.plays++
 	p.play, p.from, p.heard = r.plays, from, nil
 	return src, p, nil
+}
+
+// startPlayerLocked starts the audio pipeline, with its one encoder, if it
+// isn't running yet. r.mu is held.
+func (r *run) startPlayerLocked() error {
+	if r.player != nil {
+		return nil
+	}
+	enc, err := r.m.o.NewEncoder()
+	if err != nil {
+		return fmt.Errorf("start the audio encoder: %w", err)
+	}
+	r.player = audio.NewPlayer(audio.PlayerOptions{
+		Encoder:    enc,
+		Volume:     r.gainLocked(),
+		Log:        r.m.log.With("instance", r.id),
+		OnEnd:      r.ended,
+		OnSoundEnd: r.soundEnded,
+	})
+	if r.session != nil {
+		r.player.Attach(r.session)
+	}
+	return nil
 }
 
 // nowPlayingTimeout bounds counting a play and announcing it.

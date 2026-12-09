@@ -36,6 +36,10 @@ type PlayerOptions struct {
 	// on its own, not through Play, Stop or Close. It runs on a goroutine
 	// of its own.
 	OnEnd func(tag any)
+	// OnSoundEnd, if set, is called with a Sound's tag when the Sound ends
+	// on its own, not through PlaySound, StopSound or Close. It runs on a
+	// goroutine of its own.
+	OnSoundEnd func(tag any)
 }
 
 // Stats are what the pacer has sent so far.
@@ -53,18 +57,22 @@ type Stats struct {
 	Stalls int
 }
 
-// Player plays one source at a time through its encoder into whichever
-// Sink is attached. While no Sink is attached, or the Sink fails, it holds
-// still and later resumes where it was.
+// Player plays one source at a time, the music, through its encoder into
+// whichever Sink is attached. Over the music it plays at most one Sound, in
+// a slot of its own: the two are summed, each at its own gain, so that
+// neither touches the other's position, pause or end. While no Sink is
+// attached, or the Sink fails, it holds still and later resumes where it
+// was.
 type Player struct {
-	enc     Encoder
-	log     *slog.Logger
-	onEnd   func(tag any)
-	credits chan struct{}
-	frames  chan []byte
-	done    chan struct{}
-	once    sync.Once
-	wg      sync.WaitGroup
+	enc        Encoder
+	log        *slog.Logger
+	onEnd      func(tag any)
+	onSoundEnd func(tag any)
+	credits    chan struct{}
+	frames     chan []byte
+	done       chan struct{}
+	once       sync.Once
+	wg         sync.WaitGroup
 
 	mu   sync.Mutex
 	src  io.ReadCloser
@@ -77,6 +85,15 @@ type Player struct {
 	// mixedFrames counts every frame mixed, silence included.
 	mixedFrames int
 	volume      float64
+	// sound is the Sound that plays over the music, if any, tagged
+	// soundTag, at soundVolume. soundTail is like tail, for the Sound.
+	sound       io.ReadCloser
+	soundTag    any
+	soundTail   int
+	soundVolume float64
+	// soundStarts counts the Sounds started, so that the mixer starts each
+	// at its own gain rather than ramping from the last one's.
+	soundStarts int
 	// wake has a token when a source was set while the mixer was idle.
 	wake chan struct{}
 	sink Sink
@@ -92,15 +109,16 @@ func NewPlayer(o PlayerOptions) *Player {
 		log = slog.Default()
 	}
 	p := &Player{
-		enc:      o.Encoder,
-		log:      log,
-		onEnd:    o.OnEnd,
-		credits:  make(chan struct{}, inFlight),
-		frames:   make(chan []byte, inFlight+flushFrames),
-		done:     make(chan struct{}),
-		volume:   clampVolume(o.Volume),
-		wake:     make(chan struct{}, 1),
-		attached: make(chan struct{}),
+		enc:        o.Encoder,
+		log:        log,
+		onEnd:      o.OnEnd,
+		onSoundEnd: o.OnSoundEnd,
+		credits:    make(chan struct{}, inFlight),
+		frames:     make(chan []byte, inFlight+flushFrames),
+		done:       make(chan struct{}),
+		volume:     clampVolume(o.Volume),
+		wake:       make(chan struct{}, 1),
+		attached:   make(chan struct{}),
 	}
 	for range inFlight {
 		p.credits <- struct{}{}
@@ -152,6 +170,47 @@ func (p *Player) swapped(old io.ReadCloser) {
 	case p.wake <- struct{}{}:
 	default:
 	}
+}
+
+// PlaySound plays src, PCM in the pipeline's format, over the music at the
+// gain volume, 0 to 1, in place of any Sound that plays now. tag is what
+// Sound reports until src ends. The Player closes src.
+func (p *Player) PlaySound(src io.ReadCloser, volume float64, tag any) {
+	p.mu.Lock()
+	old := p.sound
+	p.sound, p.soundTag, p.soundTail = src, tag, 0
+	p.soundVolume = clampVolume(volume)
+	p.soundStarts++
+	p.mu.Unlock()
+	p.swapped(old)
+}
+
+// StopSound ends the Sound that plays now, if any. The music plays on.
+func (p *Player) StopSound() {
+	p.mu.Lock()
+	src := p.sound
+	if src != nil {
+		p.sound, p.soundTag, p.soundTail = nil, nil, flushFrames
+	}
+	p.mu.Unlock()
+	if src != nil {
+		src.Close()
+	}
+}
+
+// Sound returns the tag of the Sound that plays now, or nil.
+func (p *Player) Sound() any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.soundTag
+}
+
+// SetSoundVolume sets the Sound's gain, 0 to 1, as SetVolume does the
+// music's.
+func (p *Player) SetSoundVolume(v float64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.soundVolume = clampVolume(v)
 }
 
 // Stop ends the source that plays now, if any.
@@ -242,7 +301,7 @@ func (p *Player) Position() time.Duration {
 	return time.Duration(p.srcFrames-inFlight) * FrameDuration
 }
 
-// SetVolume sets the gain, 0 to 1. It applies from the next frame the
+// SetVolume sets the music's gain, 0 to 1. It applies from the next frame the
 // mixer makes, ramped over that frame so that it doesn't click.
 func (p *Player) SetVolume(v float64) {
 	p.mu.Lock()
@@ -283,11 +342,13 @@ func (p *Player) Close() {
 		close(p.done)
 		p.enc.Close()
 		p.mu.Lock()
-		src := p.src
-		p.src, p.tag = nil, nil
+		src, sound := p.src, p.sound
+		p.src, p.tag, p.sound, p.soundTag = nil, nil, nil, nil
 		p.mu.Unlock()
-		if src != nil {
-			src.Close()
+		for _, s := range []io.ReadCloser{src, sound} {
+			if s != nil {
+				s.Close()
+			}
 		}
 		p.wg.Wait()
 	})
@@ -302,27 +363,34 @@ func (p *Player) closed() bool {
 	}
 }
 
-// mix makes one frame of PCM per credit and hands it to the encoder.
+// mix makes one frame of PCM per credit, the music and the Sound summed,
+// and hands it to the encoder.
 func (p *Player) mix() {
 	defer p.wg.Done()
 	buf := make([]byte, FrameBytes)
-	gain := p.getVolume()
+	sbuf := make([]byte, FrameBytes)
+	g := p.gains()
 	for {
 		select {
 		case <-p.credits:
 		case <-p.done:
 			return
 		}
-		for !p.fill(buf) {
-			select {
-			case <-p.wake:
-			case <-p.done:
-				return
-			}
+		sound, ok := p.fillBoth(buf, sbuf)
+		if !ok {
+			return
 		}
-		target := p.getVolume()
-		applyGain(buf, gain, target)
-		gain = target
+		target := p.gains()
+		if target.soundStarts != g.soundStarts {
+			// A new Sound starts at its own gain.
+			g.sound = target.sound
+		}
+		applyGain(buf, g.music, target.music)
+		if sound {
+			applyGain(sbuf, g.sound, target.sound)
+			addSaturating(buf, sbuf)
+		}
+		g = target
 		if err := p.enc.Write(buf); err != nil {
 			if !p.closed() {
 				p.log.Error("the audio encoder stopped taking audio", "err", err)
@@ -391,10 +459,91 @@ func (p *Player) fill(buf []byte) bool {
 	}
 }
 
-func (p *Player) getVolume() float64 {
+// fillBoth reads the next frame of the music into buf, silence when it has
+// none, and of the Sound into sbuf, waiting while neither has anything to
+// play. It reports whether sbuf has a frame of the Sound, and false for ok
+// when the Player closes first.
+func (p *Player) fillBoth(buf, sbuf []byte) (sound, ok bool) {
+	for {
+		music := p.fill(buf)
+		sound = p.fillSound(sbuf)
+		if music || sound {
+			if !music {
+				// fill counts the frames it makes; this one is the Sound's.
+				clear(buf)
+				p.mu.Lock()
+				p.mixedFrames++
+				p.mu.Unlock()
+			}
+			return sound, true
+		}
+		select {
+		case <-p.wake:
+		case <-p.done:
+			return false, false
+		}
+	}
+}
+
+// fillSound reads the next frame of the Sound into buf, or makes it
+// silence after a Sound ended. It reports false when no Sound plays.
+func (p *Player) fillSound(buf []byte) bool {
+	for {
+		p.mu.Lock()
+		src := p.sound
+		if src == nil {
+			defer p.mu.Unlock()
+			if p.soundTail == 0 {
+				return false
+			}
+			p.soundTail--
+			clear(buf)
+			return true
+		}
+		p.mu.Unlock()
+
+		n, err := io.ReadFull(src, buf)
+		p.mu.Lock()
+		replaced := p.sound != src
+		ended, tag := false, any(nil)
+		if err != nil && !replaced {
+			ended, tag = true, p.soundTag
+			p.sound, p.soundTag, p.soundTail = nil, nil, flushFrames
+		}
+		p.mu.Unlock()
+		if ended && p.onSoundEnd != nil {
+			go p.onSoundEnd(tag)
+		}
+		if replaced {
+			// PlaySound or StopSound came while reading; this frame is
+			// stale.
+			continue
+		}
+		if err != nil {
+			src.Close()
+			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+				p.log.Warn("a Sound failed while playing", "err", err)
+			}
+			if n == 0 {
+				continue
+			}
+			clear(buf[n:])
+		}
+		return true
+	}
+}
+
+// gains are the music's and the Sound's gains, and how many Sounds had
+// started when they were read.
+type gains struct {
+	music, sound float64
+	soundStarts  int
+}
+
+func (p *Player) gains() gains {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.volume
+	return gains{music: p.volume, sound: p.soundVolume, soundStarts: p.soundStarts}
 }
 
 // read takes the encoder's frames to the pacer.
@@ -453,7 +602,7 @@ func (p *Player) pace() {
 				t.Stop()
 			case <-t.C:
 				p.mu.Lock()
-				if (p.src != nil && !p.paused) || p.tail > 0 {
+				if (p.src != nil && !p.paused) || p.tail > 0 || p.sound != nil || p.soundTail > 0 {
 					// The encoder fell behind while there was audio.
 					p.stats.Stalls++
 				}
@@ -572,6 +721,17 @@ func clampVolume(v float64) float64 {
 		return 0
 	}
 	return min(max(v, 0), 1)
+}
+
+// addSaturating adds the PCM in src to that in dst, sample by sample,
+// clipping at full scale rather than wrapping.
+func addSaturating(dst, src []byte) {
+	for j := 0; j+1 < len(dst); j += 2 {
+		a := int32(int16(uint16(dst[j]) | uint16(dst[j+1])<<8))
+		b := int32(int16(uint16(src[j]) | uint16(src[j+1])<<8))
+		v := int16(min(max(a+b, math.MinInt16), math.MaxInt16))
+		dst[j], dst[j+1] = byte(v), byte(uint16(v)>>8)
+	}
 }
 
 // applyGain scales the PCM in buf, ramping the gain from `from` to `to`
