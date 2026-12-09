@@ -83,6 +83,26 @@ func (m *Manager) Join(ctx context.Context, id int64, clientID string) error {
 	return m.Move(ctx, id, to, "")
 }
 
+// Where returns the IDs of the connected Instances whose channel holds a
+// client with one of those Voice identities, lowest first: "where I am".
+func (m *Manager) Where(uids []string) []int64 {
+	var ids []int64
+	for _, r := range m.allRuns() {
+		s := r.currentSession()
+		if s == nil {
+			continue
+		}
+		here := s.Channel().ID
+		if slices.ContainsFunc(s.Clients(), func(c voice.Client) bool {
+			return c.ChannelID == here && slices.Contains(uids, c.UID)
+		}) {
+			ids = append(ids, r.id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func (m *Manager) behaviour(id int64) Behaviour {
 	m.mu.Lock()
 	defer m.mu.Unlock()
