@@ -40,6 +40,7 @@ Configuration comes from environment variables. You can also set any of them as 
 | `ACOUSTIC_BOT_STREAMING_ENABLED` | none | Forces the streaming links Feature switch (below): `true` or `false`, in any case. |
 | `ACOUSTIC_BOT_DOWNLOADS_ENABLED` | none | Forces the downloading links Feature switch (below): `true` or `false`, in any case. |
 | `ACOUSTIC_BOT_SOUNDBOARD_ENABLED` | none | Forces the soundboard Feature switch (below): `true` or `false`, in any case. |
+| `ACOUSTIC_BOT_COMPANION_APPS_ENABLED` | none | Forces the Companion Apps Feature switch (below): `true` or `false`, in any case. |
 
 ## Feature switches
 
@@ -56,6 +57,7 @@ A switch only allows a feature: one that is on still needs its setup, and the Fe
 | Streaming links | `ACOUSTIC_BOT_STREAMING_ENABLED` | The web UI offers no **Play** for a link, the streams API answers `409` and `!ytstream` and `!qytstream` reply with the reason. A Stream that plays plays to its end; Streams waiting in any Queue are removed, when it is switched off and when the Host starts with it off. Saving the Stream that plays to the Library, Library Tracks and Stations are not affected. The yt-dlp card stays, so it can be set up first. Forced on while yt-dlp doesn't run is a Host problem. |
 | Downloading links | `ACOUSTIC_BOT_DOWNLOADS_ENABLED` | Nobody saves links to the Library with yt-dlp: the web UI hides Play & save, saving the Stream that plays and a Playlist's Refresh, the API answers `409`, and `!yt` and `!qyt` in chat answer why. A download under way finishes its current item and starts no more, saving what it has. Uploads, the SinusBot import, Stations and Tracks already in the Library keep working. Forced on while yt-dlp doesn't run, it is a Host problem fixed on the yt-dlp card. |
 | Soundboard | `ACOUSTIC_BOT_SOUNDBOARD_ENABLED` | The web UI hides the Sounds page and the Sounds API answers `409`. Sounds and their audio are kept for when it is back on, and the SinusBot import still brings SFX Tracks in as Sounds. It needs no setup. |
+| Companion Apps | `ACOUSTIC_BOT_COMPANION_APPS_ENABLED` | The web UI hides **My apps**, personal tokens can't be created, and every API request that carries a token answers `409` with the reason instead of `401`, so apps keep their pairing and try again later. Grants are kept for when it is back on. Signed-in requests from the web UI are not affected. It needs no setup. See [Companion App API](companion-app-api.md). |
 
 ## Email
 

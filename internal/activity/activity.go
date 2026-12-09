@@ -82,6 +82,10 @@ const (
 	// "password reset by email".
 	FeatureTurnedOn  Action = "feature.turned_on"
 	FeatureTurnedOff Action = "feature.turned_off"
+
+	// The Companion App Actions' subject is the app's name.
+	AppAuthorised Action = "app.authorised"
+	AppRevoked    Action = "app.revoked"
 )
 
 // Entry is one thing someone did.

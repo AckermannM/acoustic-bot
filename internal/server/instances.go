@@ -346,7 +346,9 @@ func (a *api) listInstances(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	out := make([]instanceInfo, 0, len(all))
 	for _, in := range all {
-		out = append(out, a.instanceInfo(in, c))
+		if c.mayUse(in.ID) {
+			out = append(out, a.instanceInfo(in, c))
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -33,6 +33,8 @@ var dumpScrub = map[string][]string{
 	// An Egress is kept, its credential isn't: random bytes take the
 	// place of its hash, which is unique and can't be empty.
 	"egresses": {`UPDATE egresses SET credential_hash = randomblob(32)`},
+	// So is a Companion App grant, without its token.
+	"app_grants": {`UPDATE app_grants SET token_hash = randomblob(32)`},
 
 	"tracks":           nil,
 	"folders":          nil,
@@ -48,6 +50,8 @@ var dumpScrub = map[string][]string{
 	"sinusbot_imports": nil,
 	"egress_shares":    nil,
 	"egress_uses":      nil,
+
+	"app_grant_instances": nil,
 }
 
 // Dump writes a copy of the database to path, a file that must not exist
