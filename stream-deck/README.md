@@ -7,12 +7,19 @@ It is a [Companion App](../GLOSSARY.md): it pairs with the Host and acts for you
 ## Keys
 
 - **Play Sound** plays one of the Host's Sounds. Pick the Sound in the key's settings. It plays on the Instance in your TeamSpeak channel ("Where I am") unless you pin the key to an Instance. The key's title is the Sound's name; set its image in the Stream Deck app like any key's.
+- **Stop Sounds** stops the Sound that plays, whoever started it.
+- **Skip** plays what comes next.
+- **Pause/Resume** pauses the music, or resumes it when it is paused. Its image follows the music live: the pause sign while it plays, the play sign while it is paused, whoever paused it.
+- **Volume +** and **Volume −** turn the volume up or down by the key's step (10 % unless you set another), and stop at 0 and 100 %.
+- **Now playing** shows "Artist – Title" of what plays, and follows it live. Pressing it looks again, and says why when it can't (for example "Not in a channel").
+
+Each of them acts on the Instance where you are, or on the one you pin in its settings. The live keys hear of changes over one connection to the Host, shared by every key, which reconnects by itself after a drop. A key that follows "Where I am" also notices within about 15 seconds when you move to another channel.
 
 When a press fails, the key shows the app's alert, a few words in its title for a few seconds ("Not in a channel", "Wait 2 s", "Offline", "Off", "Not allowed", "Pair again"), and the full reason in its settings.
 
 ## Installing
 
-You need an acoustic-bot Host with Companion Apps and the soundboard switched on, and a User there with *authorise my own* and *play a Sound*. To use "Where I am", link your TeamSpeak identity to your User.
+You need an acoustic-bot Host with Companion Apps and the soundboard switched on, and a User there with *authorise my own* and *play a Sound* (and *playback control* for Skip, Pause/Resume and Volume). To use "Where I am", link your TeamSpeak identity to your User.
 
 Get `io.github.ackermannm.acoustic-bot.streamDeckPlugin` from a CI run (the **Stream Deck plugin** job's artifact) or build it (see [Developing](#developing)).
 
@@ -44,7 +51,8 @@ If the Host revokes the token (you revoked it under My apps, or your User was de
 
 - Pairing always shows the link and code to copy, besides asking the app to open the link. The link is opened through the app (`openUrl`), as a plain link in the settings does nothing in OpenDeck.
 - A refusal is always shown in the title and the settings, besides the alert.
-- A key that appears twice, and settings events that echo the plugin's own reads, change nothing.
+- A key that appears twice, and settings events that echo the plugin's own reads, change nothing; in particular they don't open a second connection to the Host.
+- Pause/Resume shows its state through the key's two images, which OpenDeck honours, even with its window closed to the tray.
 - The manifest lists Windows, macOS and Linux; OpenDeck needs the `linux` entry to run the plugin with Node rather than Wine. Elgato's manifest schema knows only Windows and macOS, so `pnpm run build` validates the manifest without that entry and packs it with it.
 
 ## Developing
@@ -59,7 +67,7 @@ pnpm run build             # build into the .sdPlugin folder and pack dist/*.str
 node build.mjs --no-pack   # only build into the .sdPlugin folder
 ```
 
-The code is in `src/`; the tests in `test/` run the plugin against a fake `/api/v1` (`test/fake-host.ts`) and a fake Stream Deck app (`test/fake-stream-deck.ts`). Only `src/elgato.ts` and `src/main.ts` touch Elgato's SDK. The icons are drawn by `assets/draw-icons.sh`.
+The code is in `src/`; the tests in `test/` run the plugin against a fake `/api/v1` and its events WebSocket (`test/fake-host.ts`) and a fake Stream Deck app (`test/fake-stream-deck.ts`). Only `src/elgato.ts` and `src/main.ts` touch Elgato's SDK. The icons are drawn by `assets/draw-icons.sh`.
 
 To try a build in OpenDeck, copy the built `io.github.ackermannm.acoustic-bot.sdPlugin` folder into `~/.config/opendeck/plugins/` and restart OpenDeck. A symlink works too, with Developer mode on in OpenDeck's settings.
 
@@ -71,6 +79,16 @@ Neither app can be driven by CI. Before a release, on **OpenDeck on Linux** and 
 2. Put a Play Sound key on a key, pick a Sound and leave the target at "Where I am". Join a TeamSpeak channel with an Instance and press it: the Sound plays and the key shows the OK mark.
 3. Leave the channel and press it: the alert shows, the title says "Not in a channel" for a few seconds, and the settings show the reason.
 4. Pin the key to an Instance and press it: the Sound plays there.
-5. Revoke the app under My apps and press it: the title says "Pair again" and the settings ask to pair again.
+5. Put one each of Stop Sounds, Skip, Pause/Resume, Volume +, Volume − and Now playing on keys, all at "Where I am", and start music on the Instance in your channel (queue a few Tracks):
+   - Now playing shows "Artist – Title" within a second or two. Skip it from the web UI: the key follows.
+   - Press Pause/Resume: the music pauses and the key shows the play sign. Resume it from the web UI: the key goes back to the pause sign. Press it again: the music pauses.
+   - Press Skip: the next Track plays and Now playing follows.
+   - Press Volume + and Volume −: the web UI's volume moves by 10. Set the step to 25 in one key's settings and press it: it moves by 25. Press Volume + until the volume is 100 and once more: it stays 100.
+   - Play a long Sound and press Stop Sounds: it stops.
+6. Pin each of those keys to another Instance and repeat a press or two: they act there, and Now playing and Pause/Resume show that Instance.
+7. With "Where I am" keys showing, move to a channel with another Instance: within about 15 seconds Now playing and Pause/Resume show that one.
+8. Restart the Host while the keys show: within a minute of it coming back, Now playing and Pause/Resume follow the music again without touching the plugin.
+9. On OpenDeck, close its window to the tray and pause from the web UI: the Pause/Resume key still changes.
+10. Revoke the app under My apps: the settings ask to pair again at once (the Host closes the live connection), and the next press of any key says "Pair again".
 
 Submitting the plugin to Elgato's marketplace or OpenDeck's plugin store is a manual step, outside this repo.

@@ -353,6 +353,17 @@ func (a *api) listInstances(w http.ResponseWriter, r *http.Request, c *caller) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// getWhereIAm answers the Instance "where I am" (see whereIAm) among the
+// ones c may use, as getInstance shows it. The playback routes name their
+// Instance in the path, so an app that controls playback "where I am"
+// (a Stream Deck's Skip key, say) looks it up here first.
+func (a *api) getWhereIAm(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.whereIAm(w, r, c, func(in store.Instance) bool { return c.mayUse(in.ID) })
+	if ok {
+		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+	}
+}
+
 func (a *api) getInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	if in, ok := a.loadInstance(w, r); ok {
 		writeJSON(w, http.StatusOK, a.instanceInfo(in, c))

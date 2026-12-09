@@ -14,12 +14,14 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@elgato/streamdeck": "3.0.7"
+    "@elgato/streamdeck": "3.0.7",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@elgato/cli": "1.10.6",
     "@eslint/js": "^10.0.1",
     "@types/node": "^20.19.43",
+    "@types/ws": "^8.18.2",
     "esbuild": "0.28.2",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
