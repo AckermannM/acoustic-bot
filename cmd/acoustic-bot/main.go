@@ -24,6 +24,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/sinusbot"
@@ -108,10 +109,11 @@ func serve() error {
 	}
 
 	// The chat commands play on the Instances, which pass them their chat,
-	// and the Instances open Streams with links: both are set before any
-	// Instance connects.
+	// and the Instances open Streams with links and wait for playlist
+	// saves: all are set before any Instance connects.
 	var commands *chat.Router
 	var links *streams.Streamer
+	var jobs *linkjobs.Jobs
 	streamCache, err := streams.OpenCache(filepath.Join(cfg.DataDir, "stream-cache"))
 	if err != nil {
 		return err
@@ -125,8 +127,17 @@ func serve() error {
 		Chat: func(ctx context.Context, id int64, m voice.Message) string {
 			return commands.Handle(ctx, id, m)
 		},
-		OpenStream: func(t instance.Track, from time.Duration) (io.ReadCloser, error) { return links.Open(t, from) },
-		Upcoming:   func(t instance.Track) { links.Upcoming(t) },
+		OpenStream: func(ctx context.Context, t instance.Track, from time.Duration) (io.ReadCloser, error) {
+			return links.Open(ctx, t, from)
+		},
+		// A Stream is fetched ahead, a pending item saved ahead.
+		Upcoming: func(t instance.Track) {
+			links.Upcoming(t)
+			jobs.Upcoming(t)
+		},
+		AwaitPending: func(ctx context.Context, t instance.Track) (instance.Track, error) {
+			return jobs.AwaitPending(ctx, t)
+		},
 		// An Instance that gave up, after a ban for example, stays
 		// disconnected after a restart too.
 		OnGiveUp: func(id int64, _ error) {
@@ -185,7 +196,8 @@ func serve() error {
 			l, err := db.StreamCacheLimits(ctx)
 			return streams.Limits{MaxAge: time.Duration(l.MaxAgeDays) * 24 * time.Hour, MaxBytes: int64(l.MaxGB * 1e9)}, err
 		},
-		Log: log,
+		PlaylistMax: db.LinkPlaylistMax,
+		Log:         log,
 	})
 	go links.PruneEvery(ctx, time.Hour)
 	// Links are saved to the Library through the requester's Egress too;
@@ -207,6 +219,8 @@ func serve() error {
 		Features: switches.On,
 		Log:      log,
 	})
+	// Every link request, from chat or the web, runs as a Link job.
+	jobs = linkjobs.New(linkjobs.Options{Streams: links, Saves: saver, Queue: instances, Playable: library.Playable, Log: log})
 	commands = chat.New(chat.Options{
 		Store:     db,
 		SourceURL: cfg.SourceURL,
@@ -214,8 +228,7 @@ func serve() error {
 		Log:       log,
 		Player:    instances,
 		TrackPath: blobs.Path,
-		Links:     links,
-		Downloads: saver,
+		Jobs:      jobs,
 		Features:  switches.On,
 		Forced:    cfg.Features,
 		Later: func(ctx context.Context, id int64, m voice.Message, text string) {
@@ -242,7 +255,7 @@ func serve() error {
 			Egresses:    egresses,
 			Routes:      router.Routes(),
 			EgressCheck: egress.Check,
-			Links:       links,
+			Jobs:        jobs,
 			Downloads:   saver,
 			Cookies:     cookies,
 			UI:          web.UI(),

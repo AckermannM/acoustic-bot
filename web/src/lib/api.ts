@@ -1,4 +1,5 @@
 // The web UI's only way to the Host: everything goes through /api/v1.
+import type { Buffering } from "./buffering";
 import type { FeatureKey, Features } from "./features";
 import type { Card } from "./problems";
 import { retryAfterSeconds } from "./retry-after";
@@ -159,6 +160,8 @@ export type Instance = {
     error?: string;
     /** The Track it plays, paused while it reconnects. */
     playing: PlayingTrack | null;
+    /** Why playing has no audio yet, or null once it has. */
+    buffering: Buffering | null;
     /** What plays next, in order. */
     queue: QueueItem[];
     /**
@@ -204,9 +207,17 @@ export type PlaylistStatus = {
 
 /**
  * A Track, a Station (live, by its Station ID) or a Stream (from a link, not in the
- * Library: its id is 0), as an Instance plays it.
+ * Library: its id is 0), as an Instance plays it. A pending item, one of a playlist save's
+ * items not saved yet, has pending: the save's Link job ID, and id 0.
  */
-export type PlayingTrack = { id: number; title: string; artist: string; station: boolean; stream: boolean };
+export type PlayingTrack = {
+  id: number;
+  title: string;
+  artist: string;
+  station: boolean;
+  stream: boolean;
+  pending?: number;
+};
 
 /** One item in an Instance's Queue. */
 export type QueueItem = {
@@ -307,11 +318,90 @@ export const enqueueStation = (id: number, stationId: number, front = false) =>
   call<Instance>("POST", `/instances/${id}/queue${front ? "/front" : ""}`, { stationId });
 
 /**
- * Plays a link (YouTube, SoundCloud, …) as a Stream now, or adds it to the end of the Queue; a
- * playlist link's items follow the first. Answers once the first can play, which may take a while.
+ * Plays a link (YouTube, SoundCloud, …) as a Stream now, or adds it to the end of the Queue.
+ * Answers once it can play, which may take a while. A playlist link it doesn't queue: it answers
+ * with an offer, for confirmStream.
  */
 export const streamLink = (id: number, url: string, queue = false) =>
-  call<Instance>("POST", `/instances/${id}/streams`, { url, queue });
+  call<(Instance & InPlaylist) | Offered>("POST", `/instances/${id}/streams`, { url, queue });
+
+/**
+ * Confirms a playlist streamLink offered: its first item plays now and the others next, or all are
+ * added to the end of the Queue. Answers once the first can play.
+ */
+export const confirmStream = (id: number, job: number, queue = false) =>
+  call<Instance & InPlaylist>("POST", `/instances/${id}/streams/${job}/confirm`, { queue });
+
+/** A playlist a link request read and offers, queueing nothing until it is confirmed. */
+export type Offer = {
+  /** The ID of the Link job that waits for the confirmation. */
+  job: number;
+  kind: LinkJob["kind"];
+  link: string;
+  /** The playlist's name and item count, and how many of them would be queued (the Host's cap). */
+  playlist: string;
+  items: number;
+  count: number;
+};
+
+/** A link request's answer when its link is a playlist. */
+export type Offered = { offer: Offer };
+
+/** Whether a link request's answer is an offer. */
+export const isOffer = (answer: object): answer is Offered => "offer" in answer;
+
+/**
+ * For a link that named a video and the playlist it was opened from: only the video plays or is
+ * saved, and playlistLink is the playlist's own link, which queues all of it. Absent otherwise.
+ */
+export type InPlaylist = { playlistLink?: string };
+
+/** A Link job's phases: those it runs in, then one it ends in. */
+export type LinkJobPhase =
+  | "starting"
+  | "waiting-for-egress"
+  | "reading"
+  | "fetching"
+  | "offered"
+  | "saving"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+/** One state of a Link job: one link request in progress, as the live events tell its owner. */
+export type LinkJob = {
+  id: number;
+  kind: "stream" | "save";
+  link: string;
+  phase: LinkJobPhase;
+  /** The Egress waited for, and for at most how long (waiting-for-egress). */
+  egress?: string;
+  waitSeconds?: number;
+  /** A playlist's name and item count, once read; how many of them it would queue (offered). */
+  playlist?: string;
+  items?: number;
+  count?: number;
+  /** The title of the item fetched (fetching). */
+  item?: string;
+  /** How many of a playlist save's items are saved, of how many (saving). */
+  saved?: number;
+  total?: number;
+  /**
+   * How many of a playlist save's items couldn't be downloaded, and how many weren't saved as
+   * downloading links was switched off; reason is why it was, whenever that stopped the save.
+   */
+  failed?: number;
+  stopped?: number;
+  reason?: string;
+  /** Why a failed job failed. */
+  error?: string;
+};
+
+/**
+ * Cancels a running Link job: yt-dlp stops and its Egress is released. The request that waits for
+ * it fails with the code "link-job-cancelled".
+ */
+export const cancelLinkJob = (id: number) => call<void>("POST", `/link-jobs/${id}/cancel`);
 
 /** What Play & save saved, and the Instance after it played. */
 export type Saved = {
@@ -325,15 +415,24 @@ export type Saved = {
   /** The Library Playlist a playlist link became, or null for one video. */
   playlist: Playlist | null;
   tracks: Track[];
-};
+} & InPlaylist;
 
 /**
- * Play & save: downloads a link (or a playlist's items) into the Library, then plays it now or adds
- * it to the end of the Queue. A link already in the Library isn't downloaded again. Answers once
- * everything is saved, which may take a long while for a playlist.
+ * Play & save: downloads a link into the Library, then plays it now or adds it to the end of the
+ * Queue. A link already in the Library isn't downloaded again. A new playlist link it doesn't
+ * save: it answers with an offer, for confirmSave.
  */
 export const downloadLink = (id: number, url: string, queue = false) =>
-  call<Saved>("POST", `/instances/${id}/downloads`, { url, queue });
+  call<Saved | Offered>("POST", `/instances/${id}/downloads`, { url, queue });
+
+/**
+ * Confirms a playlist downloadLink offered, and answers at once: the save runs in the background.
+ * Its items go into the Queue as pending items, the first played now and the others next, or all
+ * at the end of the Queue, and become their Tracks as they are saved, into the Library and its
+ * Playlist. Its "linkJob" events say how far it got.
+ */
+export const confirmSave = (id: number, job: number, queue = false) =>
+  call<{ job: LinkJob }>("POST", `/instances/${id}/downloads/${job}/confirm`, { queue });
 
 /** Saves the Stream the Instance plays now to the Library, from the Stream cache. */
 export const saveNowPlaying = (id: number) =>
@@ -383,7 +482,9 @@ export type LiveEvent =
    * A Sound was added, edited or deleted. It carries no Sounds: whoever
    * shows them fetches them again. Only Users who may list Sounds get it.
    */
-  | { type: "sounds" };
+  | { type: "sounds" }
+  /** A Link job the User started entered a phase. Only that User gets it. */
+  | { type: "linkJob"; job: LinkJob };
 
 /**
  * Listens to the Host's live events over the /api/v1/events WebSocket,

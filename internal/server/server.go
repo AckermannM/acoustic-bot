@@ -18,6 +18,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress/wire"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -207,11 +208,12 @@ type Options struct {
 	// through proxyURL, and says what it found; egress.Check in
 	// production.
 	EgressCheck func(ctx context.Context, proxyURL string) (string, error)
-	// Links turns links into Streams for the web UI's Play; nil means the
-	// Host plays no links.
-	Links Links
-	// Downloads saves links to the Library for the web UI's Play & save,
-	// save to Library and refresh; nil means the Host saves no links.
+	// Jobs runs the web UI's link requests as Link jobs: Play and Queue
+	// if it streams, Play & save if it saves. nil means the Host plays and
+	// saves no links.
+	Jobs *linkjobs.Jobs
+	// Downloads saves Streams to the Library and refreshes Playlists;
+	// nil means the Host saves no links.
 	Downloads Downloads
 	// Cookies keeps the YouTube cookies Owners may give yt-dlp; nil means
 	// the Host keeps none.
@@ -361,8 +363,15 @@ func (a *api) routes() []route {
 		// Playing a link starts playback, which needs control; going
 		// through an Egress needs Stream from links.
 		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl).when(feature.Streaming), a.streamLink},
+		// Confirming a playlist a link request offered plays it the same
+		// way; only whoever started the job may, which the handler checks.
+		{"POST /api/v1/instances/{id}/streams/{job}/confirm", onInstanceAll(access.StreamFromLinks, access.PlaybackControl).when(feature.Streaming), a.confirmStream},
 		// Play & save starts playback too.
 		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.downloadLink},
+		{"POST /api/v1/instances/{id}/downloads/{job}/confirm", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.confirmSave},
+		// Cancelling needs nothing more than having started the job, or
+		// being an Owner, which the handler checks.
+		{"POST /api/v1/link-jobs/{id}/cancel", signedIn, a.cancelLinkJob},
 		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary).when(feature.Downloads), a.saveNowPlaying},
 		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
@@ -584,6 +593,12 @@ const (
 	codeFeatureOff refusalCode = "feature-off"
 	// codeSoundCooldown: the User's cooldown between Sounds applies.
 	codeSoundCooldown refusalCode = "sound-cooldown"
+	// codeLinkJobCancelled: the request's Link job was cancelled while
+	// it waited. Companion Apps never get it: they can't play links.
+	codeLinkJobCancelled refusalCode = "link-job-cancelled"
+	// codeAlreadySaving: another playlist save of the User's runs; the
+	// answer names it. The offer waits on, to be confirmed later.
+	codeAlreadySaving refusalCode = "already-saving"
 )
 
 // writeRefusal answers status with the sentence msg and the code.

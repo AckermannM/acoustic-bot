@@ -81,6 +81,27 @@ func queueItems(c *caller, tracks []instance.Track) []instance.QueueItem {
 	return items
 }
 
+// playOn plays tracks for the caller on the Instance id: the first now
+// and the others next, or all at the end of the Queue if queue.
+func (a *api) playOn(id int64, c *caller, tracks []instance.Track, queue bool) error {
+	if len(tracks) == 0 {
+		return nil
+	}
+	items := queueItems(c, tracks)
+	if queue {
+		_, err := a.o.Instances.EnqueueAll(id, items, false)
+		return err
+	}
+	if err := a.o.Instances.Play(id, tracks[0]); err != nil {
+		return err
+	}
+	if len(items) > 1 {
+		_, err := a.o.Instances.EnqueueAll(id, items[1:], true)
+		return err
+	}
+	return nil
+}
+
 // adder is the caller as the adder of a Queue item.
 func (c *caller) adder() instance.Adder {
 	return instance.Adder{AddedBy: c.user.ID, By: c.user.Username}

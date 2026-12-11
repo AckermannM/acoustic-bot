@@ -14,6 +14,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
@@ -23,15 +24,27 @@ import (
 // links went off before it started, "https://x/stopped" saves one Track
 // and stops before two more as if it went off meanwhile,
 // "https://x/nothing" saves none as its one item tried failed before it
-// went off, and any other
-// link becomes a Track named after it. Saving a Stream makes a Track from it; a refresh adds
-// one Track named "fresh".
+// went off, "https://x/list" is the playlist "The List" of two items,
+// offered before it is saved, and any other link becomes a Track named
+// after it. Saving a Stream makes a Track from it; a refresh adds one
+// Track named "fresh".
 type saver struct {
 	db *store.Store
 	mu sync.Mutex
 	// asked are "download|save|refresh <link or ID> for <user>".
 	asked []string
+	// hold, if set, lets each playlist item be saved; waiting hears
+	// of each item that waits for it.
+	hold    chan struct{}
+	waiting chan int
 }
+
+// lateQueue is the Instances, once the Host started them.
+type lateQueue struct{ m *instance.Manager }
+
+func (q *lateQueue) Saved(job int64, link string, t instance.Track) { q.m.Saved(job, link, t) }
+func (q *lateQueue) Unpend(job int64, link string)                  { q.m.Unpend(job, link) }
+func (q *lateQueue) ForgetPending(job int64, keep string)           { q.m.ForgetPending(job, keep) }
 
 const saverBlob = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
@@ -47,25 +60,61 @@ func (s *saver) got() []string {
 	return append([]string(nil), s.asked...)
 }
 
-func (s *saver) Download(ctx context.Context, link string, user int64, _ access.Set) (downloads.Result, error) {
+func (s *saver) Look(ctx context.Context, link string, user int64, _ access.Set) (downloads.Result, *downloads.Listing, error) {
 	s.ask(fmt.Sprintf("download %s for %d", link, user))
 	switch link {
 	case "https://x/none":
-		return downloads.Result{}, egress.ErrNoEgress
+		return downloads.Result{}, nil, egress.ErrNoEgress
 	case "https://x/off":
-		return downloads.Result{}, downloads.ErrOff
+		return downloads.Result{}, nil, downloads.ErrOff
 	case "https://x/nothing":
-		return downloads.Result{Failed: 1, Stopped: 2}, nil
+		return downloads.Result{Failed: 1, Stopped: 2}, nil, nil
+	case "https://x/list":
+		l := &downloads.Listing{Name: "The List", Items: 2, Count: 2}
+		for i := range 2 {
+			l.Entries = append(l.Entries, downloads.Entry{Link: fmt.Sprintf("https://x/list/%d", i), Title: fmt.Sprintf("Item %d", i)})
+		}
+		return downloads.Result{}, l, nil
 	}
 	t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: strings.TrimPrefix(link, "https://x/"), SourceURL: link}, user, time.Now())
 	if err != nil {
-		return downloads.Result{}, err
+		return downloads.Result{}, nil, err
 	}
-	res := downloads.Result{Tracks: []store.Track{t}, Added: 1}
+	res := downloads.Result{Tracks: []store.Track{t}, Added: 1, List: listOf(link)}
 	if link == "https://x/stopped" {
 		res.Stopped = 2
 	}
-	return res, nil
+	return res, nil, nil
+}
+
+func (s *saver) BeginPlaylist(ctx context.Context, l *downloads.Listing, user int64) (*downloads.PlaylistSave, error) {
+	s.ask(fmt.Sprintf("save playlist %s for %d", l.Name, user))
+	p, err := s.db.CreateLinkPlaylist(ctx, l.Name, "https://x/list", nil, user, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return &downloads.PlaylistSave{Playlist: p}, nil
+}
+
+// SaveItem saves the list's i-th item, once the test lets it if hold is
+// set.
+func (s *saver) SaveItem(ctx context.Context, ps *downloads.PlaylistSave, i int) (store.Track, bool, error) {
+	if s.hold != nil {
+		if s.waiting != nil {
+			s.waiting <- i
+		}
+		select {
+		case <-s.hold:
+		case <-ctx.Done():
+			return store.Track{}, false, ctx.Err()
+		}
+	}
+	link := fmt.Sprintf("https://x/list/%d", i)
+	t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: fmt.Sprintf("Item %d", i), SourceURL: link}, ps.Playlist.CreatedBy, time.Now())
+	if err != nil {
+		return store.Track{}, false, err
+	}
+	return t, true, s.db.AppendToPlaylist(ctx, ps.Playlist.ID, []int64{t.ID})
 }
 
 func (s *saver) SaveStream(ctx context.Context, t instance.Track, user int64) (store.Track, bool, error) {
@@ -96,9 +145,12 @@ func newSaveHost(t *testing.T) (*host, *saver, string) {
 	db := openStore(t)
 	s := &saver{db: db}
 	o := options(t, db)
-	o.Links = &links{}
+	q := &lateQueue{}
+	o.Jobs = linkjobs.New(linkjobs.Options{Streams: &links{}, Saves: s, Queue: q,
+		Playable: instance.Library{Store: db, TrackPath: o.Blobs.Path}.Playable})
 	o.Downloads = s
 	h := startHost(t, db, newPlatform(), o, nil)
+	q.m = h.m
 	if res := h.owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("setup: status = %d", res.Code)
 	}
@@ -229,12 +281,12 @@ func TestAPlaylistFromALinkIsRefreshedByHand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := h.db.CreateLinkPlaylist(ctx, "The Mix", "https://x/mix", nil, owner.ID, time.Now())
+	p, err := h.db.CreateLinkPlaylist(ctx, "Road trip", "https://x/playlist", nil, owner.ID, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	res := h.owner.do(http.MethodGet, fmt.Sprintf("/api/v1/playlists/%d", p.ID), "")
-	if !strings.Contains(res.Body.String(), `"sourceUrl":"https://x/mix"`) {
+	if !strings.Contains(res.Body.String(), `"sourceUrl":"https://x/playlist"`) {
 		t.Errorf("Playlist = %s, want its source URL", res.Body)
 	}
 	res = h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/playlists/%d/refresh", p.ID), "")
@@ -355,7 +407,7 @@ func TestWithDownloadingLinksOffNobodySavesALinkOwnersIncluded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := h.db.CreateLinkPlaylist(ctx, "The Mix", "https://x/mix", nil, owner.ID, time.Now())
+	p, err := h.db.CreateLinkPlaylist(ctx, "Road trip", "https://x/playlist", nil, owner.ID, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
