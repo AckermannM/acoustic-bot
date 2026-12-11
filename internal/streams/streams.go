@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/audio"
@@ -73,6 +74,47 @@ type fetch struct {
 	err     error
 	waiters int
 	stop    context.CancelFunc
+
+	// told is what the download told last, and listeners are the
+	// waiters' listeners (package progress), so that each waiter hears
+	// why it waits, whoever started the download.
+	tmu       sync.Mutex
+	told      *progress.Report
+	listeners map[*listener]struct{}
+}
+
+// listener is one waiter's listener on a fetch.
+type listener struct{ ctx context.Context }
+
+// tell passes r on to every waiter and keeps it for those who come later.
+// It is a progress listener, so it doesn't block.
+func (f *fetch) tell(r progress.Report) {
+	f.tmu.Lock()
+	defer f.tmu.Unlock()
+	f.told = &r
+	for l := range f.listeners {
+		progress.Tell(l.ctx, r)
+	}
+}
+
+// listen passes what f tells on to ctx's listener, starting with what it
+// told last, until the returned func is called.
+func (f *fetch) listen(ctx context.Context) (stop func()) {
+	l := &listener{ctx: ctx}
+	f.tmu.Lock()
+	defer f.tmu.Unlock()
+	if f.told != nil {
+		progress.Tell(ctx, *f.told)
+	}
+	if f.listeners == nil {
+		f.listeners = map[*listener]struct{}{}
+	}
+	f.listeners[l] = struct{}{}
+	return func() {
+		f.tmu.Lock()
+		defer f.tmu.Unlock()
+		delete(f.listeners, l)
+	}
 }
 
 // New returns a Streamer.
@@ -217,6 +259,7 @@ func (s *Streamer) fetch(ctx context.Context, t instance.Track, rt egress.Exit) 
 	}
 	f.waiters++
 	s.mu.Unlock()
+	defer f.listen(ctx)()
 	select {
 	case <-f.done:
 		return f.path, f.err
@@ -246,9 +289,19 @@ func (s *Streamer) download(ctx context.Context, f *fetch, t instance.Track, rt 
 		close(f.done)
 	}()
 	if rt == nil {
-		rt, f.err = s.o.Router.Route(ctx, egress.Job{User: t.Requester, URL: t.URL})
+		// Its waiters hear when the Route waits for an Egress, and that
+		// the fetch goes on once it is online.
+		var waited atomic.Bool
+		rctx := progress.With(ctx, func(r progress.Report) {
+			waited.Store(true)
+			f.tell(r)
+		})
+		rt, f.err = s.o.Router.Route(rctx, egress.Job{User: t.Requester, URL: t.URL})
 		if f.err != nil {
 			return
+		}
+		if waited.Load() {
+			f.tell(progress.Report{Phase: progress.Fetching, Item: t.Title})
 		}
 	}
 	f.path, f.err = s.o.Cache.Put(t.URL, func(tmp string) error {
@@ -299,10 +352,15 @@ func (s *Streamer) PruneEvery(ctx context.Context, d time.Duration) {
 // Open starts decoding t's audio from the position from on, for
 // instance.Options.OpenStream. It returns at once: fetching the audio, or
 // for live audio routing it and starting yt-dlp, waits for the first
-// read.
-func (s *Streamer) Open(t instance.Track, from time.Duration) (io.ReadCloser, error) {
-	ctx, cancel := context.WithCancel(context.Background())
+// read. Meanwhile it tells ctx's listener (package progress) why the
+// audio isn't there yet: Fetching, or WaitingForEgress with the Egress's
+// name. Audio already in the cache is there at once: nothing is told.
+func (s *Streamer) Open(ctx context.Context, t instance.Track, from time.Duration) (io.ReadCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	return &lazy{cancel: cancel, open: func() (io.ReadCloser, error) {
+		if _, ok := s.Cached(t.URL); !ok || t.Live {
+			progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: t.Title})
+		}
 		if t.Live {
 			return s.openLive(ctx, t)
 		}

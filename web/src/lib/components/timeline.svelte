@@ -14,7 +14,10 @@
     onseek,
   }: { status: Instance["status"]; onseek?: (positionMs: number) => Promise<unknown> } = $props();
 
-  const moving = $derived(status.playing !== null && status.state === "connected" && !status.paused);
+  // While what plays buffers, it has no audio yet: the position holds.
+  const moving = $derived(
+    status.playing !== null && status.state === "connected" && !status.paused && !status.buffering,
+  );
   // When playback was at the reported position. It may be a moment ahead,
   // when the audio of a new Track is about to start; until then it holds.
   const measured = $derived(Date.parse(status.positionAt) || Date.now());

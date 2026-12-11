@@ -1,4 +1,5 @@
 // The web UI's only way to the Host: everything goes through /api/v1.
+import type { Buffering } from "./buffering";
 import type { FeatureKey, Features } from "./features";
 import type { Card } from "./problems";
 import { retryAfterSeconds } from "./retry-after";
@@ -159,6 +160,8 @@ export type Instance = {
     error?: string;
     /** The Track it plays, paused while it reconnects. */
     playing: PlayingTrack | null;
+    /** Why playing has no audio yet, or null once it has. */
+    buffering: Buffering | null;
     /** What plays next, in order. */
     queue: QueueItem[];
     /**

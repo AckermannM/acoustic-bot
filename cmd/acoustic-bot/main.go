@@ -126,8 +126,10 @@ func serve() error {
 		Chat: func(ctx context.Context, id int64, m voice.Message) string {
 			return commands.Handle(ctx, id, m)
 		},
-		OpenStream: func(t instance.Track, from time.Duration) (io.ReadCloser, error) { return links.Open(t, from) },
-		Upcoming:   func(t instance.Track) { links.Upcoming(t) },
+		OpenStream: func(ctx context.Context, t instance.Track, from time.Duration) (io.ReadCloser, error) {
+			return links.Open(ctx, t, from)
+		},
+		Upcoming: func(t instance.Track) { links.Upcoming(t) },
 		// An Instance that gave up, after a ban for example, stays
 		// disconnected after a restart too.
 		OnGiveUp: func(id int64, _ error) {

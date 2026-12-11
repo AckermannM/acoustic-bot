@@ -9,6 +9,10 @@ All notable changes to acoustic-bot: the Host, the Egress and the Stream Deck pl
 - **Link commands in chat say why they are slow.** `!ytstream`, `!qytstream`, `!yt` and `!qyt` stay silent when they answer within 5 seconds. After that, instead of "Fetching ‹link› …", they post one message the first time they wait for one of the sender's Egresses to come online (naming it), read a playlist (with its name and item count) or fetch an item, and then the answer as before.
 - **Cancelling a link stops its download.** When a Stream link is no longer waited for (such as a closed Queue page), yt-dlp stops and the Egress is released, unless the Stream is also about to play.
 
+### Fixed
+
+- **A Stream whose audio isn't fetched yet shows as buffering, not as playing silence.** The player bar shows a spinner with "Fetching ‹Title› …" or "Waiting for Egress ‹Name› …", and the position holds still until the audio starts. When an Instance shows now playing in its description, the description says the same meanwhile; nothing is posted to chat. In `/api/v1`, an Instance's `status` gains `buffering` (`null`, or `{reason, egress}` with reason `fetching`, `downloading` or `waiting-for-egress`).
+
 ## [0.1.0-beta.1] - 2026-12-09
 
 The first beta: Phase 1 (Core) and Phase 2 (Soundboard) of the [v1 PRD](https://github.com/AckermannM/acoustic-bot/blob/main/docs/prd/v1.md). It replaces our SinusBot.

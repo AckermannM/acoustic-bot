@@ -1,6 +1,7 @@
 package instance_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"slices"
@@ -24,7 +25,7 @@ type links struct {
 	upcoming []string
 }
 
-func (l *links) open(t instance.Track, from time.Duration) (io.ReadCloser, error) {
+func (l *links) open(_ context.Context, t instance.Track, from time.Duration) (io.ReadCloser, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.opened = append(l.opened, t.URL)
