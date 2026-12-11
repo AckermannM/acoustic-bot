@@ -130,7 +130,11 @@ func serve() error {
 		OpenStream: func(ctx context.Context, t instance.Track, from time.Duration) (io.ReadCloser, error) {
 			return links.Open(ctx, t, from)
 		},
-		Upcoming: func(t instance.Track) { links.Upcoming(t) },
+		// A Stream is fetched ahead, a pending item saved ahead.
+		Upcoming: func(t instance.Track) {
+			links.Upcoming(t)
+			jobs.Upcoming(t)
+		},
 		AwaitPending: func(ctx context.Context, t instance.Track) (instance.Track, error) {
 			return jobs.AwaitPending(ctx, t)
 		},

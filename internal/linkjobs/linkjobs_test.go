@@ -80,6 +80,8 @@ type tube struct {
 	started chan string
 	stopped []string
 	reads   int
+	// order is every link downloaded, in the order each started.
+	order []string
 }
 
 func (y *tube) Info(_ context.Context, link, _ string) (ytdlp.Info, error) {
@@ -96,6 +98,7 @@ func (y *tube) Info(_ context.Context, link, _ string) (ytdlp.Info, error) {
 func (y *tube) Download(ctx context.Context, link, _, dst string) error {
 	y.mu.Lock()
 	gate, broken := y.gates[link], y.broken[link]
+	y.order = append(y.order, link)
 	y.mu.Unlock()
 	if gate != nil {
 		if y.started != nil {
@@ -130,6 +133,17 @@ func (y *tube) read() int {
 	y.mu.Lock()
 	defer y.mu.Unlock()
 	return y.reads
+}
+
+// downloaded is the letter of each link downloaded, in order.
+func (y *tube) downloaded() string {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	var s string
+	for _, l := range y.order {
+		s += l[len(l)-1:]
+	}
+	return s
 }
 
 func (y *tube) wasStopped() []string {

@@ -596,6 +596,9 @@ const (
 	// codeLinkJobCancelled: the request's Link job was cancelled while
 	// it waited. Companion Apps never get it: they can't play links.
 	codeLinkJobCancelled refusalCode = "link-job-cancelled"
+	// codeAlreadySaving: another playlist save of the User's runs; the
+	// answer names it. The offer waits on, to be confirmed later.
+	codeAlreadySaving refusalCode = "already-saving"
 )
 
 // writeRefusal answers status with the sentence msg and the code.

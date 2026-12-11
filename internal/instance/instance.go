@@ -166,9 +166,10 @@ type Options struct {
 	// progress) why the audio isn't there yet, Fetching or
 	// WaitingForEgress, and the Instance shows the Stream as buffering.
 	OpenStream func(ctx context.Context, t Track, from time.Duration) (io.ReadCloser, error)
-	// Upcoming, if set, is told each Stream that comes up next in an
-	// Instance's Queue, so that its audio can be fetched ahead. It must
-	// return at once.
+	// Upcoming, if set, is told each Stream or pending item that comes
+	// up next in an Instance's Queue, as it is queued, the Queue is
+	// reordered or what was before it leaves, so that its audio can be
+	// fetched or saved ahead. It must return at once.
 	Upcoming func(t Track)
 	// AwaitPending waits until the pending item t (Track.Pending) is
 	// saved, and returns the Library Track it became; nil means the
@@ -880,6 +881,7 @@ func (r *run) forget(gone func(Track) bool) bool {
 	n := len(r.queue) + len(r.history)
 	r.queue = slices.DeleteFunc(slices.Clone(r.queue), func(it QueueItem) bool { return gone(it.Track) })
 	r.history = slices.DeleteFunc(slices.Clone(r.history), func(p playing) bool { return gone(p.Track) })
+	r.upcomingLocked()
 	if r.player != nil {
 		r.player.Retag(func(tag any) any {
 			p, ok := tag.(playing)
@@ -1187,7 +1189,7 @@ type run struct {
 }
 
 // upcomingLocked tells Options.Upcoming about the first Queue item, if it
-// is a Stream not told about yet. r.mu is held.
+// is a Stream or pending item not told about yet. r.mu is held.
 func (r *run) upcomingLocked() {
 	f := r.m.o.Upcoming
 	if f == nil || len(r.queue) == 0 || r.queue[0].ID == r.upcoming {
@@ -1195,7 +1197,7 @@ func (r *run) upcomingLocked() {
 	}
 	it := r.queue[0]
 	r.upcoming = it.ID
-	if it.Track.Stream {
+	if it.Track.Stream || it.Track.Pending != 0 {
 		f(it.Track)
 	}
 }

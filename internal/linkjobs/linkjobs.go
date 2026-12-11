@@ -266,7 +266,8 @@ func (j *Jobs) Cancel(id, by int64, owner bool) error {
 // Confirm carries on the offered job of that ID and kind for the User by,
 // whose it must be, on ctx: from the playlist it read, within Hold, or
 // else after reading its link again. A save's place, if not nil, queues
-// its pending items. It runs until it ends, ctx ends or it is cancelled;
+// its pending items. A save is refused with a SavingError while another
+// playlist save of by's runs; its offer waits on. It runs until it ends, ctx ends or it is cancelled;
 // its Wait gives its outcome.
 func (j *Jobs) Confirm(ctx context.Context, id, by int64, kind Kind, place Place) (*Job, error) {
 	j.forgetOld()
@@ -283,6 +284,14 @@ func (j *Jobs) Confirm(ctx context.Context, id, by int64, kind Kind, place Place
 	if o.job.owner != by {
 		j.mu.Unlock()
 		return nil, ErrNotYourOffer
+	}
+	if kind == Save {
+		// Refused, the offer waits on, to be confirmed once the other
+		// save ended or was cancelled.
+		if err := j.savingLocked(by); err != nil {
+			j.mu.Unlock()
+			return nil, err
+		}
 	}
 	delete(j.offers, id)
 	j.jobs[id] = o.job

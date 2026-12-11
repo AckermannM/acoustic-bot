@@ -118,3 +118,26 @@ func TestSwitchingDownloadingOffDropsASavesPendingItemsAndSaysWhy(t *testing.T) 
 		t.Errorf("Queue = %+v, want Item 0's Track", q)
 	}
 }
+
+func TestASecondPlaylistSaveByTheSameUserIsRefusedNamingTheOneThatRuns(t *testing.T) {
+	h, s, base := newSaveHost(t)
+	s.hold = make(chan struct{})
+	first := h.offer(h.owner, base, "/downloads", "https://x/list").Offer
+	if res := h.owner.do(http.MethodPost, fmt.Sprintf("%s/downloads/%d/confirm", base, first.Job), `{}`); res.Code != http.StatusAccepted {
+		t.Fatalf("confirm: status = %d, body %s", res.Code, res.Body)
+	}
+	defer h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/link-jobs/%d/cancel", first.Job), "")
+
+	second := h.offer(h.owner, base, "/downloads", "https://x/list").Offer
+	res := h.owner.do(http.MethodPost, fmt.Sprintf("%s/downloads/%d/confirm", base, second.Job), `{"queue":true}`)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("second confirm: status = %d, body %s; want 409", res.Code, res.Body)
+	}
+	body := decodeAs[struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}](t, res)
+	if want := "You're already saving The List (0 of 2); cancel it or wait."; body.Error != want || body.Code != "already-saving" {
+		t.Errorf("refusal = %+v, want %q, already-saving", body, want)
+	}
+}

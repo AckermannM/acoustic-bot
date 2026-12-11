@@ -111,6 +111,21 @@ func TestTheStreamThatPlaysNextIsAnnouncedAhead(t *testing.T) {
 	})
 }
 
+func TestTheStreamBehindAnItemThatLeftTheQueueIsFetchedAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, l := newLinkManager(t)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(stream("https://youtu.be/a", "A"), 0), false)
+		mustEnqueue(t, m, 7, item(tr(1, "Song"), 0), false)
+		mustEnqueue(t, m, 7, item(stream("https://youtu.be/b", "B"), 0), false)
+		m.ForgetTrack(1)
+		if _, _, up := l.got(); !slices.Equal(up, []string{"https://youtu.be/b"}) {
+			t.Errorf("upcoming = %v, want B once it is next", up)
+		}
+	})
+}
+
 func TestAStreamIsNeverForgottenAsATrack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, _ := newLinkManager(t)

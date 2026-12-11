@@ -15,6 +15,8 @@ package linkjobs
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,8 +34,46 @@ var (
 	errNotSaved = errors.New("the playlist save stopped before this item")
 )
 
+// SavingError refuses a playlist save to a User whose other playlist save
+// runs. Its text is fit to show them.
+type SavingError struct {
+	// Job is the save that runs, and Playlist its name; Done of Total
+	// items are saved or failed so far.
+	Job         int64
+	Playlist    string
+	Done, Total int
+}
+
+func (e *SavingError) Error() string {
+	return fmt.Sprintf("you're already saving %s (%d of %d); cancel it or wait", e.Playlist, e.Done, e.Total)
+}
+
+// savingLocked returns why user may not start a playlist save now: their other
+// save that runs; nil if none does. j.mu must be held.
+func (j *Jobs) savingLocked(user int64) error {
+	for id, s := range j.saves {
+		if s.owner != user || !s.running() {
+			continue
+		}
+		st := s.job.State()
+		total := st.Total
+		if total == 0 {
+			total = len(s.entries)
+		}
+		return &SavingError{Job: id, Playlist: s.name, Done: st.Saved + st.Failed, Total: total}
+	}
+	return nil
+}
+
 // save is a playlist save under way: its items and its download line.
 type save struct {
+	// job is the save's job, owner its User; name and entries are its
+	// playlist's.
+	job     *Job
+	owner   int64
+	name    string
+	entries []downloads.Entry
+
 	mu sync.Mutex
 	// line is the items still to download, in the order they will be:
 	// playlist order to begin with.
@@ -48,9 +88,9 @@ type save struct {
 	ended time.Time
 }
 
-func newSave(entries []downloads.Entry) *save {
-	s := &save{byLink: map[string]*item{}}
-	for i, e := range entries {
+func newSave(job *Job, owner int64, l *downloads.Listing) *save {
+	s := &save{job: job, owner: owner, name: l.Name, entries: l.Entries, byLink: map[string]*item{}}
+	for i, e := range l.Entries {
 		it := &item{i: i, entry: e, done: make(chan struct{}), listeners: map[int]func(progress.Report){}}
 		s.line = append(s.line, it)
 		if s.byLink[e.Link] == nil {
@@ -71,6 +111,49 @@ func (s *save) next() *item {
 	}
 	s.current, s.line = s.line[0], s.line[1:]
 	return s.current
+}
+
+// ahead moves it, if it still waits in the line, to the front, behind
+// the items that play already if it doesn't play itself; and records that
+// it plays if plays.
+func (s *save) ahead(it *item, plays bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if plays {
+		it.awaited++
+	}
+	i := slices.Index(s.line, it)
+	if i < 0 {
+		return
+	}
+	to := 0
+	if !plays {
+		for to < i && s.line[to].awaited > 0 {
+			to++
+		}
+	}
+	s.line = slices.Insert(slices.Delete(s.line, i, i+1), to, it)
+}
+
+// unawait records that it no longer plays, as ahead recorded.
+func (s *save) unawait(it *item) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it.awaited--
+}
+
+// find returns the save's item from link; nil if none.
+func (s *save) find(link string) *item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.byLink[link]
+}
+
+// running reports whether the save hasn't ended.
+func (s *save) running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ended.IsZero()
 }
 
 // stop stops the save after the item that downloads now, and returns
@@ -119,6 +202,9 @@ type item struct {
 	done  chan struct{}
 	track instance.Track
 	err   error
+	// awaited is how many Instances wait for it to play it; guarded by
+	// its save's mu.
+	awaited int
 
 	mu sync.Mutex
 	// last is the latest Report of its download, nil before it starts.
@@ -170,17 +256,25 @@ func (it *item) finish(t instance.Track, err error) {
 
 // savePlaylist saves the playlist l for user as job, in the background
 // as Saving playlists says, and returns what it saved once it ended. It
-// fails only if the save couldn't begin; a cancelled save gives what it
-// saved, with context.Canceled.
+// fails only if the save couldn't begin, a SavingError if another save
+// of user's runs; a cancelled save gives what it saved, with
+// context.Canceled.
 func (j *Jobs) savePlaylist(ctx context.Context, job *Job, l *downloads.Listing, user int64, place Place) (Outcome, error) {
-	ps, err := j.o.Saves.BeginPlaylist(ctx, l, user)
-	if err != nil {
+	s := newSave(job, user, l)
+	j.mu.Lock()
+	if err := j.savingLocked(user); err != nil {
+		j.mu.Unlock()
 		return Outcome{}, err
 	}
-	s := newSave(l.Entries)
-	j.mu.Lock()
 	j.saves[job.id] = s
 	j.mu.Unlock()
+	ps, err := j.o.Saves.BeginPlaylist(ctx, l, user)
+	if err != nil {
+		j.mu.Lock()
+		delete(j.saves, job.id)
+		j.mu.Unlock()
+		return Outcome{}, err
+	}
 
 	playlist := ps.Playlist
 	res := downloads.Result{Playlist: &playlist}
@@ -290,13 +384,12 @@ func (j *Jobs) AwaitPending(ctx context.Context, t instance.Track) (instance.Tra
 	if s == nil {
 		return instance.Track{}, ErrSaveEnded
 	}
-	s.mu.Lock()
-	it := s.byLink[t.URL]
-	s.mu.Unlock()
+	it := s.find(t.URL)
 	if it == nil {
 		return instance.Track{}, ErrSaveEnded
 	}
-	// #123: the item about to play moves to the front of s.line here.
+	s.ahead(it, true)
+	defer s.unawait(it)
 	stop := it.listen(func(r progress.Report) { progress.Tell(ctx, r) })
 	defer stop()
 	select {
@@ -304,6 +397,25 @@ func (j *Jobs) AwaitPending(ctx context.Context, t instance.Track) (instance.Tra
 		return it.track, it.err
 	case <-ctx.Done():
 		return instance.Track{}, ctx.Err()
+	}
+}
+
+// Upcoming moves the pending item t, which comes up next in an
+// Instance's Queue, ahead in its save's line, behind only the items that
+// play: so that it is likely saved by the time it plays. It is for
+// instance.Options.Upcoming, and ignores anything but pending items.
+func (j *Jobs) Upcoming(t instance.Track) {
+	if j == nil || t.Pending == 0 {
+		return
+	}
+	j.mu.Lock()
+	s := j.saves[t.Pending]
+	j.mu.Unlock()
+	if s == nil {
+		return
+	}
+	if it := s.find(t.URL); it != nil {
+		s.ahead(it, false)
 	}
 }
 
