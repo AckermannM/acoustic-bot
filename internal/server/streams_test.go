@@ -10,6 +10,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
@@ -67,7 +68,7 @@ func newLinkHost(t *testing.T) (*host, *links, string) {
 	db := openStore(t)
 	l := &links{}
 	o := options(t, db)
-	o.Links = l
+	o.Jobs = linkjobs.New(linkjobs.Options{Streams: l})
 	h := startHost(t, db, newPlatform(), o, nil)
 	if res := h.owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("setup: status = %d", res.Code)

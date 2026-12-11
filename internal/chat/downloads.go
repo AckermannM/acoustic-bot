@@ -11,14 +11,8 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 )
-
-// Downloads saves links to the Library; *downloads.Downloader is one.
-type Downloads interface {
-	// Download saves what link holds to the Library for user. Its errors
-	// are fit to show user.
-	Download(ctx context.Context, link string, user int64, perms access.Set) (downloads.Result, error)
-}
 
 // downloadTimeout bounds saving one link, a whole playlist's items
 // included.
@@ -45,15 +39,18 @@ func (r *Router) downloadLink(c Call, now bool) string {
 	if now {
 		name = "yt"
 	}
-	return r.linkCommand(c, name, downloadTimeout, func(ctx context.Context, link string) string {
-		return r.saveLink(ctx, c, link, now)
+	return r.linkCommand(c, name, downloadTimeout, func(ctx context.Context, link string) *linkjobs.Job {
+		return r.o.Jobs.Save(ctx, link, c.User.ID, c.Permissions)
+	}, func(ctx context.Context, job *linkjobs.Job) string {
+		return r.saveLink(ctx, c, job, now)
 	})
 }
 
-// saveLink saves link for the sender of c and plays what it saved, and
-// returns the answer.
-func (r *Router) saveLink(ctx context.Context, c Call, link string, now bool) string {
-	res, err := r.o.Downloads.Download(ctx, link, c.User.ID, c.Permissions)
+// saveLink waits for job to save its link for the sender of c and plays
+// what it saved, and returns the answer.
+func (r *Router) saveLink(ctx context.Context, c Call, job *linkjobs.Job, now bool) string {
+	out, err := job.Wait(ctx)
+	res, link := out.Saved, job.State().Link
 	if errors.Is(err, downloads.ErrOff) {
 		return r.o.Forced.Reason(feature.Downloads)
 	}

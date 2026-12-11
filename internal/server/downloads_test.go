@@ -14,6 +14,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
@@ -96,7 +97,7 @@ func newSaveHost(t *testing.T) (*host, *saver, string) {
 	db := openStore(t)
 	s := &saver{db: db}
 	o := options(t, db)
-	o.Links = &links{}
+	o.Jobs = linkjobs.New(linkjobs.Options{Streams: &links{}, Saves: s})
 	o.Downloads = s
 	h := startHost(t, db, newPlatform(), o, nil)
 	if res := h.owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {

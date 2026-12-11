@@ -15,6 +15,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -95,7 +96,7 @@ func newDownloadBot(t *testing.T, perms ...access.Permission) (*bot, *player, *d
 		SourceURL: sourceURL,
 		Player:    p,
 		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
-		Downloads: d,
+		Jobs:      linkjobs.New(linkjobs.Options{Saves: d}),
 		Features:  d.featureOn,
 		LinkWait:  time.Second,
 	})

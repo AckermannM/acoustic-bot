@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,58 +14,87 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
-// linker is a fake chat.Links: "https://x/mix" is a playlist of three,
+// linker is a fake Streamer: "https://x/mix" is a playlist of three,
 // "https://x/none" is refused as no Egress would take it, and any other
-// link is one Stream named after it.
+// link is one Stream named after it. It says which phase it is in, as
+// the Streamer does: reading, then fetching the first item.
 type linker struct {
 	mu sync.Mutex
 	// asked are the Users who asked, in order.
 	asked []int64
-	// wait, if set, holds every answer until it closes.
-	wait chan struct{}
+	// script, if set, runs first, as a slow Router and yt-dlp would.
+	script func(ctx context.Context)
 	// resolving, if set, runs while a link is looked up.
 	resolving func()
 }
 
-func (l *linker) Resolve(_ context.Context, link string, user int64) ([]instance.Track, error) {
+func (l *linker) Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
-	wait, resolving := l.wait, l.resolving
+	script, resolving := l.script, l.resolving
 	l.mu.Unlock()
-	if wait != nil {
-		<-wait
+	if script != nil {
+		script(ctx)
 	}
+	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	if resolving != nil {
 		resolving()
 	}
+	var out []instance.Track
 	switch link {
 	case "https://x/none":
 		return nil, egress.ErrNoEgress
 	case "https://x/mix":
-		var out []instance.Track
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: "Mix", Items: 3})
 		for i := range 3 {
 			out = append(out, instance.Track{Stream: true, URL: fmt.Sprintf("https://x/%d", i), Title: fmt.Sprintf("Item %d", i), Requester: user})
 		}
-		return out, nil
+	default:
+		out = []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}
 	}
-	return []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}, nil
+	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: out[0].Title})
+	return out, nil
 }
 
-// later records the answers that came after their command.
+// later records what was said after a command returned.
 type later struct {
 	mu      sync.Mutex
 	answers []string
-	got     chan struct{}
+	got     chan string
 }
+
+func newLater() *later { return &later{got: make(chan string, 100)} }
 
 func (l *later) send(_ context.Context, _ int64, m voice.Message, text string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.answers = append(l.answers, m.From.Nickname+": "+text)
-	close(l.got)
+	said := m.From.Nickname + ": " + text
+	l.answers = append(l.answers, said)
+	l.got <- said
+}
+
+// next waits for the next thing said.
+func (l *later) next(t *testing.T) string {
+	t.Helper()
+	select {
+	case s := <-l.got:
+		return s
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing more was said")
+		return ""
+	}
+}
+
+// all is everything said so far.
+func (l *later) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.answers)
 }
 
 var bobTS = voice.Speaker{ID: "7", UID: "uid-bob=", Nickname: "Bob"}
@@ -90,13 +120,13 @@ func newLinkBot(t *testing.T, perms ...access.Permission) (*bot, *player, *linke
 		t.Fatal(err)
 	}
 	l := &linker{}
-	lt := &later{got: make(chan struct{})}
+	lt := newLater()
 	b.r = chat.New(chat.Options{
 		Store:     b.db,
 		SourceURL: sourceURL,
 		Player:    p,
 		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
-		Links:     l,
+		Jobs:      linkjobs.New(linkjobs.Options{Streams: l}),
 		Later:     lt.send,
 		LinkWait:  time.Second,
 		Features:  feature.New(b.db, feature.Overrides{}).On,
@@ -107,7 +137,7 @@ func newLinkBot(t *testing.T, perms ...access.Permission) (*bot, *player, *linke
 var both = []access.Permission{access.StreamFromLinks, access.PlaybackControl}
 
 func TestYTStreamPlaysALinkNowAsTheRequestersStream(t *testing.T) {
-	b, p, l, _ := newLinkBot(t, both...)
+	b, p, l, lt := newLinkBot(t, both...)
 	b.say(bobTS, "!q blue monday")
 
 	got := b.say(bobTS, "!ytstream https://x/song")
@@ -116,6 +146,10 @@ func TestYTStreamPlaysALinkNowAsTheRequestersStream(t *testing.T) {
 	}
 	if !strings.Contains(got, "Playing song") {
 		t.Errorf("!ytstream = %q", got)
+	}
+	// It was quick, so nothing was said about reading or fetching it.
+	if said := lt.all(); len(said) != 0 {
+		t.Errorf("said %q besides the answer, want nothing", said)
 	}
 	if len(l.asked) != 1 || l.asked[0] == 0 || l.asked[0] == b.owner.ID {
 		t.Errorf("asked for %v, want bob", l.asked)
@@ -157,7 +191,7 @@ func TestWithStreamingForcedOffTheLinkCommandsNameTheVariable(t *testing.T) {
 		SourceURL: sourceURL,
 		Player:    p,
 		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
-		Links:     l,
+		Jobs:      linkjobs.New(linkjobs.Options{Streams: l}),
 		LinkWait:  time.Second,
 		Features:  feature.New(b.db, forced).On,
 		Forced:    forced,
@@ -273,28 +307,76 @@ func TestARefusedLinkSaysWhy(t *testing.T) {
 	}
 }
 
-func TestASlowLinkIsAnsweredWhenItPlays(t *testing.T) {
+// slowBot is a link bot whose answers come later after 50 ms.
+func slowBot(t *testing.T) (*bot, *player, *linker, *later) {
+	t.Helper()
 	b, p, l, lt := newLinkBot(t, both...)
-	l.wait = make(chan struct{})
-
 	b.r = chat.New(chat.Options{
 		Store: b.db, SourceURL: sourceURL, Player: p,
 		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
-		Links:     l, Later: lt.send, LinkWait: time.Millisecond,
+		Jobs:      linkjobs.New(linkjobs.Options{Streams: l}), Later: lt.send, LinkWait: 50 * time.Millisecond,
 	})
-	got := b.say(bobTS, "!ytstream https://x/song")
-	if !strings.Contains(got, "https://x/song") || p.playing != nil {
-		t.Errorf("!ytstream = %q, playing %+v; want word that it is on its way", got, p.playing)
+	return b, p, l, lt
+}
+
+func TestASlowLinkSaysWhyOncePerPhaseThenAnswers(t *testing.T) {
+	b, p, l, lt := slowBot(t)
+	online := make(chan struct{})
+	l.script = func(ctx context.Context) {
+		progress.Tell(ctx, progress.Report{Phase: progress.WaitingForEgress, Egress: "Bob's PC", Wait: 10 * time.Minute})
+		<-online
+		// Another wait, as for a playlist's next item, isn't said again.
+		progress.Tell(ctx, progress.Report{Phase: progress.WaitingForEgress, Egress: "Bob's PC", Wait: 10 * time.Minute})
 	}
-	close(l.wait)
-	select {
-	case <-lt.got:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no answer came")
+
+	got := b.say(bobTS, "!ytstream https://x/mix")
+	if want := "Waiting for your Egress Bob's PC to come online (up to 10 min) …"; got != want || p.playing != nil {
+		t.Errorf("!ytstream = %q, playing %+v; want %q", got, p.playing, want)
 	}
-	lt.mu.Lock()
-	defer lt.mu.Unlock()
-	if len(lt.answers) != 1 || !strings.HasPrefix(lt.answers[0], "Bob: Playing song") {
-		t.Errorf("later answers = %q, want one to Bob", lt.answers)
+	close(online)
+	want := []string{
+		"Bob: Reading playlist Mix (3 items) …",
+		"Bob: Fetching Item 0 …",
+		"Bob: Playing Item 0 now; 2 more from the playlist are next in the Queue.",
+	}
+	for range want {
+		lt.next(t)
+	}
+	if said := lt.all(); !slices.Equal(said, want) {
+		t.Errorf("said later %q, want %q", said, want)
+	}
+}
+
+func TestALinkSlowToReadSaysSo(t *testing.T) {
+	b, _, l, lt := slowBot(t)
+	read := make(chan struct{})
+	l.script = func(ctx context.Context) {
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading})
+		<-read
+	}
+	if got, want := b.say(bobTS, "!ytstream https://x/song"), "Reading https://x/song …"; got != want {
+		t.Errorf("!ytstream = %q, want %q", got, want)
+	}
+	close(read)
+	want := []string{"Bob: Fetching song …", "Bob: Playing song now."}
+	for range want {
+		lt.next(t)
+	}
+	if said := lt.all(); !slices.Equal(said, want) {
+		t.Errorf("said later %q, want %q", said, want)
+	}
+}
+
+func TestASlowLinkThatFailsSaysWhy(t *testing.T) {
+	b, _, l, lt := slowBot(t)
+	online := make(chan struct{})
+	l.script = func(ctx context.Context) {
+		progress.Tell(ctx, progress.Report{Phase: progress.WaitingForEgress, Egress: "Bob's PC", Wait: 10 * time.Minute})
+		<-online
+	}
+	b.say(bobTS, "!ytstream https://x/none")
+	close(online)
+	if got, want := lt.next(t), "Bob: Can't play that link: no egress available to you."; got != want {
+		t.Errorf("said %q, want %q", got, want)
 	}
 }

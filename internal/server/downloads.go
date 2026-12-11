@@ -88,7 +88,7 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, "Send the link to save as url.")
 		return
 	}
-	if a.o.Downloads == nil {
+	if !a.o.Jobs.CanSave() {
 		writeError(w, http.StatusServiceUnavailable, "This Host saves no links.")
 		return
 	}
@@ -96,7 +96,9 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		notConnected(w)
 		return
 	}
-	res, err := a.o.Downloads.Download(r.Context(), req.URL, c.user.ID, c.perms)
+	// The job ends with the request: closing the page cancels it.
+	done, err := a.o.Jobs.Save(r.Context(), req.URL, c.user.ID, c.perms).Wait(r.Context())
+	res := done.Saved
 	if err != nil {
 		if r.Context().Err() != nil || a.downloadOff(w, err) {
 			return

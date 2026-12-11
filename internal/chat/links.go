@@ -13,17 +13,12 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 )
 
-// Links turns links into Streams; *streams.Streamer is one.
-type Links interface {
-	// Resolve returns the Streams link stands for, as user asks for them:
-	// one, or a playlist's first items. Its errors are fit to show user.
-	Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error)
-}
-
 // DefaultLinkWait is how long a link command waits for its answer before
-// it says that the answer comes later.
+// it says why it is slow.
 const DefaultLinkWait = 5 * time.Second
 
 // linkTimeout bounds playing one link, waiting for an Egress and the
@@ -67,16 +62,24 @@ func (r *Router) streamLink(c Call, now bool) string {
 	if now {
 		name = "ytstream"
 	}
-	return r.linkCommand(c, name, linkTimeout, func(ctx context.Context, link string) string {
-		return r.playLink(ctx, c, link, now)
+	return r.linkCommand(c, name, linkTimeout, func(ctx context.Context, link string) *linkjobs.Job {
+		return r.o.Jobs.Stream(ctx, link, c.User.ID)
+	}, func(ctx context.Context, job *linkjobs.Job) string {
+		return r.playLink(ctx, c, job, now)
 	})
 }
 
-// linkCommand runs a link command, named name, for the link c names: run
-// carries it out within timeout and returns the answer. A link that
-// takes longer than LinkWait is answered once it is done, with Later.
-// Only Users can start yt-dlp jobs.
-func (r *Router) linkCommand(c Call, name string, timeout time.Duration, run func(ctx context.Context, link string) string) string {
+// linkCommand runs a link command, named name, for the link c names, as
+// a Link job that start starts and that must end within timeout; answer
+// waits for the job and returns the answer. Only Users can start yt-dlp
+// jobs.
+//
+// A command whose answer takes longer than LinkWait says why it is slow
+// instead, and then, with Later, says it once for each slow phase the
+// job enters and gives the answer once there is one. One that answers in
+// time says nothing else, so that the channel stays quiet.
+func (r *Router) linkCommand(c Call, name string, timeout time.Duration,
+	start func(ctx context.Context, link string) *linkjobs.Job, answer func(ctx context.Context, job *linkjobs.Job) string) string {
 	link := linkArg(c.Args)
 	if link == "" {
 		return fmt.Sprintf("Send %s%s <link>, such as a YouTube link.", c.Prefix(), name)
@@ -88,39 +91,103 @@ func (r *Router) linkCommand(c Call, name string, timeout time.Duration, run fun
 		return notConnectedReply
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), timeout)
-	answer := make(chan string, 1)
+	job := start(ctx, link)
+	answered := make(chan string, 1)
 	go func() {
 		defer cancel()
-		answer <- run(ctx, link)
+		answered <- answer(ctx, job)
 	}()
 	if r.o.Later == nil {
-		return <-answer
+		return <-answered
 	}
 	select {
-	case a := <-answer:
+	case a := <-answered:
 		return a
 	case <-time.After(r.o.LinkWait):
 	}
-	go func() {
-		a := <-answer
-		lctx, lcancel := context.WithTimeout(context.WithoutCancel(c.Ctx), chatLaterTimeout)
-		defer lcancel()
-		r.o.Later(lctx, c.Instance.ID, c.Message, a)
-	}()
-	return "Fetching " + link + " …"
+	states, more := job.Since(0)
+	reply := ""
+	// Reading a link without knowing more is said only now: later, it
+	// comes right before the playlist's name or the item fetched.
+	said := map[string]bool{readingLine: true}
+	if kind, line := slowLine(states[len(states)-1], link); line != "" {
+		said[kind], reply = true, line
+	}
+	go r.tellSlow(c, job, link, len(states), more, said, answered)
+	return reply
 }
 
-// chatLaterTimeout bounds sending a later answer.
+// tellSlow says, with Later, why job is slow each time it enters a slow
+// phase it hasn't said yet, from its from-th state on, until there is an
+// answer; then the answer. said are the kinds of lines said already.
+func (r *Router) tellSlow(c Call, job *linkjobs.Job, link string, from int, more <-chan struct{}, said map[string]bool, answered <-chan string) {
+	tell := func(text string) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), chatLaterTimeout)
+		defer cancel()
+		r.o.Later(ctx, c.Instance.ID, c.Message, text)
+	}
+	for {
+		select {
+		case a := <-answered:
+			tell(a)
+			return
+		case <-more:
+		}
+		var states []linkjobs.State
+		states, more = job.Since(from)
+		from += len(states)
+		for _, s := range states {
+			if kind, line := slowLine(s, link); line != "" && !said[kind] {
+				said[kind] = true
+				tell(line)
+			}
+		}
+	}
+}
+
+// readingLine is the kind of line that says a link is read, before more
+// is known.
+const readingLine = "reading"
+
+// slowLine says why a job in state s, for link, is slow, and which kind
+// of line that is, so that each kind is said once: "" for a state that
+// isn't slow.
+func slowLine(s linkjobs.State, link string) (kind, line string) {
+	switch s.Phase {
+	case progress.WaitingForEgress:
+		egress := "your Egress"
+		if s.Egress != "" {
+			egress += " " + s.Egress
+		}
+		return "egress", fmt.Sprintf("Waiting for %s to come online (up to %s) …", egress, minutes(s.Wait))
+	case progress.Reading:
+		if s.Playlist != "" {
+			return "playlist", fmt.Sprintf("Reading playlist %s (%d %s) …", s.Playlist, s.Items, plural(s.Items, "item", "items"))
+		}
+		return readingLine, "Reading " + link + " …"
+	case progress.Fetching:
+		return "fetching", "Fetching " + s.Item + " …"
+	}
+	return "", ""
+}
+
+// minutes writes d in whole minutes, at least one.
+func minutes(d time.Duration) string {
+	return fmt.Sprintf("%d min", max(1, int(d.Round(time.Minute)/time.Minute)))
+}
+
+// chatLaterTimeout bounds sending a later message.
 const chatLaterTimeout = 10 * time.Second
 
-// playLink looks link up for the sender of c and plays it, and returns
-// the answer.
-func (r *Router) playLink(ctx context.Context, c Call, link string, now bool) string {
-	tracks, err := r.o.Links.Resolve(ctx, link, c.User.ID)
+// playLink waits for job to turn its link into Streams for the sender of
+// c and plays them, and returns the answer.
+func (r *Router) playLink(ctx context.Context, c Call, job *linkjobs.Job, now bool) string {
+	out, err := job.Wait(ctx)
 	if err != nil {
-		r.log.Info("chat: a link didn't play", "url", link, "err", err)
+		r.log.Info("chat: a link didn't play", "url", job.State().Link, "err", err)
 		return "Can't play that link: " + strings.TrimSuffix(err.Error(), ".") + "."
 	}
+	tracks := out.Tracks
 	// Streaming may have been switched off, and the Queues emptied of
 	// Streams, while the link was looked up.
 	if off, err := r.off(ctx, feature.Streaming); err != nil {

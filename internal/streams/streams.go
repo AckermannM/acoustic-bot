@@ -16,6 +16,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/weblink"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
@@ -64,11 +65,14 @@ type Streamer struct {
 }
 
 // fetch is one download into the cache; done closes once path or err is
-// set.
+// set. It runs while anyone waits for it: waiters counts them (guarded by
+// the Streamer's mu), and stop ends it once the last stops waiting.
 type fetch struct {
-	done chan struct{}
-	path string
-	err  error
+	done    chan struct{}
+	path    string
+	err     error
+	waiters int
+	stop    context.CancelFunc
 }
 
 // New returns a Streamer.
@@ -104,6 +108,7 @@ func (s *Streamer) Resolve(ctx context.Context, link string, user int64) ([]inst
 	if err != nil {
 		return nil, err
 	}
+	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	info, err := s.o.YTDLP.Info(ctx, link, rt.Proxy())
 	if err != nil {
 		rt.Done(context.WithoutCancel(ctx))
@@ -111,6 +116,7 @@ func (s *Streamer) Resolve(ctx context.Context, link string, user int64) ([]inst
 	}
 	var out []instance.Track
 	if info.IsPlaylist() {
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
 		for _, e := range info.Entries {
 			if len(out) == s.o.PlaylistMax {
 				break
@@ -145,6 +151,7 @@ func (s *Streamer) Resolve(ctx context.Context, link string, user int64) ([]inst
 		return out, nil
 	}
 	// The first is fetched on the Route its link was read on.
+	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: first.Title})
 	if _, err := s.fetch(ctx, first, rt); err != nil {
 		return nil, err
 	}
@@ -189,7 +196,8 @@ func (s *Streamer) Upcoming(t instance.Track) {
 
 // fetch returns the cached file with t's audio, downloading it through rt
 // or, if nil, a Route for t's requester. A download already under way is
-// waited for, not started again. It ends rt.
+// waited for, not started again; one nobody waits for any more stops, so
+// that cancelling a Link job stops yt-dlp. It ends rt.
 func (s *Streamer) fetch(ctx context.Context, t instance.Track, rt egress.Exit) (string, error) {
 	if path, ok := s.Cached(t.URL); ok {
 		if rt != nil {
@@ -200,31 +208,40 @@ func (s *Streamer) fetch(ctx context.Context, t instance.Track, rt egress.Exit) 
 	s.mu.Lock()
 	f, ok := s.fetches[t.URL]
 	if !ok {
-		f = &fetch{done: make(chan struct{})}
+		dctx, stop := context.WithTimeout(context.Background(), fetchTimeout)
+		f = &fetch{done: make(chan struct{}), stop: stop}
 		s.fetches[t.URL] = f
-		go s.download(f, t, rt)
+		go s.download(dctx, f, t, rt)
 	} else if rt != nil {
 		rt.Done(context.WithoutCancel(ctx))
 	}
+	f.waiters++
 	s.mu.Unlock()
 	select {
 	case <-f.done:
 		return f.path, f.err
 	case <-ctx.Done():
+		s.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 {
+			// Whoever asks next starts afresh.
+			f.stop()
+			s.forget(t.URL, f)
+		}
+		s.mu.Unlock()
 		return "", ctx.Err()
 	}
 }
 
-// download carries out f: it downloads t's audio through rt, or a Route
-// for t's requester, into the cache, and then prunes the cache. It runs
-// to its end even if whoever started it stops waiting, so that others
-// can use it.
-func (s *Streamer) download(f *fetch, t instance.Track, rt egress.Exit) {
-	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
-	defer cancel()
+// download carries out f on ctx: it downloads t's audio through rt, or a
+// Route for t's requester, into the cache, and then prunes the cache. It
+// runs on its own context, not its waiters', so that it runs on for the
+// others when one stops waiting.
+func (s *Streamer) download(ctx context.Context, f *fetch, t instance.Track, rt egress.Exit) {
+	defer f.stop()
 	defer func() {
 		s.mu.Lock()
-		delete(s.fetches, t.URL)
+		s.forget(t.URL, f)
 		s.mu.Unlock()
 		close(f.done)
 	}()
@@ -242,6 +259,14 @@ func (s *Streamer) download(f *fetch, t instance.Track, rt egress.Exit) {
 		return
 	}
 	s.prune(ctx)
+}
+
+// forget stops listing f as link's download under way, unless another
+// took its place. s.mu must be held.
+func (s *Streamer) forget(link string, f *fetch) {
+	if s.fetches[link] == f {
+		delete(s.fetches, link)
+	}
 }
 
 // prune prunes the cache to the Host's limits.

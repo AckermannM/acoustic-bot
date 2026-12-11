@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,13 +9,6 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 )
-
-// Links turns links into Streams; *streams.Streamer is one.
-type Links interface {
-	// Resolve returns the Streams link stands for, as user asks for them:
-	// one, or a playlist's first items. Its errors are fit to show user.
-	Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error)
-}
 
 // streamRequest is a link to play as a Stream now, or to queue.
 type streamRequest struct {
@@ -41,7 +33,7 @@ func (a *api) streamLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		writeError(w, http.StatusBadRequest, "Send the link to play as url.")
 		return
 	}
-	if a.o.Links == nil {
+	if !a.o.Jobs.CanStream() {
 		writeError(w, http.StatusServiceUnavailable, "This Host plays no links.")
 		return
 	}
@@ -49,7 +41,9 @@ func (a *api) streamLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		notConnected(w)
 		return
 	}
-	tracks, err := a.o.Links.Resolve(r.Context(), req.URL, c.user.ID)
+	// The job ends with the request: closing the page cancels it.
+	out, err := a.o.Jobs.Stream(r.Context(), req.URL, c.user.ID).Wait(r.Context())
+	tracks := out.Tracks
 	if err != nil {
 		if r.Context().Err() != nil {
 			return

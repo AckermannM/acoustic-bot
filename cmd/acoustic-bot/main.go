@@ -24,6 +24,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/sinusbot"
@@ -207,6 +208,8 @@ func serve() error {
 		Features: switches.On,
 		Log:      log,
 	})
+	// Every link request, from chat or the web, runs as a Link job.
+	jobs := linkjobs.New(linkjobs.Options{Streams: links, Saves: saver, Log: log})
 	commands = chat.New(chat.Options{
 		Store:     db,
 		SourceURL: cfg.SourceURL,
@@ -214,8 +217,7 @@ func serve() error {
 		Log:       log,
 		Player:    instances,
 		TrackPath: blobs.Path,
-		Links:     links,
-		Downloads: saver,
+		Jobs:      jobs,
 		Features:  switches.On,
 		Forced:    cfg.Features,
 		Later: func(ctx context.Context, id int64, m voice.Message, text string) {
@@ -242,7 +244,7 @@ func serve() error {
 			Egresses:    egresses,
 			Routes:      router.Routes(),
 			EgressCheck: egress.Check,
-			Links:       links,
+			Jobs:        jobs,
 			Downloads:   saver,
 			Cookies:     cookies,
 			UI:          web.UI(),

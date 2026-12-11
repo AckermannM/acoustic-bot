@@ -22,6 +22,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/weblink"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
@@ -374,6 +375,24 @@ func TestAPlaylistLinkDownloadsItsItemsUpToTheCapIntoALibraryPlaylist(t *testing
 	}
 	if n := f.router.stillOpen(); n != 0 {
 		t.Errorf("%d Routes weren't Done", n)
+	}
+}
+
+func TestASaveSaysWhatItReadsAndFetches(t *testing.T) {
+	f := newFixture(t)
+	if err := f.db.SetLinkPlaylistMax(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	ctx := progress.With(t.Context(), func(r progress.Report) {
+		got = append(got, fmt.Sprintf("%s %s %d %s", r.Phase, r.Playlist, r.Items, r.Item))
+	})
+	if _, err := f.d.Download(ctx, mix, f.user.ID, curator); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"reading  0 ", "reading The Mix 5 ", "fetching  0 Item 0", "fetching  0 Item 1"}
+	if !slices.Equal(got, want) {
+		t.Errorf("reports = %q, want %q", got, want)
 	}
 }
 
