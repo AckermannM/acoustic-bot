@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -17,12 +18,25 @@ import (
 
 // saves stands in for the playlist saves pending items wait for: a wait
 // tells that the item downloads, then waits until the test sends its
-// outcome on ready.
+// outcome on ready. It records the items it was told come next, too.
 type saves struct {
 	ready chan error
 
-	mu     sync.Mutex
-	waited []string
+	mu       sync.Mutex
+	waited   []string
+	upcoming []string
+}
+
+func (s *saves) next(t instance.Track) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upcoming = append(s.upcoming, t.Title)
+}
+
+func (s *saves) toldNext() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.upcoming)
 }
 
 func (s *saves) await(ctx context.Context, t instance.Track) (instance.Track, error) {
@@ -56,6 +70,7 @@ func newPendingManager(t *testing.T) (*instance.Manager, *saves, *voicetest.Plat
 		NewEncoder:   audiotest.NewEncoderFunc(),
 		Decode:       func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(50, 100), nil },
 		AwaitPending: s.await,
+		Upcoming:     s.next,
 	})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })
 	return m, s, p
@@ -179,6 +194,33 @@ func TestAPendingItemThatFailsWhilePlayingIsSkipped(t *testing.T) {
 		synctest.Wait()
 		if p := m.Status(7).Playing; p == nil || p.Title != "Next" {
 			t.Errorf("playing %+v, want Next after A failed", p)
+		}
+	})
+}
+
+func TestAPendingItemThatComesUpNextIsAnnouncedAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, s, _ := newPendingManager(t)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(tr(1, "Now"), 1), false)
+		mustEnqueue(t, m, 7, pending("https://x/a", "A"), false)
+		mustEnqueue(t, m, 7, pending("https://x/b", "B"), false)
+		mustEnqueue(t, m, 7, pending("https://x/c", "C"), false)
+		if got := s.toldNext(); !slices.Equal(got, []string{"A"}) {
+			t.Errorf("told %q come next, want A", got)
+		}
+
+		q := m.Status(7).Queue
+		if err := m.MoveInQueue(7, q[2].ID, 1); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.toldNext(); !slices.Equal(got, []string{"A", "C"}) {
+			t.Errorf("told %q come next, want C once moved to the front", got)
+		}
+		m.Unpend(5, "https://x/c")
+		if got := s.toldNext(); !slices.Equal(got, []string{"A", "C", "A"}) {
+			t.Errorf("told %q come next, want A again once C left the Queue", got)
 		}
 	})
 }

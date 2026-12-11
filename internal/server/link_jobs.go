@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/AckermannM/acoustic-bot/internal/feature"
@@ -97,6 +98,7 @@ func (a *api) confirmLinkJob(ctx context.Context, w http.ResponseWriter, r *http
 		return nil, false
 	}
 	job, err := a.o.Jobs.Confirm(ctx, id, c.user.ID, kind, place)
+	var saving *linkjobs.SavingError
 	switch {
 	case errors.Is(err, linkjobs.ErrNoJob):
 		writeError(w, http.StatusNotFound, noOffer)
@@ -104,6 +106,9 @@ func (a *api) confirmLinkJob(ctx context.Context, w http.ResponseWriter, r *http
 		writeError(w, http.StatusForbidden, "Only whoever started a link job may confirm it.")
 	case errors.Is(err, linkjobs.ErrNotOffered):
 		writeError(w, http.StatusConflict, "That link job isn't waiting for a confirmation.")
+	case errors.As(err, &saving):
+		writeRefusal(w, http.StatusConflict, codeAlreadySaving,
+			fmt.Sprintf("You're already saving %s (%d of %d); cancel it or wait.", saving.Playlist, saving.Done, saving.Total))
 	case err != nil:
 		internalError(w, r, "confirm a link job", err)
 	default:

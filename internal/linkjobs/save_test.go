@@ -66,8 +66,11 @@ func (q *queue) got() []string {
 	return slices.Clone(q.told)
 }
 
-// road is a playlist of four items, a to d.
-const road = "https://www.youtube.com/playlist?list=PLroad"
+// road is a playlist of four items, a to d; home one of two, e and f.
+const (
+	road = "https://www.youtube.com/playlist?list=PLroad"
+	home = "https://www.youtube.com/playlist?list=PLhome"
+)
 
 func track(n string) string { return "https://www.youtube.com/watch?v=" + n }
 
@@ -104,12 +107,18 @@ func newSaveFixture(t *testing.T) *saveFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var entries []ytdlp.Info
-	for _, n := range []string{"a", "b", "c", "d"} {
-		entries = append(entries, ytdlp.Info{URL: track(n), Title: "Item " + n, Uploader: "Band", Seconds: 60})
+	items := func(names ...string) []ytdlp.Info {
+		var entries []ytdlp.Info
+		for _, n := range names {
+			entries = append(entries, ytdlp.Info{URL: track(n), Title: "Item " + n, Uploader: "Band", Seconds: 60})
+		}
+		return entries
 	}
 	f := &saveFixture{db: db, user: user, queue: &queue{db: db}, tube: &tube{
-		infos:   map[string]ytdlp.Info{road: {Type: "playlist", Title: "Road trip", WebpageURL: road, Entries: entries}},
+		infos: map[string]ytdlp.Info{
+			road: {Type: "playlist", Title: "Road trip", WebpageURL: road, Entries: items("a", "b", "c", "d")},
+			home: {Type: "playlist", Title: "Home", WebpageURL: home, Entries: items("e", "f")},
+		},
 		gates:   map[string]chan struct{}{},
 		started: make(chan string, 10),
 		broken:  map[string]bool{},

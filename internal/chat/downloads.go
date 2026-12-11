@@ -65,6 +65,9 @@ func (r *Router) saveLink(ctx context.Context, c Call, job *linkjobs.Job, now bo
 	if out.Queued {
 		return r.savedPlaylist(res, err)
 	}
+	if saving := new(linkjobs.SavingError); errors.As(err, &saving) {
+		return sentence(err)
+	}
 	if err != nil {
 		r.log.Info("chat: a link wasn't saved", "url", link, "err", err)
 		return "Can't save that link: " + strings.TrimSuffix(err.Error(), ".") + "."
