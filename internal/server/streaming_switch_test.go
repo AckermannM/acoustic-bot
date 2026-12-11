@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -48,10 +49,11 @@ func TestSwitchingStreamingOffEmptiesQueuedStreamsAndThePlayingOnePlaysOn(t *tes
 
 func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
 	h, l, base := newLinkHost(t)
-	l.resolving = func() {
+	l.resolving = func(context.Context) error {
 		if r := h.owner.setFeature("streaming", false); r.code != http.StatusOK {
 			t.Errorf("turn off: status = %d, body %s", r.code, r.msg)
 		}
+		return nil
 	}
 	res := h.owner.do(http.MethodPost, base+"/streams", `{"url":"https://x/mix","queue":true}`)
 	if res.Code != http.StatusConflict || decode(t, res)["error"] != streamingOff {

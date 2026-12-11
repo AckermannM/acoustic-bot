@@ -68,6 +68,10 @@ type Jobs struct {
 	mu   sync.Mutex
 	last int64
 	jobs map[int64]*Job
+
+	// watchers watch a User's jobs, by User.
+	wmu      sync.Mutex
+	watchers map[int64]map[*Watcher]bool
 }
 
 // New returns Jobs that run on o's Streams and Saves.
@@ -75,7 +79,7 @@ func New(o Options) *Jobs {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Jobs{o: o, jobs: map[int64]*Job{}}
+	return &Jobs{o: o, jobs: map[int64]*Job{}, watchers: map[int64]map[*Watcher]bool{}}
 }
 
 // CanStream reports whether these Jobs play links as Streams.
@@ -106,6 +110,9 @@ func (j *Jobs) Save(ctx context.Context, link string, user int64, perms access.S
 
 // Get returns the running job with that ID.
 func (j *Jobs) Get(id int64) (*Job, bool) {
+	if j == nil {
+		return nil, false
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	job, ok := j.jobs[id]
@@ -130,10 +137,11 @@ func (j *Jobs) Cancel(id, by int64, owner bool) error {
 func (j *Jobs) start(ctx context.Context, kind Kind, link string, user int64, run func(context.Context) (Outcome, error)) *Job {
 	j.mu.Lock()
 	j.last++
-	job := &Job{id: j.last, owner: user, kind: kind, link: link, done: make(chan struct{}), more: make(chan struct{})}
+	job := &Job{jobs: j, id: j.last, owner: user, kind: kind, link: link, done: make(chan struct{}), more: make(chan struct{})}
 	j.jobs[job.id] = job
 	j.mu.Unlock()
 	job.states = []State{job.stateFor(progress.Report{Phase: progress.Starting}, nil)}
+	j.publish(job.states[0])
 
 	ctx, job.cancel = context.WithCancel(ctx)
 	ctx = progress.With(ctx, job.tell)
@@ -154,6 +162,87 @@ func (j *Jobs) start(ctx context.Context, kind Kind, link string, user int64, ru
 		job.end(end, out, err)
 	}()
 	return job
+}
+
+// Watch returns a Watcher of the jobs of user. Close it when done.
+func (j *Jobs) Watch(user int64) *Watcher {
+	w := &Watcher{jobs: j, user: user, c: make(chan struct{}, 1)}
+	if j == nil {
+		return w
+	}
+	j.wmu.Lock()
+	defer j.wmu.Unlock()
+	if j.watchers[user] == nil {
+		j.watchers[user] = map[*Watcher]bool{}
+	}
+	j.watchers[user][w] = true
+	return w
+}
+
+// publish hands s to the Watchers of its job's owner.
+func (j *Jobs) publish(s State) {
+	j.wmu.Lock()
+	defer j.wmu.Unlock()
+	for w := range j.watchers[s.Owner] {
+		w.add(s)
+	}
+}
+
+// Watcher hears of every state of one User's jobs, in the order each job
+// enters them, from when it starts watching. It keeps them until taken,
+// so a slow reader misses none.
+type Watcher struct {
+	jobs *Jobs
+	user int64
+	c    chan struct{}
+
+	mu     sync.Mutex
+	states []State
+}
+
+// C has a value when there are states to take. A nil Watcher's never
+// has one.
+func (w *Watcher) C() <-chan struct{} {
+	if w == nil {
+		return nil
+	}
+	return w.c
+}
+
+// States takes the states heard of since it was last called. A nil
+// Watcher has none.
+func (w *Watcher) States() []State {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := w.states
+	w.states = nil
+	return out
+}
+
+// Close stops watching.
+func (w *Watcher) Close() {
+	if w.jobs == nil {
+		return
+	}
+	w.jobs.wmu.Lock()
+	defer w.jobs.wmu.Unlock()
+	delete(w.jobs.watchers[w.user], w)
+	if len(w.jobs.watchers[w.user]) == 0 {
+		delete(w.jobs.watchers, w.user)
+	}
+}
+
+func (w *Watcher) add(s State) {
+	w.mu.Lock()
+	w.states = append(w.states, s)
+	w.mu.Unlock()
+	select {
+	case w.c <- struct{}{}:
+	default:
+	}
 }
 
 // Outcome is what a job that is done gives.
@@ -179,6 +268,7 @@ type State struct {
 
 // Job is one Link job.
 type Job struct {
+	jobs   *Jobs
 	id     int64
 	owner  int64
 	kind   Kind
@@ -268,11 +358,12 @@ func (job *Job) end(p progress.Phase, out Outcome, err error) {
 	close(job.done)
 }
 
-// add adds s to the job's states and wakes its followers.
+// add adds s to the job's states and wakes its followers and Watchers.
 func (job *Job) add(s State) {
 	job.states = append(job.states, s)
 	close(job.more)
 	job.more = make(chan struct{})
+	job.jobs.publish(s)
 }
 
 func (job *Job) stateFor(r progress.Report, err error) State {

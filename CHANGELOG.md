@@ -4,6 +4,11 @@ All notable changes to acoustic-bot: the Host, the Egress and the Stream Deck pl
 
 ## [Unreleased]
 
+### Added
+
+- **Play and Queue show why a link is slow, with Cancel.** On the Queue page, Play and Queue open a dialog naming the link's current phase (waiting for one of your Egresses to come online, reading the link, fetching an item) until it plays, fails or is cancelled.
+- **API: Link jobs.** The events stream sends a `linkJob` event, only to the User who started the job, for every phase it enters (`starting`, `waiting-for-egress`, `reading`, `fetching`, `saving`, then `done`, `failed` or `cancelled`). `POST /api/v1/link-jobs/{id}/cancel` cancels a job, for whoever started it or an Owner; Companion Apps are refused. A Streams or Play & save request whose job is cancelled answers `409` with the code `link-job-cancelled`.
+
 ### Changed
 
 - **Link commands in chat say why they are slow.** `!ytstream`, `!qytstream`, `!yt` and `!qyt` stay silent when they answer within 5 seconds. After that, instead of "Fetching ‹link› …", they post one message the first time they wait for one of the sender's Egresses to come online (naming it), read a playlist (with its name and item count) or fetch an item, and then the answer as before.

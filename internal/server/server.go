@@ -365,6 +365,9 @@ func (a *api) routes() []route {
 		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl).when(feature.Streaming), a.streamLink},
 		// Play & save starts playback too.
 		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.downloadLink},
+		// Cancelling needs nothing more than having started the job, or
+		// being an Owner, which the handler checks.
+		{"POST /api/v1/link-jobs/{id}/cancel", signedIn, a.cancelLinkJob},
 		{"POST /api/v1/instances/{id}/now-playing/save", onInstance(access.DownloadToLibrary).when(feature.Downloads), a.saveNowPlaying},
 		{"PUT /api/v1/instances/{id}/repeat", onInstance(access.PlaybackControl).withScope(access.ScopePlaybackControl), a.setRepeat},
 		{"PUT /api/v1/instances/{id}/shuffle", onInstance(access.PlaybackControl), a.setShuffle},
@@ -586,6 +589,9 @@ const (
 	codeFeatureOff refusalCode = "feature-off"
 	// codeSoundCooldown: the User's cooldown between Sounds applies.
 	codeSoundCooldown refusalCode = "sound-cooldown"
+	// codeLinkJobCancelled: the request's Link job was cancelled while
+	// it waited. Companion Apps never get it: they can't play links.
+	codeLinkJobCancelled refusalCode = "link-job-cancelled"
 )
 
 // writeRefusal answers status with the sentence msg and the code.
