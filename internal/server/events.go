@@ -133,7 +133,7 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 		// A Link job's phases go before Instance changes, so that the
 		// Instance playing what a job fetched never overtakes its end.
 		for _, s := range jobs.States() {
-			info := newLinkJobInfo(s)
+			info := a.newLinkJobInfo(s)
 			if send(ctx, conn, event{Type: "linkJob", Job: &info}) != nil {
 				return
 			}

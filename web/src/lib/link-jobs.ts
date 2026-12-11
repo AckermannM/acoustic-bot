@@ -29,7 +29,7 @@ export function phaseText(job: LinkJob | null): string {
     case "fetching":
       return job.item ? `Fetching ${job.item} …` : "Fetching the first item…";
     case "saving":
-      return `Saving ${job.playlist}: ${job.saved ?? 0} of ${job.total ?? 0}`;
+      return `Saving ${job.playlist}: ${(job.saved ?? 0) + (job.failed ?? 0)} of ${job.total ?? 0}`;
     case "reading":
       if (job.playlist) return `Reading the playlist ${job.playlist} (${items(job.items ?? 0)})…`;
       break;
@@ -37,6 +37,21 @@ export function phaseText(job: LinkJob | null): string {
       return `Continuing with ${job.playlist} …`;
   }
   return "Reading the link…";
+}
+
+/** How a playlist save that ended went, in a toast: its tone and text. */
+export function saveSummary(job: LinkJob): { tone: "success" | "error" | "info"; text: string } {
+  const name = job.playlist ?? job.link;
+  const saved = job.saved ?? 0;
+  if (job.phase === "failed") return { tone: "error", text: `Can't save ${name}: ${job.error ?? "it failed"}` };
+  if (job.phase === "cancelled") {
+    return { tone: "info", text: `Stopped saving ${name}: ${saved === 1 ? "1 item was" : `${saved} items were`} saved` };
+  }
+  const failures =
+    (job.failed ? `; ${items(job.failed)} couldn't be downloaded` : "") +
+    (job.stopped ? `; ${items(job.stopped)} weren't started. ${job.reason ?? ""}`.trimEnd() : "");
+  if (saved === 0) return { tone: "error", text: `Nothing of ${name} was saved${failures}` };
+  return { tone: "success", text: `Saved the Playlist ${name} to the Library${failures}` };
 }
 
 /** What a playlist offer asks the User to confirm, in a few sentences. */

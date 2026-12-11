@@ -20,6 +20,13 @@ type linkJobBody struct {
 	// Playlist and Count are what an offered job offers.
 	Playlist string `json:"playlist"`
 	Count    int    `json:"count"`
+	// Saved, Failed and Stopped of Total are how far a playlist save got,
+	// and Reason why items weren't started.
+	Saved   int    `json:"saved"`
+	Failed  int    `json:"failed"`
+	Stopped int    `json:"stopped"`
+	Total   int    `json:"total"`
+	Reason  string `json:"reason"`
 }
 
 // jobEvent is an event on /api/v1/events as the Queue page reads it.

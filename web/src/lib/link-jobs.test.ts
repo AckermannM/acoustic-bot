@@ -2,7 +2,7 @@
 // (link-jobs.ts).
 import { describe, expect, it } from "vitest";
 import type { LinkJob } from "./api";
-import { offerText, phaseText, Follower } from "./link-jobs";
+import { offerText, phaseText, saveSummary, Follower } from "./link-jobs";
 
 const job = (j: Partial<LinkJob>): LinkJob => ({
   id: 1,
@@ -39,6 +39,50 @@ describe("phaseText", () => {
 
   it("counts a save's items", () => {
     expect(phaseText(job({ phase: "saving", playlist: "Chill", saved: 12, total: 87 }))).toBe("Saving Chill: 12 of 87");
+  });
+
+  it("counts a save's failed items as done too", () => {
+    expect(phaseText(job({ phase: "saving", playlist: "Chill", saved: 10, failed: 2, total: 87 }))).toBe(
+      "Saving Chill: 12 of 87",
+    );
+  });
+});
+
+describe("saveSummary", () => {
+  const ended = (j: Partial<LinkJob>) => job({ kind: "save", playlist: "Chill", total: 4, ...j });
+
+  it("says what a save saved", () => {
+    expect(saveSummary(ended({ phase: "done", saved: 4 }))).toEqual({
+      tone: "success",
+      text: "Saved the Playlist Chill to the Library",
+    });
+  });
+
+  it("says what failed and what wasn't started, and why", () => {
+    expect(
+      saveSummary(ended({ phase: "done", saved: 1, failed: 1, stopped: 2, reason: "An Owner turned it off." })),
+    ).toEqual({
+      tone: "success",
+      text: "Saved the Playlist Chill to the Library; 1 item couldn't be downloaded; 2 items weren't started. An Owner turned it off.",
+    });
+  });
+
+  it("is an error when nothing was saved", () => {
+    expect(saveSummary(ended({ phase: "done", saved: 0, failed: 4 }))).toEqual({
+      tone: "error",
+      text: "Nothing of Chill was saved; 4 items couldn't be downloaded",
+    });
+    expect(saveSummary(ended({ phase: "failed", error: "no Egress" }))).toEqual({
+      tone: "error",
+      text: "Can't save Chill: no Egress",
+    });
+  });
+
+  it("says what a cancelled save kept", () => {
+    expect(saveSummary(ended({ phase: "cancelled", saved: 2 }))).toEqual({
+      tone: "info",
+      text: "Stopped saving Chill: 2 items were saved",
+    });
   });
 });
 

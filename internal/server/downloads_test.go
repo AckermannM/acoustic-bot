@@ -33,7 +33,18 @@ type saver struct {
 	mu sync.Mutex
 	// asked are "download|save|refresh <link or ID> for <user>".
 	asked []string
+	// hold, if set, lets each playlist item be saved; waiting hears
+	// of each item that waits for it.
+	hold    chan struct{}
+	waiting chan int
 }
+
+// lateQueue is the Instances, once the Host started them.
+type lateQueue struct{ m *instance.Manager }
+
+func (q *lateQueue) Saved(job int64, link string, t instance.Track) { q.m.Saved(job, link, t) }
+func (q *lateQueue) Unpend(job int64, link string)                  { q.m.Unpend(job, link) }
+func (q *lateQueue) ForgetPending(job int64, keep string)           { q.m.ForgetPending(job, keep) }
 
 const saverBlob = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
@@ -59,7 +70,11 @@ func (s *saver) Look(ctx context.Context, link string, user int64, _ access.Set)
 	case "https://x/nothing":
 		return downloads.Result{Failed: 1, Stopped: 2}, nil, nil
 	case "https://x/list":
-		return downloads.Result{}, &downloads.Listing{Name: "The List", Items: 2, Count: 2}, nil
+		l := &downloads.Listing{Name: "The List", Items: 2, Count: 2}
+		for i := range 2 {
+			l.Entries = append(l.Entries, downloads.Entry{Link: fmt.Sprintf("https://x/list/%d", i), Title: fmt.Sprintf("Item %d", i)})
+		}
+		return downloads.Result{}, l, nil
 	}
 	t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: strings.TrimPrefix(link, "https://x/"), SourceURL: link}, user, time.Now())
 	if err != nil {
@@ -72,25 +87,34 @@ func (s *saver) Look(ctx context.Context, link string, user int64, _ access.Set)
 	return res, nil, nil
 }
 
-func (s *saver) SavePlaylist(ctx context.Context, l *downloads.Listing, user int64) (downloads.Result, error) {
+func (s *saver) BeginPlaylist(ctx context.Context, l *downloads.Listing, user int64) (*downloads.PlaylistSave, error) {
 	s.ask(fmt.Sprintf("save playlist %s for %d", l.Name, user))
-	var res downloads.Result
-	var ids []int64
-	for i := range l.Count {
-		link := fmt.Sprintf("https://x/list/%d", i)
-		t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: fmt.Sprintf("Item %d", i), SourceURL: link}, user, time.Now())
-		if err != nil {
-			return downloads.Result{}, err
-		}
-		res.Tracks = append(res.Tracks, t)
-		ids = append(ids, t.ID)
-	}
-	p, err := s.db.CreateLinkPlaylist(ctx, l.Name, "https://x/list", ids, user, time.Now())
+	p, err := s.db.CreateLinkPlaylist(ctx, l.Name, "https://x/list", nil, user, time.Now())
 	if err != nil {
-		return downloads.Result{}, err
+		return nil, err
 	}
-	res.Playlist, res.Added = &p, len(ids)
-	return res, nil
+	return &downloads.PlaylistSave{Playlist: p}, nil
+}
+
+// SaveItem saves the list's i-th item, once the test lets it if hold is
+// set.
+func (s *saver) SaveItem(ctx context.Context, ps *downloads.PlaylistSave, i int) (store.Track, bool, error) {
+	if s.hold != nil {
+		if s.waiting != nil {
+			s.waiting <- i
+		}
+		select {
+		case <-s.hold:
+		case <-ctx.Done():
+			return store.Track{}, false, ctx.Err()
+		}
+	}
+	link := fmt.Sprintf("https://x/list/%d", i)
+	t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: fmt.Sprintf("Item %d", i), SourceURL: link}, ps.Playlist.CreatedBy, time.Now())
+	if err != nil {
+		return store.Track{}, false, err
+	}
+	return t, true, s.db.AppendToPlaylist(ctx, ps.Playlist.ID, []int64{t.ID})
 }
 
 func (s *saver) SaveStream(ctx context.Context, t instance.Track, user int64) (store.Track, bool, error) {
@@ -121,9 +145,12 @@ func newSaveHost(t *testing.T) (*host, *saver, string) {
 	db := openStore(t)
 	s := &saver{db: db}
 	o := options(t, db)
-	o.Jobs = linkjobs.New(linkjobs.Options{Streams: &links{}, Saves: s})
+	q := &lateQueue{}
+	o.Jobs = linkjobs.New(linkjobs.Options{Streams: &links{}, Saves: s, Queue: q,
+		Playable: instance.Library{Store: db, TrackPath: o.Blobs.Path}.Playable})
 	o.Downloads = s
 	h := startHost(t, db, newPlatform(), o, nil)
+	q.m = h.m
 	if res := h.owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("setup: status = %d", res.Code)
 	}

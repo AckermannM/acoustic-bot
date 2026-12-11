@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 )
 
@@ -31,15 +32,24 @@ type linkJobInfo struct {
 	// Saved of Total items of a playlist save are saved (saving).
 	Saved int `json:"saved,omitempty"`
 	Total int `json:"total,omitempty"`
+	// Failed items of a playlist save couldn't be saved; Stopped weren't
+	// started because downloading links was switched off, for Reason.
+	Failed  int    `json:"failed,omitempty"`
+	Stopped int    `json:"stopped,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 	// Error says why a failed job failed, fit to show its owner.
 	Error string `json:"error,omitempty"`
 }
 
-func newLinkJobInfo(s linkjobs.State) linkJobInfo {
+func (a *api) newLinkJobInfo(s linkjobs.State) linkJobInfo {
 	out := linkJobInfo{
 		ID: s.ID, Kind: s.Kind, Link: s.Link, Phase: string(s.Phase),
 		Egress: s.Egress, WaitSeconds: int(s.Wait.Seconds()),
 		Playlist: s.Playlist, Items: s.Items, Count: s.Count, Item: s.Item, Saved: s.Saved, Total: s.Total,
+		Failed: s.Failed, Stopped: s.Stopped,
+	}
+	if s.Stopped > 0 {
+		out.Reason = a.features.Reason(feature.Downloads)
 	}
 	if s.Err != nil {
 		out.Error = s.Err.Error()
@@ -79,14 +89,14 @@ type confirmRequest struct {
 const noOffer = "There is no such link job waiting for a confirmation."
 
 // confirmLinkJob carries on the caller's offered Link job of the path's
-// job ID and kind, on the request's context, or answers why not.
-func (a *api) confirmLinkJob(w http.ResponseWriter, r *http.Request, c *caller, kind linkjobs.Kind) (*linkjobs.Job, bool) {
+// job ID and kind, on ctx, a save queueing its pending items with place,
+// or answers why not.
+func (a *api) confirmLinkJob(ctx context.Context, w http.ResponseWriter, r *http.Request, c *caller, kind linkjobs.Kind, place linkjobs.Place) (*linkjobs.Job, bool) {
 	id, ok := pathInt(w, r, "job", noOffer)
 	if !ok {
 		return nil, false
 	}
-	// The job ends with the request: closing the page cancels it.
-	job, err := a.o.Jobs.Confirm(r.Context(), id, c.user.ID, kind)
+	job, err := a.o.Jobs.Confirm(ctx, id, c.user.ID, kind, place)
 	switch {
 	case errors.Is(err, linkjobs.ErrNoJob):
 		writeError(w, http.StatusNotFound, noOffer)

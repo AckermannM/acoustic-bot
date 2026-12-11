@@ -83,6 +83,12 @@ type Track struct {
 	// Stream is set for a Stream: audio from the link URL that isn't in
 	// the Library. Its ID is 0, and Options.OpenStream opens its audio.
 	Stream bool `json:"stream"`
+	// Pending is set for a pending item: one item of a playlist save, the
+	// Link job of this ID, that isn't saved yet. It has the title, artist
+	// and duration from the playlist's listing, URL is its link, and its
+	// ID is 0. Options.AwaitPending waits for its audio; once saved, it
+	// becomes its Library Track (Manager.Saved).
+	Pending int64 `json:"pending,omitempty"`
 	// Path is the file the Track's audio is in.
 	Path string `json:"-"`
 	// URL is the link a Station's or a Stream's audio comes from.
@@ -164,6 +170,14 @@ type Options struct {
 	// Instance's Queue, so that its audio can be fetched ahead. It must
 	// return at once.
 	Upcoming func(t Track)
+	// AwaitPending waits until the pending item t (Track.Pending) is
+	// saved, and returns the Library Track it became; nil means the
+	// Instances play no pending items. Meanwhile it tells ctx's listener
+	// (package progress) why the audio isn't there yet, Fetching for the
+	// download or WaitingForEgress, and the Instance shows the item as
+	// buffering. It is called when the item comes up to play, which is
+	// when it matters most that it is saved soon.
+	AwaitPending func(ctx context.Context, t Track) (Track, error)
 	// Chat, if set, answers the chat messages an Instance receives, one
 	// at a time; the Instance sends back what it returns, unless "".
 	Chat func(ctx context.Context, id int64, m voice.Message) string
@@ -276,6 +290,9 @@ var (
 	ErrNotSeekable = errors.New("can't seek in live audio")
 	// errNoStreams fails a Stream on Instances that can't open one.
 	errNoStreams = errors.New("this Host plays no Streams")
+	// errNoPending fails a pending item on Instances that can't wait for
+	// one.
+	errNoPending = errors.New("this Host saves no playlists")
 )
 
 // NewManager returns a Manager with no Instance running.
@@ -845,7 +862,7 @@ func (m *Manager) ForgetStreams() {
 
 // isTrack reports whether t is a Track from the Library, not a Station or
 // a Stream.
-func (t Track) isTrack() bool { return !t.Station && !t.Stream }
+func (t Track) isTrack() bool { return !t.Station && !t.Stream && t.Pending == 0 }
 
 func (m *Manager) forgetAll(gone func(Track) bool) {
 	for _, r := range m.allRuns() {
@@ -1426,6 +1443,11 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 	switch {
 	case p.Station:
 		src, err = r.m.o.Stream(p.URL)
+	case p.Pending != 0 && r.m.o.AwaitPending == nil:
+		err = errNoPending
+	case p.Pending != 0:
+		buf = r.newBuffer(BufferDownloading)
+		src = buf.source(r.pendingSource(progress.With(context.Background(), buf.tell), p.Track, from))
 	case p.Stream && r.m.o.OpenStream == nil:
 		err = errNoStreams
 	case p.Stream:
