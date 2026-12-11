@@ -100,7 +100,7 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 	done, err := a.o.Jobs.Save(r.Context(), req.URL, c.user.ID, c.perms).Wait(r.Context())
 	res := done.Saved
 	if err != nil {
-		if r.Context().Err() != nil || a.downloadOff(w, err) {
+		if r.Context().Err() != nil || linkJobCancelled(w, err) || a.downloadOff(w, err) {
 			return
 		}
 		slog.InfoContext(r.Context(), "a link wasn't saved", "url", req.URL, "err", err)

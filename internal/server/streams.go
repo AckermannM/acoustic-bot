@@ -45,7 +45,7 @@ func (a *api) streamLink(w http.ResponseWriter, r *http.Request, c *caller) {
 	out, err := a.o.Jobs.Stream(r.Context(), req.URL, c.user.ID).Wait(r.Context())
 	tracks := out.Tracks
 	if err != nil {
-		if r.Context().Err() != nil {
+		if r.Context().Err() != nil || linkJobCancelled(w, err) {
 			return
 		}
 		slog.InfoContext(r.Context(), "a link didn't play", "url", req.URL, "err", err)

@@ -11,28 +11,35 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
-// links is a fake server.Links: "https://x/mix" is a playlist of three,
+// links is a fake Streamer: "https://x/mix" is a playlist of three,
 // "https://x/none" is refused as no Egress would take it, any other link
-// is one Stream named after it.
+// is one Stream named after it. Like the Streamer, it tells the Link job
+// it is reading the link, then fetching the first item.
 type links struct {
 	mu    sync.Mutex
 	asked []int64
-	// resolving, if set, runs while a link is looked up.
-	resolving func()
+	// resolving, if set, runs while a link is looked up, with the Link
+	// job's context; its error, if any, is the lookup's.
+	resolving func(ctx context.Context) error
 }
 
-func (l *links) Resolve(_ context.Context, link string, user int64) ([]instance.Track, error) {
+func (l *links) Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
 	resolving := l.resolving
 	l.mu.Unlock()
+	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	if resolving != nil {
-		resolving()
+		if err := resolving(ctx); err != nil {
+			return nil, err
+		}
 	}
+	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: strings.TrimPrefix(link, "https://x/")})
 	switch link {
 	case "https://x/none":
 		return nil, egress.ErrNoEgress
