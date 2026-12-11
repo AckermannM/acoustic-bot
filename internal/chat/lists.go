@@ -1,15 +1,11 @@
 package chat
 
-import (
-	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
-)
-
-// partOf is what an answer adds when link named a video and the playlist
-// it was opened from: only the video played (ADR-0005), and the command
-// named name, sent the playlist's own link, queues all of it. "" if link
-// named no such playlist.
-func partOf(c Call, link, name string) string {
-	list := ytdlp.PlaylistOf(link)
+// wholePlaylistNote is what an answer adds when the link named a video
+// and list, the playlist it was opened from, as the lookup found
+// (linkjobs.Outcome.List): only the video played (ADR-0005), and the
+// command named name, sent the playlist's own link, queues all of it. ""
+// if there is no such playlist.
+func wholePlaylistNote(c Call, list, name string) string {
 	if list == "" {
 		return ""
 	}

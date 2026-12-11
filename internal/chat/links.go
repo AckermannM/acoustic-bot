@@ -70,9 +70,9 @@ func (r *Router) streamLink(c Call, now bool) string {
 }
 
 // linkCommand runs a link command, named name, for the link c names, as
-// a Link job that start starts and that must end within timeout; answer
-// waits for the job and returns the answer. Only Users can start yt-dlp
-// jobs.
+// a Link job that start starts on a context of its own, which ends after
+// timeout, or never if 0; answer waits for the job and returns the
+// answer. Only Users can start yt-dlp jobs.
 //
 // A command whose answer takes longer than LinkWait says why it is slow
 // instead, and then, with Later, says it once for each slow phase the
@@ -90,7 +90,10 @@ func (r *Router) linkCommand(c Call, name string, timeout time.Duration,
 	if r.o.Player.Status(c.Instance.ID).State != instance.Connected {
 		return notConnectedReply
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), timeout)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(c.Ctx))
+	if timeout > 0 {
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(c.Ctx), timeout)
+	}
 	job := start(ctx, link)
 	answered := make(chan string, 1)
 	go func() {
@@ -109,7 +112,7 @@ func (r *Router) linkCommand(c Call, name string, timeout time.Duration,
 	reply := ""
 	// Reading a link without knowing more is said only now: later, it
 	// comes right before the playlist's name or the item fetched.
-	said := map[string]bool{readingLine: true}
+	said := map[lineKind]bool{readingLine: true}
 	if kind, line := slowLine(states[len(states)-1], link); line != "" {
 		said[kind], reply = true, line
 	}
@@ -120,19 +123,14 @@ func (r *Router) linkCommand(c Call, name string, timeout time.Duration,
 // tellSlow says, with Later, why job is slow each time it enters a slow
 // phase it hasn't said yet, from its from-th state on, until there is an
 // answer; then the answer. said are the kinds of lines said already.
-func (r *Router) tellSlow(c Call, job *linkjobs.Job, link string, from int, more <-chan struct{}, said map[string]bool, answered <-chan string) {
+func (r *Router) tellSlow(c Call, job *linkjobs.Job, link string, from int, more <-chan struct{}, said map[lineKind]bool, answered <-chan string) {
 	tell := func(text string) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), chatLaterTimeout)
 		defer cancel()
 		r.o.Later(ctx, c.Instance.ID, c.Message, text)
 	}
-	for {
-		select {
-		case a := <-answered:
-			tell(a)
-			return
-		case <-more:
-		}
+	// sayNew says the lines of the states since from not said yet.
+	sayNew := func() {
 		var states []linkjobs.State
 		states, more = job.Since(from)
 		from += len(states)
@@ -143,42 +141,63 @@ func (r *Router) tellSlow(c Call, job *linkjobs.Job, link string, from int, more
 			}
 		}
 	}
+	for {
+		select {
+		case a := <-answered:
+			// The phases the job went through before it answered come
+			// first, in order.
+			sayNew()
+			tell(a)
+			return
+		case <-more:
+			sayNew()
+		}
+	}
+}
+
+// lineKind is a kind of slow line: its phase, and which part of it, so
+// that each is said once.
+type lineKind struct {
+	phase progress.Phase
+	// part is 1 for a playlist read, and a save's quarter.
+	part int
 }
 
 // readingLine is the kind of line that says a link is read, before more
 // is known.
-const readingLine = "reading"
+var readingLine = lineKind{phase: progress.Reading}
 
 // slowLine says why a job in state s, for link, is slow, and which kind
-// of line that is, so that each kind is said once: "" for a state that
-// isn't slow.
-func slowLine(s linkjobs.State, link string) (kind, line string) {
+// of line that is: "" for a state that isn't slow.
+func slowLine(s linkjobs.State, link string) (kind lineKind, line string) {
+	kind = lineKind{phase: s.Phase}
 	switch s.Phase {
 	case progress.WaitingForEgress:
 		egress := "your Egress"
 		if s.Egress != "" {
 			egress += " " + s.Egress
 		}
-		return "egress", fmt.Sprintf("Waiting for %s to come online (up to %s) …", egress, minutes(s.Wait))
+		return kind, fmt.Sprintf("Waiting for %s to come online (up to %s) …", egress, minutes(s.Wait))
 	case progress.Reading:
-		if s.Playlist != "" {
-			return "playlist", fmt.Sprintf("Reading playlist %s (%d %s) …", s.Playlist, s.Items, plural(s.Items, "item", "items"))
+		if s.Name != "" {
+			kind.part = 1
+			return kind, fmt.Sprintf("Reading playlist %s (%d %s) …", s.Name, s.Items, plural(s.Items, "item", "items"))
 		}
-		return readingLine, "Reading " + link + " …"
+		return kind, "Reading " + link + " …"
 	case progress.Fetching:
-		return "fetching", "Fetching " + s.Item + " …"
+		return kind, "Fetching " + s.Item + " …"
 	case progress.Saving:
 		// At most one line each quarter of a playlist save; its end is
 		// the answer.
 		done := s.Saved + s.Failed
 		if s.Total == 0 || done == s.Total {
-			return "", ""
+			return kind, ""
 		}
-		if q := done * 4 / s.Total; q > 0 {
-			return fmt.Sprintf("saving-%d", q), fmt.Sprintf("Saving %s: %d of %d …", s.Playlist, done, s.Total)
+		if kind.part = done * 4 / s.Total; kind.part > 0 {
+			return kind, fmt.Sprintf("Saving %s: %d of %d …", s.Name, done, s.Total)
 		}
 	}
-	return "", ""
+	return kind, ""
 }
 
 // minutes writes d in whole minutes, at least one.
@@ -194,10 +213,10 @@ const chatLaterTimeout = 10 * time.Second
 func (r *Router) playLink(ctx context.Context, c Call, job *linkjobs.Job, now bool) string {
 	out, err := job.Wait(ctx)
 	if err != nil {
-		r.log.Info("chat: a link didn't play", "url", job.State().Link, "err", err)
+		r.log.Info("chat: a link didn't play", "url", job.Link(), "err", err)
 		return "Can't play that link: " + strings.TrimSuffix(err.Error(), ".") + "."
 	}
-	tracks, link := out.Tracks, job.State().Link
+	tracks := out.Tracks
 	// Streaming may have been switched off, and the Queues emptied of
 	// Streams, while the link was looked up.
 	if off, err := r.off(ctx, feature.Streaming); err != nil {
@@ -213,9 +232,9 @@ func (r *Router) playLink(ctx context.Context, c Call, job *linkjobs.Job, now bo
 	first, rest := tracks[0], tracks[1:]
 	switch {
 	case len(rest) == 0 && pos == 0:
-		return "Playing " + first.Name() + " now." + partOf(c, link, "qytstream")
+		return "Playing " + first.Name() + " now." + wholePlaylistNote(c, out.List, "qytstream")
 	case len(rest) == 0:
-		return fmt.Sprintf("Queued %s at position %d.", first.Name(), pos) + partOf(c, link, "qytstream")
+		return fmt.Sprintf("Queued %s at position %d.", first.Name(), pos) + wholePlaylistNote(c, out.List, "qytstream")
 	case pos == 0:
 		return fmt.Sprintf("Playing %s now; %d more from the playlist are next in the Queue.", first.Name(), len(rest))
 	}

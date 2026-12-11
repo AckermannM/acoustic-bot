@@ -80,7 +80,7 @@ func (s *saver) Look(ctx context.Context, link string, user int64, _ access.Set)
 	if err != nil {
 		return downloads.Result{}, nil, err
 	}
-	res := downloads.Result{Tracks: []store.Track{t}, Added: 1}
+	res := downloads.Result{Tracks: []store.Track{t}, Added: 1, List: listOf(link)}
 	if link == "https://x/stopped" {
 		res.Stopped = 2
 	}
@@ -281,12 +281,12 @@ func TestAPlaylistFromALinkIsRefreshedByHand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := h.db.CreateLinkPlaylist(ctx, "The Mix", "https://x/mix", nil, owner.ID, time.Now())
+	p, err := h.db.CreateLinkPlaylist(ctx, "Road trip", "https://x/playlist", nil, owner.ID, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	res := h.owner.do(http.MethodGet, fmt.Sprintf("/api/v1/playlists/%d", p.ID), "")
-	if !strings.Contains(res.Body.String(), `"sourceUrl":"https://x/mix"`) {
+	if !strings.Contains(res.Body.String(), `"sourceUrl":"https://x/playlist"`) {
 		t.Errorf("Playlist = %s, want its source URL", res.Body)
 	}
 	res = h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/playlists/%d/refresh", p.ID), "")
@@ -407,7 +407,7 @@ func TestWithDownloadingLinksOffNobodySavesALinkOwnersIncluded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := h.db.CreateLinkPlaylist(ctx, "The Mix", "https://x/mix", nil, owner.ID, time.Now())
+	p, err := h.db.CreateLinkPlaylist(ctx, "Road trip", "https://x/playlist", nil, owner.ID, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

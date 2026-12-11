@@ -9,8 +9,10 @@ package linkjobs
 // in the Queue (Queue.Saved) and joins the Playlist once saved, so the
 // first plays without waiting for the rest. An item that fails leaves the
 // Queue (Queue.Unpend). Cancel, or downloading links going off (StopSaves,
-// or the Downloader refusing with downloads.ErrOff), stops the save: what
-// was saved stays, the remaining pending items leave the Queue.
+// or the Downloader refusing with downloads.ErrOff), stops the save at
+// once, yt-dlp and all: what was saved stays, the remaining pending items
+// leave the Queue. A save stopped by the switch ends done, not cancelled,
+// with its Tally's Off set, so that its requester is told why.
 
 import (
 	"context"
@@ -156,16 +158,12 @@ func (s *save) running() bool {
 	return s.ended.IsZero()
 }
 
-// stop stops the save after the item that downloads now, and returns
-// that item's link, "" for none.
-func (s *save) stop() string {
+// stop records that downloading links went off: the save starts no
+// more items.
+func (s *save) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopped = true
-	if s.current == nil {
-		return ""
-	}
-	return s.current.entry.Link
 }
 
 // isStopped reports whether stop was called.
@@ -258,7 +256,8 @@ func (it *item) finish(t instance.Track, err error) {
 // as Saving playlists says, and returns what it saved once it ended. It
 // fails only if the save couldn't begin, a SavingError if another save
 // of user's runs; a cancelled save gives what it saved, with
-// context.Canceled.
+// context.Canceled, and one stopped by downloading links going off what
+// it saved, with no error.
 func (j *Jobs) savePlaylist(ctx context.Context, job *Job, l *downloads.Listing, user int64, place Place) (Outcome, error) {
 	s := newSave(job, user, l)
 	j.mu.Lock()
@@ -292,8 +291,8 @@ func (j *Jobs) savePlaylist(ctx context.Context, job *Job, l *downloads.Listing,
 	}
 	total := len(l.Entries)
 	tell := func() {
-		progress.Tell(ctx, progress.Report{Phase: progress.Saving, Playlist: l.Name, Items: l.Items,
-			Saved: len(res.Tracks), Failed: res.Failed, Stopped: res.Stopped, Total: total})
+		progress.Tell(ctx, progress.Report{Phase: progress.Saving, Playlist: l.Playlist,
+			Tally: progress.Tally{Saved: len(res.Tracks), Failed: res.Failed, Stopped: res.Stopped, Total: total, Off: s.isStopped()}})
 	}
 	tell()
 	for ctx.Err() == nil {
@@ -329,10 +328,10 @@ func (j *Jobs) savePlaylist(ctx context.Context, job *Job, l *downloads.Listing,
 				j.o.Queue.Saved(job.id, it.entry.Link, pt)
 			}
 			it.finish(pt, nil)
-		case errors.Is(err, downloads.ErrOff):
+		case errors.Is(err, downloads.ErrOff) || s.isStopped():
 			res.Stopped++
 			s.stop()
-			it.finish(instance.Track{}, err)
+			it.finish(instance.Track{}, errNotSaved)
 		case ctx.Err() != nil:
 			it.finish(instance.Track{}, ctx.Err())
 		default:
@@ -349,16 +348,14 @@ func (j *Jobs) savePlaylist(ctx context.Context, job *Job, l *downloads.Listing,
 	if j.o.Queue != nil {
 		j.o.Queue.ForgetPending(job.id, "")
 	}
-	if err := ctx.Err(); err != nil {
-		out.Saved = res
-		return out, err
-	}
+	out.Saved = res
 	if s.isStopped() {
+		out.Saved.Stopped += rest
 		res.Stopped += rest
 		tell()
+		return out, nil
 	}
-	out.Saved = res
-	return out, nil
+	return out, ctx.Err()
 }
 
 // playable is the saved Track t as Instances play it.
@@ -420,22 +417,26 @@ func (j *Jobs) Upcoming(t instance.Track) {
 }
 
 // StopSaves stops every playlist save, as downloading links was switched
-// off: each finishes the item it downloads and starts no more, and its
-// other pending items leave the Queue at once.
+// off, the way Cancel does: yt-dlp stops, its Route is released, and the
+// save's pending items leave the Queue at once. Each save ends done, with
+// its Tally saying downloading links went off.
 func (j *Jobs) StopSaves() {
 	if j == nil {
 		return
 	}
 	j.mu.Lock()
-	running := map[int64]*save{}
-	for id, s := range j.saves {
-		running[id] = s
+	var running []*save
+	for _, s := range j.saves {
+		if s.running() {
+			running = append(running, s)
+		}
 	}
 	j.mu.Unlock()
-	for id, s := range running {
-		keep := s.stop()
+	for _, s := range running {
+		s.stop()
 		if j.o.Queue != nil {
-			j.o.Queue.ForgetPending(id, keep)
+			j.o.Queue.ForgetPending(s.job.id, "")
 		}
+		s.job.interrupt()
 	}
 }

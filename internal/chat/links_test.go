@@ -20,7 +20,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
-// linker is a fake Streamer: "https://x/mix" is a playlist of three,
+// linker is a fake Streamer: "https://x/playlist" is a playlist of three,
 // "https://x/none" is refused as no Egress would take it, and any other
 // link is one Stream named after it. It says which phase it is in, as
 // the Streamer does: reading, then fetching the first item. Like the
@@ -35,7 +35,7 @@ type linker struct {
 	resolving func()
 }
 
-func (l *linker) Look(ctx context.Context, link string, user int64) ([]instance.Track, *streams.Listing, error) {
+func (l *linker) Look(ctx context.Context, link string, user int64) (streams.Found, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
 	script, resolving := l.script, l.resolving
@@ -49,18 +49,18 @@ func (l *linker) Look(ctx context.Context, link string, user int64) ([]instance.
 	}
 	switch link {
 	case "https://x/none":
-		return nil, nil, egress.ErrNoEgress
-	case "https://x/mix":
-		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: "Mix", Items: 3})
-		l := &streams.Listing{Name: "Mix", Items: 3}
+		return streams.Found{}, egress.ErrNoEgress
+	case "https://x/playlist":
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Name: "Road trip", Items: 3})
+		l := &streams.Listing{Name: "Road trip", Items: 3}
 		for i := range 3 {
 			l.Tracks = append(l.Tracks, instance.Track{Stream: true, URL: fmt.Sprintf("https://x/%d", i), Title: fmt.Sprintf("Item %d", i), Requester: user})
 		}
-		return nil, l, nil
+		return streams.Found{Listing: l}, nil
 	}
 	out := []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}
 	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: out[0].Title})
-	return out, nil, nil
+	return streams.Found{Tracks: out, List: listOf(link)}, nil
 }
 
 func (l *linker) Start(ctx context.Context, list *streams.Listing) ([]instance.Track, error) {
@@ -92,7 +92,7 @@ func (l *later) next(t *testing.T) string {
 	case s := <-l.got:
 		return s
 	case <-time.After(10 * time.Second):
-		t.Fatal("nothing more was said")
+		t.Fatalf("nothing more was said after %q", l.all())
 		return ""
 	}
 }
@@ -218,7 +218,7 @@ func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
 		}
 	}
 	const want = "An Owner turned off streaming links in Host settings."
-	if got := b.say(bobTS, "!qytstream https://x/mix"); got != want {
+	if got := b.say(bobTS, "!qytstream https://x/playlist"); got != want {
 		t.Errorf("!qytstream = %q, want %q", got, want)
 	}
 	if len(p.queue) != 0 {
@@ -252,7 +252,7 @@ func TestYTStreamWithAPlaylistQueuesItsItemsAfterTheFirst(t *testing.T) {
 	b.say(bobTS, "!q blue monday")
 	b.say(bobTS, "!q ceremony")
 
-	got := b.say(bobTS, "!ytstream https://x/mix")
+	got := b.say(bobTS, "!ytstream https://x/playlist")
 	if p.playing.Title != "Item 0" {
 		t.Fatalf("playing %+v, want the first item", p.playing)
 	}
@@ -267,7 +267,7 @@ func TestYTStreamWithAPlaylistQueuesItsItemsAfterTheFirst(t *testing.T) {
 		t.Errorf("!ytstream = %q", got)
 	}
 
-	b.say(bobTS, "!qytstream https://x/mix")
+	b.say(bobTS, "!qytstream https://x/playlist")
 	if n := len(p.queue); n != 6 || p.queue[3].Track.Title != "Item 0" || p.queue[5].Track.Title != "Item 2" {
 		t.Errorf("queue = %+v, want the playlist at the end", p.queue)
 	}
@@ -336,13 +336,13 @@ func TestASlowLinkSaysWhyOncePerPhaseThenAnswers(t *testing.T) {
 		progress.Tell(ctx, progress.Report{Phase: progress.WaitingForEgress, Egress: "Bob's PC", Wait: 10 * time.Minute})
 	}
 
-	got := b.say(bobTS, "!ytstream https://x/mix")
+	got := b.say(bobTS, "!ytstream https://x/playlist")
 	if want := "Waiting for your Egress Bob's PC to come online (up to 10 min) …"; got != want || p.playing != nil {
 		t.Errorf("!ytstream = %q, playing %+v; want %q", got, p.playing, want)
 	}
 	close(online)
 	want := []string{
-		"Bob: Reading playlist Mix (3 items) …",
+		"Bob: Reading playlist Road trip (3 items) …",
 		"Bob: Fetching Item 0 …",
 		"Bob: Playing Item 0 now; 2 more from the playlist are next in the Queue.",
 	}

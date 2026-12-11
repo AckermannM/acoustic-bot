@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/AckermannM/acoustic-bot/internal/feature"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
+	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
 // linkJobInfo is one state of a Link job, as the "linkJob" event shows it
@@ -33,8 +36,9 @@ type linkJobInfo struct {
 	// Saved of Total items of a playlist save are saved (saving).
 	Saved int `json:"saved,omitempty"`
 	Total int `json:"total,omitempty"`
-	// Failed items of a playlist save couldn't be saved; Stopped weren't
-	// started because downloading links was switched off, for Reason.
+	// Failed items of a playlist save couldn't be saved; Stopped weren't,
+	// because downloading links was switched off. Reason is why it was,
+	// set whenever that stopped the save.
 	Failed  int    `json:"failed,omitempty"`
 	Stopped int    `json:"stopped,omitempty"`
 	Reason  string `json:"reason,omitempty"`
@@ -46,10 +50,10 @@ func (a *api) newLinkJobInfo(s linkjobs.State) linkJobInfo {
 	out := linkJobInfo{
 		ID: s.ID, Kind: s.Kind, Link: s.Link, Phase: string(s.Phase),
 		Egress: s.Egress, WaitSeconds: int(s.Wait.Seconds()),
-		Playlist: s.Playlist, Items: s.Items, Count: s.Count, Item: s.Item, Saved: s.Saved, Total: s.Total,
+		Playlist: s.Name, Items: s.Items, Count: s.Count, Item: s.Item, Saved: s.Saved, Total: s.Total,
 		Failed: s.Failed, Stopped: s.Stopped,
 	}
-	if s.Stopped > 0 {
+	if s.Off || s.Stopped > 0 {
 		out.Reason = a.features.Reason(feature.Downloads)
 	}
 	if s.Err != nil {
@@ -58,7 +62,12 @@ func (a *api) newLinkJobInfo(s linkjobs.State) linkJobInfo {
 	return out
 }
 
-const noLinkJob = "There is no such link job running."
+// fromLinkJobs is the text of an error of package linkjobs, as an
+// answer: a sentence.
+func fromLinkJobs(err error) string {
+	s := err.Error()
+	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
 
 // offered answers a link request whose Link job read a playlist and
 // waits to be confirmed: nothing is queued yet.
@@ -78,13 +87,28 @@ type offerInfo struct {
 	Count    int    `json:"count"`
 }
 
-func newOffered(job *linkjobs.Job, o linkjobs.Offer) offered {
-	return offered{offerInfo{Job: job.ID(), Kind: job.State().Kind, Link: job.State().Link, Playlist: o.Playlist, Items: o.Items, Count: o.Count}}
+func newOffered(job *linkjobs.Job, p progress.Playlist) offered {
+	return offered{offerInfo{Job: job.ID(), Kind: job.Kind(), Link: job.Link(), Playlist: p.Name, Items: p.Items, Count: p.Count}}
 }
 
 // confirmRequest confirms a Link job's offer.
 type confirmRequest struct {
 	Queue bool `json:"queue"`
+}
+
+// readConfirm reads the confirmation of an offer to play or save on the
+// path's Instance, which must be connected, or answers why not.
+func (a *api) readConfirm(w http.ResponseWriter, r *http.Request) (store.Instance, confirmRequest, bool) {
+	var req confirmRequest
+	in, ok := a.loadInstance(w, r)
+	if !ok || !readJSON(w, r, &req, "Send a JSON object, with queue: true to add the playlist to the Queue.") {
+		return in, req, false
+	}
+	if a.o.Instances.Status(in.ID).State != instance.Connected {
+		notConnected(w)
+		return in, req, false
+	}
+	return in, req, true
 }
 
 const noOffer = "There is no such link job waiting for a confirmation."
@@ -103,12 +127,11 @@ func (a *api) confirmLinkJob(ctx context.Context, w http.ResponseWriter, r *http
 	case errors.Is(err, linkjobs.ErrNoJob):
 		writeError(w, http.StatusNotFound, noOffer)
 	case errors.Is(err, linkjobs.ErrNotYourOffer):
-		writeError(w, http.StatusForbidden, "Only whoever started a link job may confirm it.")
+		writeError(w, http.StatusForbidden, fromLinkJobs(err))
 	case errors.Is(err, linkjobs.ErrNotOffered):
-		writeError(w, http.StatusConflict, "That link job isn't waiting for a confirmation.")
+		writeError(w, http.StatusConflict, fromLinkJobs(err))
 	case errors.As(err, &saving):
-		writeRefusal(w, http.StatusConflict, codeAlreadySaving,
-			fmt.Sprintf("You're already saving %s (%d of %d); cancel it or wait.", saving.Playlist, saving.Done, saving.Total))
+		writeRefusal(w, http.StatusConflict, codeAlreadySaving, fromLinkJobs(err))
 	case err != nil:
 		internalError(w, r, "confirm a link job", err)
 	default:
@@ -120,16 +143,16 @@ func (a *api) confirmLinkJob(ctx context.Context, w http.ResponseWriter, r *http
 // cancelLinkJob cancels a running Link job: yt-dlp stops, and its Egress
 // is released. Only whoever started it, or an Owner, may.
 func (a *api) cancelLinkJob(w http.ResponseWriter, r *http.Request, c *caller) {
-	id, ok := pathID(w, r, noLinkJob)
+	id, ok := pathID(w, r, fromLinkJobs(linkjobs.ErrNoJob))
 	if !ok {
 		return
 	}
 	err := a.o.Jobs.Cancel(id, c.user.ID, c.user.Owner)
 	switch {
 	case errors.Is(err, linkjobs.ErrNoJob):
-		writeError(w, http.StatusNotFound, noLinkJob)
+		writeError(w, http.StatusNotFound, fromLinkJobs(err))
 	case errors.Is(err, linkjobs.ErrNotYours):
-		writeError(w, http.StatusForbidden, "Only whoever started a link job, or an Owner, may cancel it.")
+		writeError(w, http.StatusForbidden, fromLinkJobs(err))
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

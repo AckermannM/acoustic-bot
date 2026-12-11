@@ -271,11 +271,11 @@ func TestAPlaylistJobSaysItsNameAndItemCountWhenRead(t *testing.T) {
 	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.TakePlaylists)
 	var read []linkjobs.State
 	for _, s := range all(t, job) {
-		if s.Phase == progress.Reading && s.Playlist != "" {
+		if s.Phase == progress.Reading && s.Name != "" {
 			read = append(read, s)
 		}
 	}
-	if len(read) != 1 || read[0].Playlist != "Road trip" || read[0].Items != 3 {
+	if len(read) != 1 || read[0].Name != "Road trip" || read[0].Items != 3 {
 		t.Errorf("read the playlist as %+v, want Road trip with 3 items once", read)
 	}
 }

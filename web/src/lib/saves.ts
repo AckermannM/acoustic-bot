@@ -4,9 +4,7 @@
 // the Host, so this outlives the Queue page, as the toasts do.
 import { toast } from "svelte-sonner";
 import { cancelLinkJob, type LinkJob } from "./api";
-import { onLinkJob, phaseText, saveSummary } from "./link-jobs";
-
-const ended = (j: LinkJob) => j.phase === "done" || j.phase === "failed" || j.phase === "cancelled";
+import { ended, onLinkJob, phaseText, saveSummary } from "./link-jobs";
 
 /** Follows the playlist save job in a toast, from its latest state known. */
 export function followSave(latest: LinkJob) {

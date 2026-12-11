@@ -145,11 +145,23 @@ func New(o Options) *Streamer {
 // Guest). The first Stream's audio is fetched before Resolve returns,
 // unless it is live, so that it can play at once.
 func (s *Streamer) Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error) {
-	tracks, l, err := s.Look(ctx, link, user)
-	if err != nil || l == nil {
-		return tracks, err
+	found, err := s.Look(ctx, link, user)
+	if err != nil || found.Listing == nil {
+		return found.Tracks, err
 	}
-	return s.Start(ctx, l)
+	return s.Start(ctx, found.Listing)
+}
+
+// Found is what Look found a link holds: one Stream, or a playlist's
+// Listing.
+type Found struct {
+	// Tracks is the one Stream, ready to play; nil for a playlist.
+	Tracks []instance.Track
+	// Listing is the playlist's; nil for one Stream.
+	Listing *Listing
+	// List is the playlist the link named besides its one item, which
+	// wasn't expanded (ytdlp.Info.List); "" if none.
+	List string
 }
 
 // Listing is a playlist link read but not played yet.
@@ -166,27 +178,27 @@ type Listing struct {
 // Listing, with nothing fetched and no Egress held, so that whoever asked
 // can confirm it first, then Start it. One item it carries on with, as
 // Resolve does, and gives its Stream, ready to play.
-func (s *Streamer) Look(ctx context.Context, link string, user int64) ([]instance.Track, *Listing, error) {
+func (s *Streamer) Look(ctx context.Context, link string, user int64) (Found, error) {
 	if !weblink.Valid(link) {
-		return nil, nil, weblink.ErrNotALink
+		return Found{}, weblink.ErrNotALink
 	}
 	rt, err := s.o.Router.Route(ctx, egress.Job{User: user, URL: link})
 	if err != nil {
-		return nil, nil, err
+		return Found{}, err
 	}
 	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	info, err := s.o.YTDLP.Info(ctx, link, rt.Proxy())
 	if err != nil {
 		rt.Done(context.WithoutCancel(ctx))
-		return nil, nil, err
+		return Found{}, err
 	}
 	if info.IsPlaylist() {
 		rt.Done(context.WithoutCancel(ctx))
 		limit, err := s.o.PlaylistMax(ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("read the playlist link setting: %w", err)
+			return Found{}, fmt.Errorf("read the playlist link setting: %w", err)
 		}
-		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: progress.Playlist{Name: info.Title, Items: len(info.Entries)}})
 		l := &Listing{Name: info.Title, Items: len(info.Entries)}
 		for _, e := range info.Entries {
 			if len(l.Tracks) == limit {
@@ -198,13 +210,13 @@ func (s *Streamer) Look(ctx context.Context, link string, user int64) ([]instanc
 			l.Tracks = append(l.Tracks, stream(e, user))
 		}
 		if len(l.Tracks) == 0 {
-			return nil, nil, ytdlp.ErrEmptyPlaylist
+			return Found{}, ytdlp.ErrEmptyPlaylist
 		}
-		return nil, l, nil
+		return Found{Listing: l}, nil
 	}
 	if info.Upcoming() {
 		rt.Done(context.WithoutCancel(ctx))
-		return nil, nil, ytdlp.ErrNotStarted
+		return Found{}, ytdlp.ErrNotStarted
 	}
 	t := stream(info, user)
 	if t.URL == "" {
@@ -212,9 +224,9 @@ func (s *Streamer) Look(ctx context.Context, link string, user int64) ([]instanc
 	}
 	// It is fetched on the Route its link was read on.
 	if err := s.first(ctx, t, rt); err != nil {
-		return nil, nil, err
+		return Found{}, err
 	}
-	return []instance.Track{t}, nil, nil
+	return Found{Tracks: []instance.Track{t}, List: info.List}, nil
 }
 
 // Start fetches the first of a playlist's Streams, through an Egress

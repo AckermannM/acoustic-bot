@@ -120,7 +120,7 @@ func (i Info) Link() string {
 // Mix never expands: with a video it is the video, without one Info
 // refuses it with ErrMix before running yt-dlp.
 func (p Program) Info(ctx context.Context, link, proxy string) (Info, error) {
-	list := PlaylistOf(link)
+	list := playlistOf(link)
 	if y, ok := readYouTube(link); ok && y.mix() {
 		if y.video == "" {
 			return Info{}, ErrMix

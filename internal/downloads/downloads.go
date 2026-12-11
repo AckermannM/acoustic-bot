@@ -162,12 +162,10 @@ func (d *Downloader) Download(ctx context.Context, link string, user int64, perm
 
 // Listing is a playlist link read but not saved yet.
 type Listing struct {
-	// Name and Items are the playlist's name and how many items it has.
-	Name  string
-	Items int
-	// Count is how many of its items would be saved: up to the Host's
-	// cap, those that can't be saved left out.
-	Count int
+	// Playlist is its name, how many items it has, and how many of them
+	// would be saved: up to the Host's cap, those that can't be saved
+	// left out.
+	progress.Playlist
 	// Entries are the Count items that would be saved, in order.
 	Entries []Entry
 
@@ -229,8 +227,8 @@ func (d *Downloader) Look(ctx context.Context, link string, user int64, perms ac
 		if len(entries) == 0 {
 			return Result{}, nil, ytdlp.ErrEmptyPlaylist
 		}
-		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
-		l := &Listing{Name: info.Title, Items: len(info.Entries), Count: len(entries), info: info, source: source, known: p}
+		l := &Listing{Playlist: progress.Playlist{Name: info.Title, Items: len(info.Entries), Count: len(entries)}, info: info, source: source, known: p}
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: progress.Playlist{Name: l.Name, Items: l.Items}})
 		for _, e := range entries {
 			m := meta(e)
 			l.Entries = append(l.Entries, Entry{Link: e.Link(), Title: m.Title, Artist: m.Artist, Duration: m.Duration})

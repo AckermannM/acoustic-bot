@@ -59,13 +59,13 @@ func TestAPlaylistLinkIsOfferedAndNothingIsFetched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := out.Offer; o == nil || o.Playlist != "Road trip" || o.Items != 3 || o.Count != 3 {
+	if o := out.Offer; o == nil || o.Name != "Road trip" || o.Items != 3 || o.Count != 3 {
 		t.Errorf("offer = %+v, want Road trip, 3 items, 3 to queue", o)
 	}
 	if len(out.Tracks) != 0 {
 		t.Errorf("Tracks = %+v, want none before it is confirmed", out.Tracks)
 	}
-	if s := job.State(); s.Phase != progress.Offered || s.Playlist != "Road trip" || s.Items != 3 || s.Count != 3 {
+	if s := job.State(); s.Phase != progress.Offered || s.Name != "Road trip" || s.Items != 3 || s.Count != 3 {
 		t.Errorf("state = %+v, want it offered with the playlist", s)
 	}
 	if f.router.stillOpen() != 0 {
@@ -231,7 +231,7 @@ func TestAPlaylistSaveIsOfferedWithHowManyWillBeSaved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := out.Offer; o == nil || o.Playlist != "Road trip" || o.Items != 87 || o.Count != 50 {
+	if o := out.Offer; o == nil || o.Name != "Road trip" || o.Items != 87 || o.Count != 50 {
 		t.Errorf("offer = %+v, want Road trip, 87 items, 50 to save", o)
 	}
 	if _, saved := s.counts(); len(saved) != 0 {
