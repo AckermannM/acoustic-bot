@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -34,7 +35,7 @@ func TestNoRouteReturnsAudio(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cacheDir, strings.Repeat("a", 64)), []byte(stream), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	o.Links = &links{}
+	o.Jobs = linkjobs.New(linkjobs.Options{Streams: &links{}})
 	h := startHost(t, db, newPlatform(), o, nil)
 	if res := h.owner.do(http.MethodPost, "/api/v1/setup", credentials("alice", "correct horse")); res.Code != http.StatusCreated {
 		t.Fatalf("setup: status = %d", res.Code)

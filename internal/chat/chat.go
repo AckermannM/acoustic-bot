@@ -18,6 +18,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -55,15 +56,14 @@ type Options struct {
 	// TrackPath returns the file a Track's blob is in; the playback
 	// commands need it.
 	TrackPath func(blob string) (string, error)
-	// Links, if set with Player, adds the commands that play links as
-	// Streams.
-	Links Links
-	// Downloads, if set with Player, adds the commands that save links
-	// to the Library and play them.
-	Downloads Downloads
-	// Later, if set, sends an answer to the chat message m on the
-	// Instance with that ID after its command returned, for link
-	// commands that take longer than LinkWait. Without it they wait.
+	// Jobs, if set with Player, runs the link commands as Link jobs: the
+	// commands that play links as Streams if it streams, those that save
+	// links to the Library and play them if it saves.
+	Jobs *linkjobs.Jobs
+	// Later, if set, sends a message in answer to the chat message m on
+	// the Instance with that ID after its command returned: for link
+	// commands that take longer than LinkWait, why they are slow and
+	// their answer. Without it they wait, silently.
 	Later func(ctx context.Context, instanceID int64, m voice.Message, text string)
 	// Whisper, if set, sends text privately to the sender to on the
 	// Instance with that ID, whatever the sender wrote in: !reset in the
@@ -152,10 +152,10 @@ func New(o Options, extra ...Command) *Router {
 	if o.Player != nil {
 		r.commands = append(r.commands, r.playback()...)
 	}
-	if o.Player != nil && o.Links != nil {
+	if o.Player != nil && o.Jobs.CanStream() {
 		r.commands = append(r.commands, r.links()...)
 	}
-	if o.Player != nil && o.Downloads != nil {
+	if o.Player != nil && o.Jobs.CanSave() {
 		r.commands = append(r.commands, r.downloadCommands()...)
 	}
 	return r

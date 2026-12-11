@@ -21,6 +21,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/weblink"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
@@ -164,6 +165,7 @@ func (d *Downloader) Download(ctx context.Context, link string, user int64, perm
 	if err != nil {
 		return Result{}, err
 	}
+	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	info, err := d.o.YTDLP.Info(ctx, link, rt.Proxy())
 	rt.Done(context.WithoutCancel(ctx))
 	if err != nil {
@@ -248,6 +250,7 @@ func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source strin
 	if len(entries) == 0 {
 		return Result{}, ytdlp.ErrEmptyPlaylist
 	}
+	progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
 	res := d.items(ctx, entries, folder, egress.Job{User: user}, user)
 	switch {
 	case len(res.Tracks) > 0:
@@ -455,6 +458,11 @@ func (d *Downloader) download(ctx context.Context, link string, m store.TrackMet
 		return store.Track{}, false, err
 	}
 	defer rt.Done(context.WithoutCancel(ctx))
+	item := m.Title
+	if item == "" {
+		item = link
+	}
+	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: item})
 	if err := os.MkdirAll(d.o.Dir, 0o700); err != nil {
 		return store.Track{}, false, err
 	}

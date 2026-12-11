@@ -18,6 +18,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/egress/wire"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
@@ -207,11 +208,12 @@ type Options struct {
 	// through proxyURL, and says what it found; egress.Check in
 	// production.
 	EgressCheck func(ctx context.Context, proxyURL string) (string, error)
-	// Links turns links into Streams for the web UI's Play; nil means the
-	// Host plays no links.
-	Links Links
-	// Downloads saves links to the Library for the web UI's Play & save,
-	// save to Library and refresh; nil means the Host saves no links.
+	// Jobs runs the web UI's link requests as Link jobs: Play and Queue
+	// if it streams, Play & save if it saves. nil means the Host plays and
+	// saves no links.
+	Jobs *linkjobs.Jobs
+	// Downloads saves Streams to the Library and refreshes Playlists;
+	// nil means the Host saves no links.
 	Downloads Downloads
 	// Cookies keeps the YouTube cookies Owners may give yt-dlp; nil means
 	// the Host keeps none.
