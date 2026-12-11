@@ -719,11 +719,41 @@ func TestSwitchingDownloadingOffAfterAFailedFirstItemSaysWhatFailedAndWhatStoppe
 	if err != nil {
 		t.Fatalf("err = %v, want the partial result", err)
 	}
-	if len(res.Tracks) != 0 || res.Failed != 1 || res.Stopped != 4 || res.Playlist != nil {
-		t.Errorf("result = %+v, want 1 failed, 4 not started, no Playlist", res)
+	if len(res.Tracks) != 0 || res.Failed != 1 || res.Stopped != 4 {
+		t.Errorf("result = %+v, want 1 failed, 4 not started", res)
 	}
-	if ps, _ := f.db.Playlists(t.Context()); len(ps) != 0 {
-		t.Errorf("Playlists = %+v, want none", ps)
+	// The Playlist was made when the save began, for Refresh to complete.
+	if ps, _ := f.db.Playlists(t.Context()); len(ps) != 1 || ps[0].Length != 0 || ps[0].SourceURL != mix {
+		t.Errorf("Playlists = %+v, want the empty Playlist of the link", ps)
+	}
+}
+
+func TestAPlaylistSaveMakesItsPlaylistFirstAndAddsEachItemAsItIsSaved(t *testing.T) {
+	f := newFixture(t)
+	_, l, err := f.d.Look(t.Context(), mix, f.user.ID, curator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.d.BeginPlaylist(t.Context(), l, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Playlist.Name != "The Mix" || s.Playlist.SourceURL != mix || s.Playlist.Length != 0 {
+		t.Errorf("Playlist at the start = %+v, want The Mix from the link, empty", s.Playlist)
+	}
+	entries := l.Entries
+	if len(entries) != 5 || entries[3].Link != item(3).URL || entries[3].Title != "Item 3" || entries[3].Artist != "Mixer" || entries[3].Duration != time.Minute {
+		t.Errorf("entries = %+v, want the 5 items with what the listing says of them", entries)
+	}
+	// Items may be saved out of order: the Playlist follows the saves.
+	for _, i := range []int{3, 0} {
+		if _, _, err := f.d.SaveItem(t.Context(), s, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tracks, _ := f.db.PlaylistTracks(t.Context(), s.Playlist.ID)
+	if len(tracks) != 2 || tracks[0].SourceURL != item(3).URL || tracks[1].SourceURL != item(0).URL {
+		t.Errorf("Playlist Tracks = %+v, want items 3 and 0", tracks)
 	}
 }
 

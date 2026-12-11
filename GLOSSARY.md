@@ -79,6 +79,10 @@ _Avoid_: URL entry (SinusBot's term), radio, Stream (a Stream is an unsaved link
 One link request in progress, from the web or chat, to play a link as **Streams** or save it to the **Library**: who asked for it, which phase it is in (waiting for an **Egress**, reading the link, fetching an item) and why it is slow, until it is done, fails or is cancelled. On the web, one that finds a playlist stops and offers it until its User confirms it.
 _Avoid_: Download (a Link job may only stream), task, request
 
+**Pending item**:
+A **Queue** item of a playlist save not saved to the **Library** yet: it has the title, artist and length from the playlist's listing and the **Link job** it belongs to, but no audio, and becomes its **Track** once saved.
+_Avoid_: Placeholder, stub
+
 ### Access
 
 **User**:

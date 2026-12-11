@@ -109,10 +109,11 @@ func serve() error {
 	}
 
 	// The chat commands play on the Instances, which pass them their chat,
-	// and the Instances open Streams with links: both are set before any
-	// Instance connects.
+	// and the Instances open Streams with links and wait for playlist
+	// saves: all are set before any Instance connects.
 	var commands *chat.Router
 	var links *streams.Streamer
+	var jobs *linkjobs.Jobs
 	streamCache, err := streams.OpenCache(filepath.Join(cfg.DataDir, "stream-cache"))
 	if err != nil {
 		return err
@@ -130,6 +131,9 @@ func serve() error {
 			return links.Open(ctx, t, from)
 		},
 		Upcoming: func(t instance.Track) { links.Upcoming(t) },
+		AwaitPending: func(ctx context.Context, t instance.Track) (instance.Track, error) {
+			return jobs.AwaitPending(ctx, t)
+		},
 		// An Instance that gave up, after a ban for example, stays
 		// disconnected after a restart too.
 		OnGiveUp: func(id int64, _ error) {
@@ -212,7 +216,7 @@ func serve() error {
 		Log:      log,
 	})
 	// Every link request, from chat or the web, runs as a Link job.
-	jobs := linkjobs.New(linkjobs.Options{Streams: links, Saves: saver, Log: log})
+	jobs = linkjobs.New(linkjobs.Options{Streams: links, Saves: saver, Queue: instances, Playable: library.Playable, Log: log})
 	commands = chat.New(chat.Options{
 		Store:     db,
 		SourceURL: cfg.SourceURL,

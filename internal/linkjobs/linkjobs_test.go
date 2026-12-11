@@ -72,6 +72,9 @@ func (r *router) stillOpen() int {
 type tube struct {
 	infos map[string]ytdlp.Info
 	hang  map[string]bool
+	// gates hold a link's download until closed; broken links fail.
+	gates  map[string]chan struct{}
+	broken map[string]bool
 
 	mu      sync.Mutex
 	started chan string
@@ -91,6 +94,22 @@ func (y *tube) Info(_ context.Context, link, _ string) (ytdlp.Info, error) {
 }
 
 func (y *tube) Download(ctx context.Context, link, _, dst string) error {
+	y.mu.Lock()
+	gate, broken := y.gates[link], y.broken[link]
+	y.mu.Unlock()
+	if gate != nil {
+		if y.started != nil {
+			y.started <- link
+		}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if broken {
+		return errors.New("Video unavailable")
+	}
 	if y.hang[link] {
 		y.started <- link
 		<-ctx.Done()

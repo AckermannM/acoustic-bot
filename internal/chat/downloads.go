@@ -39,8 +39,16 @@ func (r *Router) downloadLink(c Call, now bool) string {
 	if now {
 		name = "yt"
 	}
+	// A playlist's items are queued as pending items once its save
+	// begins, and play as each is saved.
+	place := func(pending []instance.Track) error {
+		if _, refused := r.playTracks(c, pending, now, "a playlist's items"); refused != "" {
+			return errors.New(refused)
+		}
+		return nil
+	}
 	return r.linkCommand(c, name, downloadTimeout, func(ctx context.Context, link string) *linkjobs.Job {
-		return r.o.Jobs.Save(ctx, link, c.User.ID, c.Permissions, linkjobs.TakePlaylists)
+		return r.o.Jobs.Save(ctx, link, c.User.ID, c.Permissions, linkjobs.TakePlaylists, place)
 	}, func(ctx context.Context, job *linkjobs.Job) string {
 		return r.saveLink(ctx, c, job, now)
 	})
@@ -53,6 +61,9 @@ func (r *Router) saveLink(ctx context.Context, c Call, job *linkjobs.Job, now bo
 	res, link := out.Saved, job.State().Link
 	if errors.Is(err, downloads.ErrOff) {
 		return r.o.Forced.Reason(feature.Downloads)
+	}
+	if out.Queued {
+		return r.savedPlaylist(res, err)
 	}
 	if err != nil {
 		r.log.Info("chat: a link wasn't saved", "url", link, "err", err)
@@ -97,6 +108,24 @@ func (r *Router) saveLink(ctx context.Context, c Call, job *linkjobs.Job, now bo
 		return fmt.Sprintf("%s. Playing %s now; %d more are next in the Queue.", said, tracks[0].Name(), len(tracks)-1)
 	}
 	return fmt.Sprintf("%s. Queued its %d Tracks from position %d.", said, len(tracks), pos)
+}
+
+// savedPlaylist sums up a playlist save that queued its items itself, as
+// pending items, and ended with err: nil, or cancelled.
+func (r *Router) savedPlaylist(res downloads.Result, err error) string {
+	name := "the playlist"
+	if res.Playlist != nil {
+		name = fmt.Sprintf("the Playlist %s (#%d)", res.Playlist.Name, res.Playlist.ID)
+	}
+	saved := len(res.Tracks)
+	if err != nil {
+		return fmt.Sprintf("Stopped saving %s: %d %s saved.", name, saved, plural(saved, "item was", "items were"))
+	}
+	if saved == 0 {
+		return "Nothing of " + name + " was saved: " + strings.TrimPrefix(r.shortfall(res), ", ") + "."
+	}
+	return fmt.Sprintf("Saved %s: %d new %s in the Library", name, res.Added, plural(res.Added, "Track", "Tracks")) +
+		r.shortfall(res) + "."
 }
 
 // shortfall says, each after ", ", how many of a playlist's items

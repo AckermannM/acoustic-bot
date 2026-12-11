@@ -167,6 +167,16 @@ func slowLine(s linkjobs.State, link string) (kind, line string) {
 		return readingLine, "Reading " + link + " …"
 	case progress.Fetching:
 		return "fetching", "Fetching " + s.Item + " …"
+	case progress.Saving:
+		// At most one line each quarter of a playlist save; its end is
+		// the answer.
+		done := s.Saved + s.Failed
+		if s.Total == 0 || done == s.Total {
+			return "", ""
+		}
+		if q := done * 4 / s.Total; q > 0 {
+			return fmt.Sprintf("saving-%d", q), fmt.Sprintf("Saving %s: %d of %d …", s.Playlist, done, s.Total)
+		}
 	}
 	return "", ""
 }

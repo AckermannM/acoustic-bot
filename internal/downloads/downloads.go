@@ -164,10 +164,11 @@ type Listing struct {
 	// Count is how many of its items would be saved: up to the Host's
 	// cap, those that can't be saved left out.
 	Count int
+	// Entries are the Count items that would be saved, in order.
+	Entries []Entry
 
-	info    ytdlp.Info
-	source  string
-	entries []ytdlp.Info
+	info   ytdlp.Info
+	source string
 }
 
 // Look is Download, but stops at a new playlist: it gives the playlist's
@@ -219,7 +220,12 @@ func (d *Downloader) Look(ctx context.Context, link string, user int64, perms ac
 			return Result{}, nil, ytdlp.ErrEmptyPlaylist
 		}
 		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
-		return Result{}, &Listing{Name: info.Title, Items: len(info.Entries), Count: len(entries), info: info, source: source, entries: entries}, nil
+		l := &Listing{Name: info.Title, Items: len(info.Entries), Count: len(entries), info: info, source: source}
+		for _, e := range entries {
+			m := meta(e)
+			l.Entries = append(l.Entries, Entry{Link: e.Link(), Title: m.Title, Artist: m.Artist, Duration: m.Duration})
+		}
+		return Result{}, l, nil
 	}
 	switch {
 	case info.Upcoming():
@@ -268,40 +274,119 @@ func (d *Downloader) known(ctx context.Context, link string, user int64, perms a
 	return res, true, nil
 }
 
-// SavePlaylist saves the items of a playlist Look read for user, into a
-// folder named after it, and makes them a Library Playlist that keeps
-// the link.
-func (d *Downloader) SavePlaylist(ctx context.Context, l *Listing, user int64) (Result, error) {
+// Entry is one item of a playlist Listing that would be saved: its link,
+// and the title, artist and length the listing gives it.
+type Entry struct {
+	Link   string
+	Title  string
+	Artist string
+	// Duration is 0 if the listing doesn't say.
+	Duration time.Duration
+}
+
+// PlaylistSave is a playlist save under way: the Library Playlist, made
+// when it began, that SaveItem adds each saved item to.
+type PlaylistSave struct {
+	// Playlist is the Library Playlist as it was made, empty.
+	Playlist store.Playlist
+	l        *Listing
+	folder   int64
+	user     int64
+}
+
+// BeginPlaylist starts saving the playlist Look read for user: it makes
+// the folder named after it and its Library Playlist, empty, keeping the
+// link. SaveItem then saves its items, in any order, each added to the
+// end of the Playlist as it is saved, so that a save that stops leaves a
+// Playlist that Refresh can complete.
+func (d *Downloader) BeginPlaylist(ctx context.Context, l *Listing, user int64) (*PlaylistSave, error) {
+	if err := d.on(ctx); err != nil {
+		return nil, err
+	}
 	name := store.CleanTag(l.info.Title)
 	if name == "" {
 		name = "Untitled playlist"
 	}
 	folder, err := d.folder(ctx, name, user)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
-	res := d.items(ctx, l.entries, folder, egress.Job{User: user}, user)
+	p, err := d.o.Store.CreateLinkPlaylist(ctx, name, l.source, nil, user, d.o.Now())
+	if err != nil {
+		return nil, err
+	}
+	d.record(ctx, user, activity.PlaylistCreated, p.Name)
+	return &PlaylistSave{Playlist: p, l: l, folder: folder, user: user}, nil
+}
+
+// SaveItem saves the i-th of the Entries of s's playlist, unless the
+// Library has it already, and adds it to the end of the Playlist. It
+// returns the Track, and whether it is new to the Library. It refuses
+// with ErrOff, starting nothing, once downloading links is off.
+func (d *Downloader) SaveItem(ctx context.Context, s *PlaylistSave, i int) (store.Track, bool, error) {
+	e := s.l.Entries[i]
+	link := e.Link
+	t, err := d.o.Store.TrackBySourceURL(ctx, link)
+	added := false
 	switch {
-	case len(res.Tracks) > 0:
-	case res.Stopped == 0:
-		return Result{}, ErrNoneSaved
-	case res.Failed == 0:
-		// Switched off before anything was tried.
-		return Result{}, ErrOff
-	default:
-		// Nothing saved, so no Playlist, but the caller hears what
-		// failed and what wasn't started.
-		return res, nil
+	case errors.Is(err, store.ErrNotFound):
+		if err := d.on(ctx); err != nil {
+			return store.Track{}, false, err
+		}
+		m := store.TrackMeta{Title: e.Title, Artist: e.Artist, Duration: e.Duration}
+		t, added, err = d.download(ctx, link, m, s.folder, egress.Job{User: s.user}, s.user)
+		if err != nil {
+			return store.Track{}, false, err
+		}
+	case err != nil:
+		return store.Track{}, false, err
 	}
-	ids := make([]int64, len(res.Tracks))
-	for i, t := range res.Tracks {
-		ids[i] = t.ID
+	// Once saved, the Track joins the Playlist even if the save is
+	// cancelled meanwhile, so that the two agree.
+	if err := d.o.Store.AppendToPlaylist(context.WithoutCancel(ctx), s.Playlist.ID, []int64{t.ID}); err != nil {
+		return store.Track{}, false, err
 	}
-	p, err := d.o.Store.CreateLinkPlaylist(ctx, name, l.source, ids, user, d.o.Now())
+	return t, added, nil
+}
+
+// SavePlaylist saves the items of a playlist Look read for user, in
+// order, as BeginPlaylist and SaveItem do, and returns once it is done.
+// Items that fail are skipped; once downloading links is off, it starts
+// no more. If none could be saved, it refuses with ErrNoneSaved, and the
+// Playlist stays, empty.
+func (d *Downloader) SavePlaylist(ctx context.Context, l *Listing, user int64) (Result, error) {
+	s, err := d.BeginPlaylist(ctx, l, user)
 	if err != nil {
 		return Result{}, err
 	}
-	d.record(ctx, user, activity.PlaylistCreated, p.Name)
+	var res Result
+	for i := range l.Entries {
+		if ctx.Err() != nil {
+			res.Failed++
+			continue
+		}
+		t, added, err := d.SaveItem(ctx, s, i)
+		switch {
+		case errors.Is(err, ErrOff):
+			res.Stopped++
+			continue
+		case err != nil:
+			d.o.Log.Info("a playlist item wasn't downloaded", "url", l.Entries[i].Link, "err", err)
+			res.Failed++
+			continue
+		}
+		res.Tracks = append(res.Tracks, t)
+		if added {
+			res.Added++
+		}
+	}
+	if len(res.Tracks) == 0 && res.Stopped == 0 {
+		return Result{}, ErrNoneSaved
+	}
+	p, err := d.o.Store.Playlist(context.WithoutCancel(ctx), s.Playlist.ID)
+	if err != nil {
+		return Result{}, err
+	}
 	res.Playlist = &p
 	return res, nil
 }

@@ -7,7 +7,9 @@
   // While streaming links is switched off, no link plays as a Stream.
   // While a link is looked up for Play, Queue or Play & save, a dialog
   // shows its Link job's phase, with Cancel. A playlist link is offered
-  // there first, and nothing is queued until the User confirms it.
+  // there first, and nothing is queued until the User confirms it. A
+  // confirmed Play & save of a playlist runs in the background: its items
+  // are queued as pending items at once, and a toast follows the save.
   // What plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
@@ -35,6 +37,7 @@
     type Saved,
   } from "$lib/api";
   import { Follower, onLinkJob } from "$lib/link-jobs";
+  import { followSave } from "$lib/saves";
   import type { Instances } from "$lib/instances.svelte";
   import { isOn, type Features } from "$lib/features";
   import { toast } from "svelte-sonner";
@@ -125,10 +128,15 @@
         instances.replace(played);
         partOf({ list });
       } else {
-        let answer = await downloadLink(i.id, url, queue);
+        const answer = await downloadLink(i.id, url, queue);
         if (isOffer(answer)) {
           if (!(await decide(answer.offer, follower))) return;
-          answer = await confirmSave(i.id, answer.offer.job, queue);
+          // The save runs in the background: the dialog closes, and a
+          // toast follows it.
+          const { job } = await confirmSave(i.id, answer.offer.job, queue);
+          followSave(follower.job?.id === job.id && follower.job.phase !== "offered" ? follower.job : job);
+          link = "";
+          return;
         }
         instances.replace(answer.instance);
         tellSaved(answer);
@@ -295,6 +303,9 @@
             <span class="w-6 text-right text-muted-foreground tabular-nums">{n + 1}.</span>
             <span class="mr-auto">
               {trackName(it.track)}
+              {#if it.track.pending}
+                <span class="text-muted-foreground italic" title="Not saved to the Library yet">· pending</span>
+              {/if}
               <span class="text-muted-foreground">· {it.by}</span>
             </span>
             {#if control}

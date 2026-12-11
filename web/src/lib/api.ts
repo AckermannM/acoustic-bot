@@ -207,9 +207,17 @@ export type PlaylistStatus = {
 
 /**
  * A Track, a Station (live, by its Station ID) or a Stream (from a link, not in the
- * Library: its id is 0), as an Instance plays it.
+ * Library: its id is 0), as an Instance plays it. A pending item, one of a playlist save's
+ * items not saved yet, has pending: the save's Link job ID, and id 0.
  */
-export type PlayingTrack = { id: number; title: string; artist: string; station: boolean; stream: boolean };
+export type PlayingTrack = {
+  id: number;
+  title: string;
+  artist: string;
+  station: boolean;
+  stream: boolean;
+  pending?: number;
+};
 
 /** One item in an Instance's Queue. */
 export type QueueItem = {
@@ -375,9 +383,16 @@ export type LinkJob = {
   count?: number;
   /** The title of the item fetched (fetching). */
   item?: string;
-  /** How many of a playlist save's items are saved (saving). */
+  /** How many of a playlist save's items are saved, of how many (saving). */
   saved?: number;
   total?: number;
+  /**
+   * How many of a playlist save's items couldn't be downloaded, and how many weren't started as
+   * downloading links was switched off, and why.
+   */
+  failed?: number;
+  stopped?: number;
+  reason?: string;
   /** Why a failed job failed. */
   error?: string;
 };
@@ -411,11 +426,13 @@ export const downloadLink = (id: number, url: string, queue = false) =>
   call<Saved | Offered>("POST", `/instances/${id}/downloads`, { url, queue });
 
 /**
- * Confirms a playlist downloadLink offered: its items are saved into the Library as a Playlist and
- * played. Answers once everything is saved, which may take a long while.
+ * Confirms a playlist downloadLink offered, and answers at once: the save runs in the background.
+ * Its items go into the Queue as pending items, the first played now and the others next, or all
+ * at the end of the Queue, and become their Tracks as they are saved, into the Library and its
+ * Playlist. Its "linkJob" events say how far it got.
  */
 export const confirmSave = (id: number, job: number, queue = false) =>
-  call<Saved>("POST", `/instances/${id}/downloads/${job}/confirm`, { queue });
+  call<{ job: LinkJob }>("POST", `/instances/${id}/downloads/${job}/confirm`, { queue });
 
 /** Saves the Stream the Instance plays now to the Library, from the Stream cache. */
 export const saveNowPlaying = (id: number) =>

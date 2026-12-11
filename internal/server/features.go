@@ -44,7 +44,9 @@ var serving = map[feature.ID]serves{
 			a.o.Instances.ForgetStreams()
 		}
 	}},
-	feature.Downloads: {setup: ytdlpRuns},
+	// Playlist saves finish the item they download and start no more;
+	// their other pending items leave the Queues.
+	feature.Downloads: {setup: ytdlpRuns, drop: func(a *api) { a.o.Jobs.StopSaves() }},
 	// Apps waiting to pair have to ask again once Companion Apps are back.
 	feature.CompanionApps: {drop: func(a *api) { a.pairings.drop() }},
 }

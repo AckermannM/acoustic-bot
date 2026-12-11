@@ -64,7 +64,8 @@ func (a *api) confirmStream(w http.ResponseWriter, r *http.Request, c *caller) {
 		notConnected(w)
 		return
 	}
-	job, ok := a.confirmLinkJob(w, r, c, linkjobs.Stream)
+	// The job ends with the request: closing the page cancels it.
+	job, ok := a.confirmLinkJob(r.Context(), w, r, c, linkjobs.Stream, nil)
 	if !ok {
 		return
 	}
@@ -94,15 +95,7 @@ func (a *api) playStreams(w http.ResponseWriter, r *http.Request, c *caller, in 
 	if !a.featureOn(w, r, feature.Streaming) {
 		return
 	}
-	items := queueItems(c, tracks)
-	if queue {
-		_, err = a.o.Instances.EnqueueAll(in.ID, items, false)
-	} else {
-		err = a.o.Instances.Play(in.ID, tracks[0])
-		if err == nil && len(items) > 1 {
-			_, err = a.o.Instances.EnqueueAll(in.ID, items[1:], true)
-		}
-	}
+	err = a.playOn(in.ID, c, tracks, queue)
 	if errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
 		return

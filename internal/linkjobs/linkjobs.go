@@ -26,6 +26,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/progress"
+	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/streams"
 )
 
@@ -64,9 +65,32 @@ type Saves interface {
 	// Look saves what link holds to the Library for user, unless it is
 	// a new playlist: then it gives its Listing, with nothing saved.
 	Look(ctx context.Context, link string, user int64, perms access.Set) (downloads.Result, *downloads.Listing, error)
-	// SavePlaylist saves a Listing's items as a Library Playlist.
-	SavePlaylist(ctx context.Context, l *downloads.Listing, user int64) (downloads.Result, error)
+	// BeginPlaylist starts saving a Listing for user: it makes its
+	// Library Playlist, empty.
+	BeginPlaylist(ctx context.Context, l *downloads.Listing, user int64) (*downloads.PlaylistSave, error)
+	// SaveItem saves the i-th of the Listing's Entries and adds it to the
+	// Playlist; downloads.ErrOff once downloading links is off.
+	SaveItem(ctx context.Context, s *downloads.PlaylistSave, i int) (store.Track, bool, error)
 }
+
+// Queue is where a playlist save's items wait, as pending items
+// (instance.Track.Pending), until they are saved: the Instances.
+// *instance.Manager is one.
+type Queue interface {
+	// Saved makes the job's pending items from link the Track t.
+	Saved(job int64, link string, t instance.Track)
+	// Unpend removes the job's pending items from link, which failed.
+	Unpend(job int64, link string)
+	// ForgetPending removes the job's pending items, but those from
+	// keep.
+	ForgetPending(job int64, keep string)
+}
+
+// Place queues a playlist save's pending items, in playlist order, as
+// whoever asked for the save wants: the first played now, or all at the
+// end of the Queue. A save calls it once it began, before it downloads
+// anything.
+type Place func(pending []instance.Track) error
 
 // Options configures Jobs.
 type Options struct {
@@ -74,6 +98,11 @@ type Options struct {
 	Streams Streams
 	// Saves, if set, saves links to the Library.
 	Saves Saves
+	// Queue, if set, hears of each pending item a playlist save saves,
+	// fails or drops.
+	Queue Queue
+	// Playable gives a saved Track as Instances play it.
+	Playable func(store.Track) (instance.Track, error)
 	// Now is the clock; time.Now if nil.
 	Now func() time.Time
 	Log *slog.Logger
@@ -113,8 +142,9 @@ type Offer struct {
 // what it read.
 type look func(ctx context.Context) (out Outcome, carry step, err error)
 
-// step is the rest of a job's work.
-type step func(ctx context.Context) (Outcome, error)
+// step is the rest of a job's work: for job, whose pending items, if
+// any, place queues.
+type step func(ctx context.Context, job *Job, place Place) (Outcome, error)
 
 // offer is an offered job, and what it read when.
 type offer struct {
@@ -135,6 +165,10 @@ type Jobs struct {
 	// jobs are those that run, offers those that wait to be confirmed.
 	jobs   map[int64]*Job
 	offers map[int64]*offer
+	// saves are the playlist saves that run, and for a while those that
+	// ended, by job ID: an Instance may still wait for one of their
+	// items.
+	saves map[int64]*save
 
 	// watchers watch a User's jobs, by User.
 	wmu      sync.Mutex
@@ -149,7 +183,7 @@ func New(o Options) *Jobs {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Jobs{o: o, jobs: map[int64]*Job{}, offers: map[int64]*offer{}, watchers: map[int64]map[*Watcher]bool{}}
+	return &Jobs{o: o, jobs: map[int64]*Job{}, offers: map[int64]*offer{}, saves: map[int64]*save{}, watchers: map[int64]map[*Watcher]bool{}}
 }
 
 // CanStream reports whether these Jobs play links as Streams.
@@ -163,12 +197,12 @@ func (j *Jobs) CanSave() bool { return j != nil && j.o.Saves != nil }
 // p says whether a playlist is offered first. The job runs until it ends
 // or is offered, ctx ends or it is cancelled.
 func (j *Jobs) Stream(ctx context.Context, link string, user int64, p Playlists) *Job {
-	return j.start(ctx, Stream, link, user, p, func(ctx context.Context) (Outcome, step, error) {
+	return j.start(ctx, Stream, link, user, p, nil, func(ctx context.Context) (Outcome, step, error) {
 		tracks, l, err := j.o.Streams.Look(ctx, link, user)
 		if err != nil || l == nil {
 			return Outcome{Tracks: tracks}, nil, err
 		}
-		carry := func(ctx context.Context) (Outcome, error) {
+		carry := func(ctx context.Context, _ *Job, _ Place) (Outcome, error) {
 			tracks, err := j.o.Streams.Start(ctx, l)
 			return Outcome{Tracks: tracks}, err
 		}
@@ -178,17 +212,21 @@ func (j *Jobs) Stream(ctx context.Context, link string, user int64, p Playlists)
 
 // Save starts a job that saves what link holds to the Library for user,
 // whose Permissions are perms. p says whether a playlist is offered
-// first. The job runs until it ends or is offered, ctx ends or it is
-// cancelled.
-func (j *Jobs) Save(ctx context.Context, link string, user int64, perms access.Set, p Playlists) *Job {
-	return j.start(ctx, Save, link, user, p, func(ctx context.Context) (Outcome, step, error) {
+// first.
+//
+// One item it saves, and the job ends once it is saved. A playlist it
+// saves item by item, in the background (see Saving playlists); place,
+// if not nil, queues its pending items, unless it is offered first: then
+// Confirm's place does. The job runs until it ends or is offered, ctx
+// ends or it is cancelled.
+func (j *Jobs) Save(ctx context.Context, link string, user int64, perms access.Set, p Playlists, place Place) *Job {
+	return j.start(ctx, Save, link, user, p, place, func(ctx context.Context) (Outcome, step, error) {
 		res, l, err := j.o.Saves.Look(ctx, link, user, perms)
 		if err != nil || l == nil {
 			return Outcome{Saved: res}, nil, err
 		}
-		carry := func(ctx context.Context) (Outcome, error) {
-			res, err := j.o.Saves.SavePlaylist(ctx, l, user)
-			return Outcome{Saved: res}, err
+		carry := func(ctx context.Context, job *Job, place Place) (Outcome, error) {
+			return j.savePlaylist(ctx, job, l, user, place)
 		}
 		return Outcome{Offer: &Offer{Playlist: l.Name, Items: l.Items, Count: l.Count}}, carry, nil
 	})
@@ -227,9 +265,10 @@ func (j *Jobs) Cancel(id, by int64, owner bool) error {
 
 // Confirm carries on the offered job of that ID and kind for the User by,
 // whose it must be, on ctx: from the playlist it read, within Hold, or
-// else after reading its link again. It runs until it ends, ctx ends or
-// it is cancelled; its Wait gives its outcome.
-func (j *Jobs) Confirm(ctx context.Context, id, by int64, kind Kind) (*Job, error) {
+// else after reading its link again. A save's place, if not nil, queues
+// its pending items. It runs until it ends, ctx ends or it is cancelled;
+// its Wait gives its outcome.
+func (j *Jobs) Confirm(ctx context.Context, id, by int64, kind Kind, place Place) (*Job, error) {
 	j.forgetOld()
 	j.mu.Lock()
 	o, ok := j.offers[id]
@@ -254,18 +293,17 @@ func (j *Jobs) Confirm(ctx context.Context, id, by int64, kind Kind) (*Job, erro
 	j.mu.Unlock()
 
 	o.job.resume()
-	j.run(ctx, o.job, TakePlaylists, func(ctx context.Context) (Outcome, step, error) {
+	j.run(ctx, o.job, TakePlaylists, place, func(ctx context.Context) (Outcome, step, error) {
 		if carry == nil {
 			return o.look(ctx)
 		}
-		out, err := carry(ctx)
-		return out, nil, err
+		return Outcome{}, carry, nil
 	})
 	return o.job, nil
 }
 
 // start lists a new job and runs it.
-func (j *Jobs) start(ctx context.Context, kind Kind, link string, user int64, p Playlists, run look) *Job {
+func (j *Jobs) start(ctx context.Context, kind Kind, link string, user int64, p Playlists, place Place, run look) *Job {
 	j.forgetOld()
 	j.mu.Lock()
 	j.last++
@@ -274,14 +312,14 @@ func (j *Jobs) start(ctx context.Context, kind Kind, link string, user int64, p 
 	j.mu.Unlock()
 	job.states = []State{job.stateFor(progress.Report{Phase: progress.Starting}, nil)}
 	j.publish(job.states[0])
-	j.run(ctx, job, p, run)
+	j.run(ctx, job, p, place, run)
 	return job
 }
 
 // run carries out a listed job's work on a context of its own, which ctx
 // ends: it ends the job, or offers it if p says so and the work found a
-// playlist.
-func (j *Jobs) run(ctx context.Context, job *Job, p Playlists, run look) {
+// playlist. place is for the rest of the work.
+func (j *Jobs) run(ctx context.Context, job *Job, p Playlists, place Place, run look) {
 	ctx, cancel := context.WithCancel(ctx)
 	job.mu.Lock()
 	job.cancel = cancel
@@ -295,7 +333,7 @@ func (j *Jobs) run(ctx context.Context, job *Job, p Playlists, run look) {
 				job.offered(*out.Offer)
 				return
 			}
-			out, err = carry(ctx)
+			out, err = carry(ctx, job, place)
 		}
 		end := progress.Done
 		switch {
@@ -353,6 +391,11 @@ func (j *Jobs) forgetOld() {
 		if age > forgetAfter {
 			delete(j.offers, id)
 			old = append(old, o.job)
+		}
+	}
+	for id, s := range j.saves {
+		if s.endedBefore(now.Add(-forgetAfter)) {
+			delete(j.saves, id)
 		}
 	}
 	j.mu.Unlock()
@@ -448,6 +491,10 @@ type Outcome struct {
 	Tracks []instance.Track
 	// Saved is what a save job saved.
 	Saved downloads.Result
+	// Queued says a playlist save queued its items itself, as pending
+	// items, through its Place: whoever waits for it mustn't play its
+	// Tracks again.
+	Queued bool
 	// Offer is the playlist an offered job read; nil for one that ended.
 	Offer *Offer
 }
@@ -577,6 +624,9 @@ func (job *Job) tell(r progress.Report) {
 	}
 	if r.Playlist == "" {
 		r.Playlist, r.Items = last.Playlist, last.Items
+	}
+	if r.Total == 0 {
+		r.Saved, r.Failed, r.Stopped, r.Total = last.Saved, last.Failed, last.Stopped, last.Total
 	}
 	job.add(job.stateFor(r, nil))
 }

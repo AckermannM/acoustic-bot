@@ -41,7 +41,7 @@ func (h *host) queuePlaylist(c *client, base, route, link string) *httptest.Resp
 	h.t.Helper()
 	o := h.offer(c, base, route, link)
 	res := c.do(http.MethodPost, fmt.Sprintf("%s%s/%d/confirm", base, route, o.Offer.Job), `{"queue":true}`)
-	if res.Code != http.StatusOK {
+	if res.Code != http.StatusOK && res.Code != http.StatusAccepted {
 		h.t.Fatalf("confirm %s: status = %d, body %s", link, res.Code, res.Body)
 	}
 	return res
@@ -150,9 +150,7 @@ func TestPlayAndSaveOffersAPlaylistAndSavesItOnceConfirmed(t *testing.T) {
 			t.Errorf("before confirming, the saver did %q", did)
 		}
 	}
-	res := h.queuePlaylist(h.owner, base, "/downloads", "https://x/list")
-	got := decodeAs[savedBody](t, res)
-	if got.Playlist == nil || len(got.Tracks) != 2 || len(got.Instance.Status.Queue) != 2 {
-		t.Errorf("saved %+v, want the Playlist of 2 Tracks, queued", got)
+	if res := h.queuePlaylist(h.owner, base, "/downloads", "https://x/list"); res.Code != http.StatusAccepted {
+		t.Errorf("confirm: status = %d, want 202: the save goes on in the background", res.Code)
 	}
 }

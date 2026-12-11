@@ -29,16 +29,21 @@ func (s *saver) Look(ctx context.Context, link string, _ int64, _ access.Set) (d
 	s.mu.Unlock()
 	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	if link == list {
-		return downloads.Result{}, &downloads.Listing{Name: "Road trip", Items: 87, Count: 50}, nil
+		return downloads.Result{}, &downloads.Listing{Name: "Road trip", Items: 87, Count: 50,
+			Entries: []downloads.Entry{{Link: song, Title: "Song"}}}, nil
 	}
 	return downloads.Result{Tracks: []store.Track{{ID: 1, Title: link}}, Added: 1}, nil, nil
 }
 
-func (s *saver) SavePlaylist(_ context.Context, l *downloads.Listing, _ int64) (downloads.Result, error) {
+func (s *saver) BeginPlaylist(_ context.Context, l *downloads.Listing, _ int64) (*downloads.PlaylistSave, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.saved = append(s.saved, l.Name)
-	return downloads.Result{Tracks: []store.Track{{ID: 2, Title: "Song"}}, Added: 1}, nil
+	return &downloads.PlaylistSave{Playlist: store.Playlist{ID: 1, Name: l.Name}}, nil
+}
+
+func (s *saver) SaveItem(context.Context, *downloads.PlaylistSave, int) (store.Track, bool, error) {
+	return store.Track{ID: 2, Title: "Song"}, true, nil
 }
 
 func (s *saver) counts() (reads int, saved []string) {
@@ -92,7 +97,7 @@ func TestConfirmingAnOfferWithinFiveMinutesCarriesOnFromTheHeldListing(t *testin
 		t.Fatal(err)
 	}
 	f.clock.advance(4 * time.Minute)
-	confirmed, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream)
+	confirmed, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +129,7 @@ func TestConfirmingAnOfferAfterFiveMinutesReadsTheLinkAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clock.advance(6 * time.Minute)
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream); err != nil {
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); err != nil {
 		t.Fatal(err)
 	}
 	out, err := job.Wait(t.Context())
@@ -145,13 +150,13 @@ func TestOnlyWhoeverStartedAJobMayConfirmIt(t *testing.T) {
 	if _, err := job.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 4, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNotYourOffer) {
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 4, linkjobs.Stream, nil); !errors.Is(err, linkjobs.ErrNotYourOffer) {
 		t.Errorf("another User confirms: %v, want ErrNotYourOffer", err)
 	}
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Save); !errors.Is(err, linkjobs.ErrNoJob) {
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Save, nil); !errors.Is(err, linkjobs.ErrNoJob) {
 		t.Errorf("confirm it as a save: %v, want ErrNoJob", err)
 	}
-	if _, err := f.jobs.Confirm(t.Context(), 999, 3, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNoJob) {
+	if _, err := f.jobs.Confirm(t.Context(), 999, 3, linkjobs.Stream, nil); !errors.Is(err, linkjobs.ErrNoJob) {
 		t.Errorf("confirm no job: %v, want ErrNoJob", err)
 	}
 	if s := job.State(); s.Phase != progress.Offered {
@@ -163,7 +168,7 @@ func TestARunningJobIsNotConfirmed(t *testing.T) {
 	f := newFixture(t)
 	job := f.jobs.Stream(t.Context(), slow, 3, linkjobs.OfferPlaylists)
 	<-f.tube.started
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNotOffered) {
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); !errors.Is(err, linkjobs.ErrNotOffered) {
 		t.Errorf("confirm a running job: %v, want ErrNotOffered", err)
 	}
 	job.Cancel()
@@ -185,7 +190,7 @@ func TestCancellingAnOfferEndsItAndQueuesNothing(t *testing.T) {
 	if got[len(got)-1] != progress.Cancelled {
 		t.Errorf("phases = %q, want it cancelled", got)
 	}
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNoJob) {
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); !errors.Is(err, linkjobs.ErrNoJob) {
 		t.Errorf("confirm the cancelled offer: %v, want ErrNoJob", err)
 	}
 	if f.router.stillOpen() != 0 {
@@ -200,7 +205,7 @@ func TestAnOfferNobodyAnswersIsForgottenAfterAnHour(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clock.advance(61 * time.Minute)
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNoJob) {
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); !errors.Is(err, linkjobs.ErrNoJob) {
 		t.Errorf("confirm after an hour: %v, want ErrNoJob", err)
 	}
 	if got := phases(t, job); got[len(got)-1] != progress.Cancelled {
@@ -212,7 +217,7 @@ func TestAPlaylistSaveIsOfferedWithHowManyWillBeSaved(t *testing.T) {
 	f := newFixture(t)
 	s := &saver{}
 	f.jobs = linkjobs.New(linkjobs.Options{Saves: s, Now: f.clock.Now})
-	job := f.jobs.Save(t.Context(), list, 3, access.Set{}, linkjobs.OfferPlaylists)
+	job := f.jobs.Save(t.Context(), list, 3, access.Set{}, linkjobs.OfferPlaylists, nil)
 	out, err := job.Wait(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +228,7 @@ func TestAPlaylistSaveIsOfferedWithHowManyWillBeSaved(t *testing.T) {
 	if _, saved := s.counts(); len(saved) != 0 {
 		t.Errorf("saved %q before the offer was confirmed", saved)
 	}
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Save); err != nil {
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Save, nil); err != nil {
 		t.Fatal(err)
 	}
 	out, err = job.Wait(t.Context())
@@ -239,7 +244,7 @@ func TestTakingPlaylistsSavesAPlaylistWithoutAnOffer(t *testing.T) {
 	f := newFixture(t)
 	s := &saver{}
 	f.jobs = linkjobs.New(linkjobs.Options{Saves: s, Now: f.clock.Now})
-	out, err := f.jobs.Save(t.Context(), list, 3, access.Set{}, linkjobs.TakePlaylists).Wait(t.Context())
+	out, err := f.jobs.Save(t.Context(), list, 3, access.Set{}, linkjobs.TakePlaylists, nil).Wait(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

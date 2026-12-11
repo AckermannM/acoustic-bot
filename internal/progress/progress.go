@@ -59,8 +59,11 @@ type Report struct {
 	Count int
 	// Item is the title of the item fetched (Fetching).
 	Item string
-	// Saved and Total count a playlist save's items (Saving).
-	Saved, Total int
+	// Saved and Total count a playlist save's items (Saving); Failed
+	// couldn't be saved, and Stopped weren't started because downloading
+	// links was switched off.
+	Saved, Total    int
+	Failed, Stopped int
 }
 
 type key struct{}

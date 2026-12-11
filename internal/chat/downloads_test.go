@@ -2,8 +2,10 @@ package chat_test
 
 import (
 	"context"
+	"errors"
 
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +35,10 @@ type downloader struct {
 	perms []access.Set
 	// off turns the downloading links Feature switch off.
 	off atomic.Bool
+	// items is how many items the mix has; hold, if set, lets each be
+	// saved.
+	items int
+	hold  chan struct{}
 }
 
 func (d *downloader) featureOn(_ context.Context, id feature.ID) (bool, error) {
@@ -61,19 +67,34 @@ func (d *downloader) Look(_ context.Context, link string, user int64, perms acce
 		return downloads.Result{Tracks: []store.Track{{ID: 41, Blob: blob, TrackMeta: store.TrackMeta{Title: "Old", Artist: "Band"}}}}, nil, nil
 	case "https://x/mix":
 		// Saved once the Link job carries on.
-		return downloads.Result{}, &downloads.Listing{Name: "The Mix", Items: 3, Count: 3}, nil
+		l := &downloads.Listing{Name: "The Mix", Items: d.items, Count: d.items}
+		for i := range d.items {
+			l.Entries = append(l.Entries, downloads.Entry{Link: fmt.Sprintf("https://x/mix/%d", i), Title: fmt.Sprintf("Item %d", i)})
+		}
+		return downloads.Result{}, l, nil
 	}
 	title := strings.TrimPrefix(link, "https://x/")
 	return downloads.Result{Tracks: []store.Track{{ID: 42, Blob: blob, TrackMeta: store.TrackMeta{Title: title}}}, Added: 1}, nil, nil
 }
 
-func (d *downloader) SavePlaylist(context.Context, *downloads.Listing, int64) (downloads.Result, error) {
-	blob := strings.Repeat("ab", 32)
-	res := downloads.Result{Playlist: &store.Playlist{ID: 9, Name: "The Mix", Length: 3}, Added: 2, Failed: 1}
-	for i := range 3 {
-		res.Tracks = append(res.Tracks, store.Track{ID: int64(50 + i), Blob: blob, TrackMeta: store.TrackMeta{Title: fmt.Sprintf("Item %d", i)}})
+func (d *downloader) BeginPlaylist(_ context.Context, l *downloads.Listing, _ int64) (*downloads.PlaylistSave, error) {
+	return &downloads.PlaylistSave{Playlist: store.Playlist{ID: 9, Name: l.Name}}, nil
+}
+
+// SaveItem saves the mix's items, but item 1, which fails, each once the
+// test lets it if hold is set.
+func (d *downloader) SaveItem(ctx context.Context, _ *downloads.PlaylistSave, i int) (store.Track, bool, error) {
+	if d.hold != nil {
+		select {
+		case <-d.hold:
+		case <-ctx.Done():
+			return store.Track{}, false, ctx.Err()
+		}
 	}
-	return res, nil
+	if i == 1 {
+		return store.Track{}, false, errors.New("Video unavailable")
+	}
+	return store.Track{ID: int64(50 + i), Blob: strings.Repeat("ab", 32), TrackMeta: store.TrackMeta{Title: fmt.Sprintf("Item %d", i)}}, true, nil
 }
 
 // newDownloadBot returns a bot with the download commands, on which the
@@ -96,7 +117,7 @@ func newDownloadBot(t *testing.T, perms ...access.Permission) (*bot, *player, *d
 	if _, err := b.db.CreateGrant(ctx, access.Grant{Role: role.ID, Subject: access.Subject{Kind: access.SubjectUser, User: bob.ID}}, now); err != nil {
 		t.Fatal(err)
 	}
-	d := &downloader{}
+	d := &downloader{items: 3}
 	b.r = chat.New(chat.Options{
 		Store:     b.db,
 		SourceURL: sourceURL,
@@ -162,13 +183,13 @@ func TestYTWithALinkInTheLibrarySaysSoAndPlaysThatTrack(t *testing.T) {
 	}
 }
 
-func TestYTWithAPlaylistSavesItAndPlaysItsItems(t *testing.T) {
+func TestYTWithAPlaylistQueuesItsItemsAsPendingAndSaysWhatWasSaved(t *testing.T) {
 	b, p, _ := newDownloadBot(t, downloadPerms...)
 	b.say(bobTS, "!q blue monday")
 	b.say(bobTS, "!q ceremony")
 	got := b.say(bobTS, "!yt https://x/mix")
-	if p.playing.Title != "Item 0" {
-		t.Fatalf("playing %+v, want the first item", p.playing)
+	if p.playing.Title != "Item 0" || p.playing.Pending == 0 {
+		t.Fatalf("playing %+v, want the first item, pending", p.playing)
 	}
 	var titles []string
 	for _, it := range p.queue {
@@ -177,10 +198,44 @@ func TestYTWithAPlaylistSavesItAndPlaysItsItems(t *testing.T) {
 	if strings.Join(titles, ",") != "Item 1,Item 2,Ceremony" {
 		t.Errorf("queue = %v, want the playlist's items next", titles)
 	}
-	for _, want := range []string{"Playlist The Mix", "2 new", "1 item couldn't be downloaded", "2 more"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("!yt = %q, want %q", got, want)
+	const want = "Saved the Playlist The Mix (#9): 2 new Tracks in the Library, 1 item couldn't be downloaded."
+	if got != want {
+		t.Errorf("!yt = %q, want %q", got, want)
+	}
+}
+
+func TestASlowPlaylistSaveSaysHowFarItGotAtMostEachQuarter(t *testing.T) {
+	b, p, d := newDownloadBot(t, downloadPerms...)
+	d.items, d.hold = 8, make(chan struct{})
+	lt := newLater()
+	b.r = chat.New(chat.Options{
+		Store: b.db, SourceURL: sourceURL, Player: p,
+		TrackPath: func(blob string) (string, error) { return "/blobs/" + blob, nil },
+		Jobs:      linkjobs.New(linkjobs.Options{Saves: d}),
+		Features:  d.featureOn, Later: lt.send, LinkWait: 50 * time.Millisecond,
+	})
+	if got := b.say(bobTS, "!qyt https://x/mix"); got != "" {
+		t.Errorf("!qyt = %q, want nothing more than the phases as they come", got)
+	}
+	for range 8 {
+		d.hold <- struct{}{}
+	}
+	var said []string
+	for {
+		s := lt.next(t)
+		said = append(said, s)
+		if strings.HasPrefix(s, "Bob: Saved") {
+			break
 		}
+	}
+	want := []string{
+		"Bob: Saving The Mix: 2 of 8 …",
+		"Bob: Saving The Mix: 4 of 8 …",
+		"Bob: Saving The Mix: 6 of 8 …",
+		"Bob: Saved the Playlist The Mix (#9): 7 new Tracks in the Library, 1 item couldn't be downloaded.",
+	}
+	if !slices.Equal(said, want) {
+		t.Errorf("said %q, want %q", said, want)
 	}
 }
 

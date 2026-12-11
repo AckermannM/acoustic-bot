@@ -98,13 +98,20 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	// The job ends with the request: closing the page cancels it.
-	a.playSaved(w, r, c, in, req.Queue, a.o.Jobs.Save(r.Context(), req.URL, c.user.ID, c.perms, linkjobs.OfferPlaylists))
+	a.playSaved(w, r, c, in, req.Queue, a.o.Jobs.Save(r.Context(), req.URL, c.user.ID, c.perms, linkjobs.OfferPlaylists, nil))
 }
 
-// confirmSave carries on a save job that offered a playlist: it saves the
-// playlist to the Library and plays its first item now and the others
-// next, or adds them to the end of the Queue. It answers once every item
-// is saved.
+// confirmedSave answers the confirmation of a playlist save: the job, as
+// it is now. Its "linkJob" events tell the rest.
+type confirmedSave struct {
+	Job linkJobInfo `json:"job"`
+}
+
+// confirmSave carries on a save job that offered a playlist, in the
+// background, and answers at once: the save puts the playlist's items in
+// the Queue as pending items, the first played now and the others next,
+// or all at the end of the Queue, then saves them one by one into the
+// Library, and the Library Playlist. It goes on if the page is closed.
 func (a *api) confirmSave(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
@@ -118,11 +125,12 @@ func (a *api) confirmSave(w http.ResponseWriter, r *http.Request, c *caller) {
 		notConnected(w)
 		return
 	}
-	job, ok := a.confirmLinkJob(w, r, c, linkjobs.Save)
+	place := func(pending []instance.Track) error { return a.playOn(in.ID, c, pending, req.Queue) }
+	job, ok := a.confirmLinkJob(context.WithoutCancel(r.Context()), w, r, c, linkjobs.Save, place)
 	if !ok {
 		return
 	}
-	a.playSaved(w, r, c, in, req.Queue, job)
+	writeJSON(w, http.StatusAccepted, confirmedSave{Job: a.newLinkJobInfo(job.State())})
 }
 
 // playSaved waits for job and plays what it saved on in: the first now
