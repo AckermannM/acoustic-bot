@@ -25,6 +25,7 @@
     streamLink,
     type Instance,
     type LinkJob,
+    type PartOf,
     type PlayingTrack,
   } from "$lib/api";
   import { Follower, onLinkJob } from "$lib/link-jobs";
@@ -97,7 +98,9 @@
     fetching = true;
     failed = null;
     try {
-      instances.replace(await streamLink(i.id, url, queue));
+      const { list, ...played } = await streamLink(i.id, url, queue);
+      instances.replace(played);
+      partOf({ list });
       link = "";
     } catch (e) {
       if (!(e instanceof ApiError && e.code === "link-job-cancelled")) {
@@ -134,10 +137,20 @@
       if (saved.tracks.length === 0) toast.error(`Nothing was saved${failures}`);
       else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
       else toast.info(`${what} is in the Library already`);
+      partOf(saved);
       return saved.instance;
     });
     fetching = false;
     if (failed === null) link = "";
+  }
+  // A link that named a video and its playlist played or saved only the
+  // video: say so, and how to queue the whole playlist.
+  function partOf(answer: PartOf) {
+    if (answer.list)
+      toast.info("It was part of a playlist", {
+        description: `To queue the whole playlist, paste its own link: ${answer.list}`,
+        duration: 15000,
+      });
   }
   const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 

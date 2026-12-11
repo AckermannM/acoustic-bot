@@ -43,6 +43,7 @@ type savedInfo struct {
 	// one video.
 	Playlist *playlistInfo `json:"playlist"`
 	Tracks   []trackInfo   `json:"tracks"`
+	partOf
 }
 
 // stopped is how many of a playlist's items weren't started because
@@ -111,6 +112,8 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 	if res.Playlist != nil {
 		p := newPlaylistInfo(*res.Playlist)
 		out.Playlist = &p
+	} else {
+		out.partOf = partOfLink(req.URL)
 	}
 	tracks := make([]instance.Track, 0, len(res.Tracks))
 	for _, t := range res.Tracks {

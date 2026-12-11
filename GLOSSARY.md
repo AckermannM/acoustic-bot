@@ -67,6 +67,10 @@ _Avoid_: Recently played, history (alone), Queue (the Queue is what plays next)
 Audio from a link that an **Instance** plays without adding it to the **Library**; it can be saved as a **Track** afterwards.
 _Avoid_: Track (a Track is stored), URL entry, radio (a saved radio link is a Station)
 
+**Mix**:
+A list of videos YouTube makes up for whoever looks at it, different for each person and without end; it is never played or saved whole, only the one video a link to it names.
+_Avoid_: radio (YouTube's name for it; a radio here is a Station), autoplay, playlist (a playlist link expands, a Mix never does)
+
 **Station**:
 A saved link to a live audio stream, such as internet radio, kept in the **Library**; it plays without end and is never downloaded.
 _Avoid_: URL entry (SinusBot's term), radio, Stream (a Stream is an unsaved link)
