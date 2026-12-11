@@ -125,6 +125,9 @@ type fixture struct {
 	tube   *tube
 	cache  string
 	closed bool
+	// playlistMax is the Host's playlist link setting; 0 leaves it
+	// unset.
+	playlistMax int
 }
 
 const (
@@ -158,6 +161,12 @@ func newFixture(t *testing.T) *fixture {
 		Router: f.router,
 		YTDLP:  f.tube,
 		Cache:  cache,
+		PlaylistMax: func(context.Context) (int, error) {
+			if f.playlistMax == 0 {
+				return store.DefaultLinkPlaylistMax, nil
+			}
+			return f.playlistMax, nil
+		},
 		Decode: func(path string, from time.Duration) (io.ReadCloser, error) {
 			b, err := os.ReadFile(path)
 			if err != nil {
@@ -327,6 +336,18 @@ func TestALiveStreamYetToStartIsRefused(t *testing.T) {
 	f := newFixture(t)
 	if _, err := f.s.Resolve(t.Context(), "https://www.youtube.com/watch?v=soon", 3); !errors.Is(err, ytdlp.ErrNotStarted) {
 		t.Errorf("Resolve = %v, want ErrNotStarted", err)
+	}
+}
+
+func TestAPlaylistLinkGivesAsManyItemsAsTheHostsCapAllows(t *testing.T) {
+	f := newFixture(t)
+	f.playlistMax = 5
+	got, err := f.s.Resolve(t.Context(), mix, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 5 || got[4].Title != "Item 4" {
+		t.Errorf("Resolve gave %d Streams, want the Host's cap of 5", len(got))
 	}
 }
 

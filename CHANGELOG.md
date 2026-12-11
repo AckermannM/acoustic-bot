@@ -4,6 +4,16 @@ All notable changes to acoustic-bot: the Host, the Egress and the Stream Deck pl
 
 ## [Unreleased]
 
+### Changed
+
+- **The Streams cap follows the Host setting.** A playlist link plays as many Streams as the Host's playlist link setting allows (default 100), as saves already did.
+- **`/api/v1`:** `POST /instances/{id}/streams` and `POST /instances/{id}/downloads` answer with `list`, the playlist's own link, when the link named a video and a playlist and only the video played or was saved.
+
+### Fixed
+
+- **A link with a video and a list plays only the video.** A YouTube link opened from a Mix or from inside a playlist (`watch?v=…&list=…`) no longer queues or saves the whole list, with Play, Queue, Play & save, `!ytstream`, `!qytstream`, `!yt` and `!qyt` alike. The answer says it was part of a playlist and gives the playlist's own link to queue all of it. A playlist still expands from a playlist link.
+- **A Mix never expands.** A Mix link without a video is refused with a reason, and no Library Playlist is made from a Mix.
+
 ## [0.1.0-beta.1] - 2026-12-09
 
 The first beta: Phase 1 (Core) and Phase 2 (Soundboard) of the [v1 PRD](https://github.com/AckermannM/acoustic-bot/blob/main/docs/prd/v1.md). It replaces our SinusBot.
