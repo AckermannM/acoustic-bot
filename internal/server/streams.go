@@ -74,5 +74,9 @@ func (a *api) streamLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		internalError(w, r, "play a Stream", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.instanceInfo(in, c))
+	info := streamedInfo{instanceInfo: a.instanceInfo(in, c)}
+	if len(tracks) == 1 {
+		info.partOf = partOfLink(req.URL)
+	}
+	writeJSON(w, http.StatusOK, info)
 }

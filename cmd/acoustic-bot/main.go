@@ -186,7 +186,8 @@ func serve() error {
 			l, err := db.StreamCacheLimits(ctx)
 			return streams.Limits{MaxAge: time.Duration(l.MaxAgeDays) * 24 * time.Hour, MaxBytes: int64(l.MaxGB * 1e9)}, err
 		},
-		Log: log,
+		PlaylistMax: db.LinkPlaylistMax,
+		Log:         log,
 	})
 	go links.PruneEvery(ctx, time.Hour)
 	// Links are saved to the Library through the requester's Egress too;

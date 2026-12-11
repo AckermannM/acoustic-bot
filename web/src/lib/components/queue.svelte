@@ -19,6 +19,7 @@
     removeFromQueue,
     streamLink,
     type Instance,
+    type PartOf,
     type PlayingTrack,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
@@ -70,7 +71,11 @@
   async function playLink(i: Instance, queue: boolean) {
     if (!link.trim()) return;
     fetching = true;
-    await update(i, () => streamLink(i.id, link.trim(), queue));
+    await update(i, async () => {
+      const { list, ...played } = await streamLink(i.id, link.trim(), queue);
+      partOf({ list });
+      return played;
+    });
     fetching = false;
     if (failed === null) link = "";
   }
@@ -89,10 +94,20 @@
       if (saved.tracks.length === 0) toast.error(`Nothing was saved${failures}`);
       else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
       else toast.info(`${what} is in the Library already`);
+      partOf(saved);
       return saved.instance;
     });
     fetching = false;
     if (failed === null) link = "";
+  }
+  // A link that named a video and its playlist played or saved only the
+  // video: say so, and how to queue the whole playlist.
+  function partOf(answer: PartOf) {
+    if (answer.list)
+      toast.info("It was part of a playlist", {
+        description: `To queue the whole playlist, paste its own link: ${answer.list}`,
+        duration: 15000,
+      });
   }
   const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
