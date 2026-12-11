@@ -5,6 +5,7 @@
 // one.
 import { listInstances, watchEvents, type Instance, type InstanceState } from "$lib/api";
 import { libraryChanged } from "$lib/library-events";
+import { linkJobChanged } from "$lib/link-jobs";
 import { soundsChanged } from "$lib/sound-events";
 
 /** The colour of the dot that shows an Instance's state. */
@@ -112,6 +113,9 @@ export class Instances {
             break;
           case "sounds":
             soundsChanged();
+            break;
+          case "linkJob":
+            linkJobChanged(e.job);
             break;
           // Events a newer Host sends are left alone.
         }

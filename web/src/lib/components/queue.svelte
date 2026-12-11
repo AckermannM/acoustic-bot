@@ -5,6 +5,8 @@
   // links as well, a link plays, or is queued, as a Stream from here; with
   // Download to Library, Play & save saves it to the Library and plays it.
   // While streaming links is switched off, no link plays as a Stream.
+  // While a link is looked up for Play or Queue, a dialog shows its Link
+  // job's phase, with Cancel.
   // What plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
@@ -12,15 +14,20 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import ConfirmDialog from "$lib/components/confirm-dialog.svelte";
+  import LinkJobDialog from "$lib/components/link-job-dialog.svelte";
   import {
+    ApiError,
+    cancelLinkJob,
     clearQueue,
     downloadLink,
     moveInQueue,
     removeFromQueue,
     streamLink,
     type Instance,
+    type LinkJob,
     type PlayingTrack,
   } from "$lib/api";
+  import { Follower, onLinkJob } from "$lib/link-jobs";
   import type { Instances } from "$lib/instances.svelte";
   import { isOn, type Features } from "$lib/features";
   import { toast } from "svelte-sonner";
@@ -67,13 +74,51 @@
     i.permissions.includes("links.download") &&
     i.permissions.includes("playback.control");
 
+  // The link Play or Queue looks up now, and its Link job as heard of.
+  let running = $state<{
+    title: string;
+    link: string;
+    job: LinkJob | null;
+    cancelling: boolean;
+  } | null>(null);
+
   async function playLink(i: Instance, queue: boolean) {
-    if (!link.trim()) return;
+    const url = link.trim();
+    if (!url) return;
+    const follower = new Follower(url, "stream");
+    running = { title: queue ? "Queueing the link" : "Playing the link", link: url, job: null, cancelling: false };
+    const stop = onLinkJob((j) => {
+      if (!running || !follower.hear(j)) return;
+      const first = running.job === null;
+      running.job = j;
+      // Cancel was asked for before the job was heard of.
+      if (first && running.cancelling) cancelJob(j.id);
+    });
     fetching = true;
-    await update(i, () => streamLink(i.id, link.trim(), queue));
-    fetching = false;
-    if (failed === null) link = "";
+    failed = null;
+    try {
+      instances.replace(await streamLink(i.id, url, queue));
+      link = "";
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "link-job-cancelled")) {
+        failed = { instance: i.id, message: e instanceof Error ? e.message : String(e) };
+      }
+    } finally {
+      stop();
+      follower.stop();
+      running = null;
+      fetching = false;
+    }
   }
+
+  function cancelRunning() {
+    if (!running || running.cancelling) return;
+    running.cancelling = true;
+    if (running.job) cancelJob(running.job.id);
+  }
+
+  // A job that ended meanwhile can't be cancelled; its request answers anyway.
+  const cancelJob = (id: number) => void cancelLinkJob(id).catch(() => {});
 
   async function saveLink(i: Instance) {
     if (!link.trim()) return;
@@ -237,3 +282,10 @@
 </section>
 
 <ConfirmDialog bind:this={confirmDialog} />
+<LinkJobDialog
+  title={running?.title ?? null}
+  link={running?.link ?? ""}
+  job={running?.job ?? null}
+  cancelling={running?.cancelling ?? false}
+  oncancel={cancelRunning}
+/>

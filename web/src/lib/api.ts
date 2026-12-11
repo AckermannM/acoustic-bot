@@ -313,6 +313,44 @@ export const enqueueStation = (id: number, stationId: number, front = false) =>
 export const streamLink = (id: number, url: string, queue = false) =>
   call<Instance>("POST", `/instances/${id}/streams`, { url, queue });
 
+/** A Link job's phases: those it runs in, then one it ends in. */
+export type LinkJobPhase =
+  | "starting"
+  | "waiting-for-egress"
+  | "reading"
+  | "fetching"
+  | "saving"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+/** One state of a Link job: one link request in progress, as the live events tell its owner. */
+export type LinkJob = {
+  id: number;
+  kind: "stream" | "save";
+  link: string;
+  phase: LinkJobPhase;
+  /** The Egress waited for, and for at most how long (waiting-for-egress). */
+  egress?: string;
+  waitSeconds?: number;
+  /** A playlist's name and item count, once read. */
+  playlist?: string;
+  items?: number;
+  /** The title of the item fetched (fetching). */
+  item?: string;
+  /** How many of a playlist save's items are saved (saving). */
+  saved?: number;
+  total?: number;
+  /** Why a failed job failed. */
+  error?: string;
+};
+
+/**
+ * Cancels a running Link job: yt-dlp stops and its Egress is released. The request that waits for
+ * it fails with the code "link-job-cancelled".
+ */
+export const cancelLinkJob = (id: number) => call<void>("POST", `/link-jobs/${id}/cancel`);
+
 /** What Play & save saved, and the Instance after it played. */
 export type Saved = {
   instance: Instance;
@@ -383,7 +421,9 @@ export type LiveEvent =
    * A Sound was added, edited or deleted. It carries no Sounds: whoever
    * shows them fetches them again. Only Users who may list Sounds get it.
    */
-  | { type: "sounds" };
+  | { type: "sounds" }
+  /** A Link job the User started entered a phase. Only that User gets it. */
+  | { type: "linkJob"; job: LinkJob };
 
 /**
  * Listens to the Host's live events over the /api/v1/events WebSocket,
