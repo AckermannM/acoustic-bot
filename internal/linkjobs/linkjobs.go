@@ -5,8 +5,14 @@
 // jobs (yt-dlp, the Stream cache, the Library); they and the Router tell
 // a job which phase it is in through package progress.
 //
+// A job can be asked to offer playlists (the web does; chat doesn't): one
+// that reads a playlist then stops in progress.Offered, with the
+// playlist's name and size, holds what it read for Hold, and carries on
+// from it once its owner confirms it, or reads the link again after.
+//
 // Link jobs live in memory only, like the Queue: a job is listed while it
-// runs and forgotten once it ends.
+// runs or waits to be confirmed, and forgotten once it ends. An offer
+// nobody answers is cancelled after an hour.
 package linkjobs
 
 import (
@@ -14,32 +20,52 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/progress"
+	"github.com/AckermannM/acoustic-bot/internal/streams"
 )
 
-// Why Cancel refuses. Their texts are fit to show the caller.
+// Why Cancel and Confirm refuse. Their texts are fit to show the caller.
 var (
 	ErrNoJob    = errors.New("there is no such link job running")
 	ErrNotYours = errors.New("only whoever started a link job, or an Owner, may cancel it")
+	// ErrNotYourOffer refuses to confirm another User's job, even to an
+	// Owner: confirming plays or saves on the asker's behalf.
+	ErrNotYourOffer = errors.New("only whoever started a link job may confirm it")
+	// ErrNotOffered refuses to confirm a job that runs.
+	ErrNotOffered = errors.New("that link job isn't waiting for a confirmation")
 )
 
-// Streams turns links into Streams; *streams.Streamer is one.
+// Hold is how long an offered job holds the playlist it read: confirmed
+// later, it reads the link again, for a current listing.
+const Hold = 5 * time.Minute
+
+// forgetAfter is how long an offered job waits to be confirmed before
+// it is cancelled and forgotten.
+const forgetAfter = time.Hour
+
+// Streams turns links into Streams; *streams.Streamer is one. Their
+// errors are fit to show whoever asked.
 type Streams interface {
-	// Resolve returns the Streams link stands for, as user asks for them:
-	// one, or a playlist's first items, the first fetched. Its errors are
-	// fit to show user.
-	Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error)
+	// Look returns the Stream link stands for, as user asks for it,
+	// fetched; or for a playlist its Listing, with nothing fetched.
+	Look(ctx context.Context, link string, user int64) ([]instance.Track, *streams.Listing, error)
+	// Start fetches the first of a Listing's Streams and gives them all.
+	Start(ctx context.Context, l *streams.Listing) ([]instance.Track, error)
 }
 
-// Saves saves links to the Library; *downloads.Downloader is one.
+// Saves saves links to the Library; *downloads.Downloader is one. Their
+// errors are fit to show whoever asked.
 type Saves interface {
-	// Download saves what link holds to the Library for user. Its errors
-	// are fit to show user.
-	Download(ctx context.Context, link string, user int64, perms access.Set) (downloads.Result, error)
+	// Look saves what link holds to the Library for user, unless it is
+	// a new playlist: then it gives its Listing, with nothing saved.
+	Look(ctx context.Context, link string, user int64, perms access.Set) (downloads.Result, *downloads.Listing, error)
+	// SavePlaylist saves a Listing's items as a Library Playlist.
+	SavePlaylist(ctx context.Context, l *downloads.Listing, user int64) (downloads.Result, error)
 }
 
 // Options configures Jobs.
@@ -48,7 +74,9 @@ type Options struct {
 	Streams Streams
 	// Saves, if set, saves links to the Library.
 	Saves Saves
-	Log   *slog.Logger
+	// Now is the clock; time.Now if nil.
+	Now func() time.Time
+	Log *slog.Logger
 }
 
 // Kind is what a Link job does with its link.
@@ -61,13 +89,52 @@ const (
 	Save Kind = "save"
 )
 
+// Playlists says what a job does once it has read a playlist.
+type Playlists int
+
+const (
+	// TakePlaylists carries on with a playlist at once, as chat does.
+	TakePlaylists Playlists = iota
+	// OfferPlaylists stops at a playlist and offers it, to be confirmed
+	// (Jobs.Confirm) or cancelled, as the web does.
+	OfferPlaylists
+)
+
+// Offer is a playlist an offered job read.
+type Offer struct {
+	// Playlist and Items are its name and item count; Count is how many
+	// of them would play or be saved.
+	Playlist     string
+	Items, Count int
+}
+
+// look is a job's work on the job's context. One that finds a playlist
+// gives an Outcome with its Offer, and carry: the rest of the work, from
+// what it read.
+type look func(ctx context.Context) (out Outcome, carry step, err error)
+
+// step is the rest of a job's work.
+type step func(ctx context.Context) (Outcome, error)
+
+// offer is an offered job, and what it read when.
+type offer struct {
+	job  *Job
+	at   time.Time
+	look look
+	// carry is the rest of the work from what was read; nil once held
+	// for longer than Hold.
+	carry step
+}
+
 // Jobs runs Link jobs and lists those that run.
 type Jobs struct {
 	o Options
 
 	mu   sync.Mutex
 	last int64
-	jobs map[int64]*Job
+	// jobs are those that run, offers those that wait to be confirmed.
+	jobs   map[int64]*Job
+	offers map[int64]*offer
 
 	// watchers watch a User's jobs, by User.
 	wmu      sync.Mutex
@@ -79,7 +146,10 @@ func New(o Options) *Jobs {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Jobs{o: o, jobs: map[int64]*Job{}, watchers: map[int64]map[*Watcher]bool{}}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Jobs{o: o, jobs: map[int64]*Job{}, offers: map[int64]*offer{}, watchers: map[int64]map[*Watcher]bool{}}
 }
 
 // CanStream reports whether these Jobs play links as Streams.
@@ -90,37 +160,59 @@ func (j *Jobs) CanSave() bool { return j != nil && j.o.Saves != nil }
 
 // Stream starts a job that turns link into Streams for user: one, or a
 // playlist's first items, the first fetched so that it can play at once.
-// The job runs until it ends, ctx ends or it is cancelled.
-func (j *Jobs) Stream(ctx context.Context, link string, user int64) *Job {
-	return j.start(ctx, Stream, link, user, func(ctx context.Context) (Outcome, error) {
-		tracks, err := j.o.Streams.Resolve(ctx, link, user)
-		return Outcome{Tracks: tracks}, err
+// p says whether a playlist is offered first. The job runs until it ends
+// or is offered, ctx ends or it is cancelled.
+func (j *Jobs) Stream(ctx context.Context, link string, user int64, p Playlists) *Job {
+	return j.start(ctx, Stream, link, user, p, func(ctx context.Context) (Outcome, step, error) {
+		tracks, l, err := j.o.Streams.Look(ctx, link, user)
+		if err != nil || l == nil {
+			return Outcome{Tracks: tracks}, nil, err
+		}
+		carry := func(ctx context.Context) (Outcome, error) {
+			tracks, err := j.o.Streams.Start(ctx, l)
+			return Outcome{Tracks: tracks}, err
+		}
+		return Outcome{Offer: &Offer{Playlist: l.Name, Items: l.Items, Count: len(l.Tracks)}}, carry, nil
 	})
 }
 
 // Save starts a job that saves what link holds to the Library for user,
-// whose Permissions are perms. The job runs until it ends, ctx ends or it
-// is cancelled.
-func (j *Jobs) Save(ctx context.Context, link string, user int64, perms access.Set) *Job {
-	return j.start(ctx, Save, link, user, func(ctx context.Context) (Outcome, error) {
-		res, err := j.o.Saves.Download(ctx, link, user, perms)
-		return Outcome{Saved: res}, err
+// whose Permissions are perms. p says whether a playlist is offered
+// first. The job runs until it ends or is offered, ctx ends or it is
+// cancelled.
+func (j *Jobs) Save(ctx context.Context, link string, user int64, perms access.Set, p Playlists) *Job {
+	return j.start(ctx, Save, link, user, p, func(ctx context.Context) (Outcome, step, error) {
+		res, l, err := j.o.Saves.Look(ctx, link, user, perms)
+		if err != nil || l == nil {
+			return Outcome{Saved: res}, nil, err
+		}
+		carry := func(ctx context.Context) (Outcome, error) {
+			res, err := j.o.Saves.SavePlaylist(ctx, l, user)
+			return Outcome{Saved: res}, err
+		}
+		return Outcome{Offer: &Offer{Playlist: l.Name, Items: l.Items, Count: l.Count}}, carry, nil
 	})
 }
 
-// Get returns the running job with that ID.
+// Get returns the job with that ID, running or offered.
 func (j *Jobs) Get(id int64) (*Job, bool) {
 	if j == nil {
 		return nil, false
 	}
+	j.forgetOld()
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	job, ok := j.jobs[id]
-	return job, ok
+	if job, ok := j.jobs[id]; ok {
+		return job, true
+	}
+	if o, ok := j.offers[id]; ok {
+		return o.job, true
+	}
+	return nil, false
 }
 
-// Cancel cancels the running job with that ID for the User by, who may
-// if it is theirs or if they are an Owner.
+// Cancel cancels the job with that ID, running or offered, for the User
+// by, who may if it is theirs or if they are an Owner.
 func (j *Jobs) Cancel(id, by int64, owner bool) error {
 	job, ok := j.Get(id)
 	if !ok {
@@ -133,35 +225,140 @@ func (j *Jobs) Cancel(id, by int64, owner bool) error {
 	return nil
 }
 
+// Confirm carries on the offered job of that ID and kind for the User by,
+// whose it must be, on ctx: from the playlist it read, within Hold, or
+// else after reading its link again. It runs until it ends, ctx ends or
+// it is cancelled; its Wait gives its outcome.
+func (j *Jobs) Confirm(ctx context.Context, id, by int64, kind Kind) (*Job, error) {
+	j.forgetOld()
+	j.mu.Lock()
+	o, ok := j.offers[id]
+	if !ok || o.job.kind != kind {
+		job, running := j.jobs[id]
+		j.mu.Unlock()
+		if running && job.kind == kind {
+			return nil, ErrNotOffered
+		}
+		return nil, ErrNoJob
+	}
+	if o.job.owner != by {
+		j.mu.Unlock()
+		return nil, ErrNotYourOffer
+	}
+	delete(j.offers, id)
+	j.jobs[id] = o.job
+	carry := o.carry
+	if j.o.Now().Sub(o.at) > Hold {
+		carry = nil
+	}
+	j.mu.Unlock()
+
+	o.job.resume()
+	j.run(ctx, o.job, TakePlaylists, func(ctx context.Context) (Outcome, step, error) {
+		if carry == nil {
+			return o.look(ctx)
+		}
+		out, err := carry(ctx)
+		return out, nil, err
+	})
+	return o.job, nil
+}
+
 // start lists a new job and runs it.
-func (j *Jobs) start(ctx context.Context, kind Kind, link string, user int64, run func(context.Context) (Outcome, error)) *Job {
+func (j *Jobs) start(ctx context.Context, kind Kind, link string, user int64, p Playlists, run look) *Job {
+	j.forgetOld()
 	j.mu.Lock()
 	j.last++
-	job := &Job{jobs: j, id: j.last, owner: user, kind: kind, link: link, done: make(chan struct{}), more: make(chan struct{})}
+	job := &Job{jobs: j, id: j.last, owner: user, kind: kind, link: link, done: make(chan struct{}), settled: make(chan struct{}), more: make(chan struct{})}
 	j.jobs[job.id] = job
 	j.mu.Unlock()
 	job.states = []State{job.stateFor(progress.Report{Phase: progress.Starting}, nil)}
 	j.publish(job.states[0])
+	j.run(ctx, job, p, run)
+	return job
+}
 
-	ctx, job.cancel = context.WithCancel(ctx)
+// run carries out a listed job's work on a context of its own, which ctx
+// ends: it ends the job, or offers it if p says so and the work found a
+// playlist.
+func (j *Jobs) run(ctx context.Context, job *Job, p Playlists, run look) {
+	ctx, cancel := context.WithCancel(ctx)
+	job.mu.Lock()
+	job.cancel = cancel
+	job.mu.Unlock()
 	ctx = progress.With(ctx, job.tell)
 	go func() {
-		defer job.cancel()
-		out, err := run(ctx)
+		defer cancel()
+		out, carry, err := run(ctx)
+		if err == nil && carry != nil {
+			if p == OfferPlaylists && j.offer(job, run, carry) {
+				job.offered(*out.Offer)
+				return
+			}
+			out, err = carry(ctx)
+		}
 		end := progress.Done
 		switch {
 		case errors.Is(err, context.Canceled):
 			end = progress.Cancelled
 		case err != nil:
 			end = progress.Failed
-			j.o.Log.Info("a link job failed", "job", job.id, "kind", kind, "url", link, "err", err)
+			j.o.Log.Info("a link job failed", "job", job.id, "kind", job.kind, "url", job.link, "err", err)
 		}
 		j.mu.Lock()
 		delete(j.jobs, job.id)
 		j.mu.Unlock()
 		job.end(end, out, err)
 	}()
-	return job
+}
+
+// offer moves a running job to the offers, holding look and carry; false
+// if it was cancelled meanwhile.
+func (j *Jobs) offer(job *Job, look look, carry step) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	job.mu.Lock()
+	cancelled := job.cancelled
+	job.mu.Unlock()
+	if cancelled {
+		return false
+	}
+	delete(j.jobs, job.id)
+	j.offers[job.id] = &offer{job: job, at: j.o.Now(), look: look, carry: carry}
+	return true
+}
+
+// withdraw takes job from the offers; false if it isn't offered.
+func (j *Jobs) withdraw(job *Job) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if o, ok := j.offers[job.id]; !ok || o.job != job {
+		return false
+	}
+	delete(j.offers, job.id)
+	return true
+}
+
+// forgetOld lets go of what offers hold for longer than Hold, and
+// cancels those offered for longer than forgetAfter.
+func (j *Jobs) forgetOld() {
+	now := j.o.Now()
+	var old []*Job
+	j.mu.Lock()
+	for id, o := range j.offers {
+		age := now.Sub(o.at)
+		if age > Hold {
+			o.carry = nil
+		}
+		if age > forgetAfter {
+			delete(j.offers, id)
+			old = append(old, o.job)
+		}
+	}
+	j.mu.Unlock()
+	for _, job := range old {
+		job.end(progress.Cancelled, Outcome{}, context.Canceled)
+	}
 }
 
 // Watch returns a Watcher of the jobs of user. Close it when done.
@@ -251,6 +448,8 @@ type Outcome struct {
 	Tracks []instance.Track
 	// Saved is what a save job saved.
 	Saved downloads.Result
+	// Offer is the playlist an offered job read; nil for one that ended.
+	Offer *Offer
 }
 
 // State is a job's phase, and what goes with it, at one time.
@@ -268,15 +467,21 @@ type State struct {
 
 // Job is one Link job.
 type Job struct {
-	jobs   *Jobs
-	id     int64
-	owner  int64
-	kind   Kind
-	link   string
-	cancel context.CancelFunc
-	done   chan struct{}
+	jobs  *Jobs
+	id    int64
+	owner int64
+	kind  Kind
+	link  string
+	// done closes when the job ends.
+	done chan struct{}
 
 	mu sync.Mutex
+	// cancel ends the context the job runs on now; cancelled says Cancel
+	// was called.
+	cancel    context.CancelFunc
+	cancelled bool
+	// settled closes when the job ends or is offered.
+	settled chan struct{}
 	// states are every state the job was in, in order.
 	states []State
 	// more closes when a state is added.
@@ -313,11 +518,15 @@ func (job *Job) Since(from int) ([]State, <-chan struct{}) {
 // Done closes when the job has ended.
 func (job *Job) Done() <-chan struct{} { return job.done }
 
-// Wait waits until the job ends, or ctx does, and returns its outcome.
-// A cancelled job's error is context.Canceled.
+// Wait waits until the job ends or is offered, or ctx ends, and returns
+// its outcome: an offered job's has the Offer. A cancelled job's error
+// is context.Canceled.
 func (job *Job) Wait(ctx context.Context) (Outcome, error) {
+	job.mu.Lock()
+	settled := job.settled
+	job.mu.Unlock()
 	select {
-	case <-job.done:
+	case <-settled:
 	case <-ctx.Done():
 		return Outcome{}, ctx.Err()
 	}
@@ -326,8 +535,37 @@ func (job *Job) Wait(ctx context.Context) (Outcome, error) {
 	return job.out, job.err
 }
 
-// Cancel ends the job's context: yt-dlp stops, and its Route is released.
-func (job *Job) Cancel() { job.cancel() }
+// Cancel ends the job: yt-dlp stops, and its Route is released. An
+// offered job lets go of what it read.
+func (job *Job) Cancel() {
+	if job.jobs.withdraw(job) {
+		job.end(progress.Cancelled, Outcome{}, context.Canceled)
+		return
+	}
+	job.mu.Lock()
+	job.cancelled = true
+	cancel := job.cancel
+	job.mu.Unlock()
+	cancel()
+}
+
+// offered records that the job read a playlist and waits to be
+// confirmed.
+func (job *Job) offered(o Offer) {
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	job.out = Outcome{Offer: &o}
+	job.add(job.stateFor(progress.Report{Phase: progress.Offered, Playlist: o.Playlist, Items: o.Items, Count: o.Count}, nil))
+	close(job.settled)
+}
+
+// resume makes a confirmed job's Wait wait for it again.
+func (job *Job) resume() {
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	job.out = Outcome{}
+	job.settled = make(chan struct{})
+}
 
 // tell records a phase the job entered, while it runs.
 func (job *Job) tell(r progress.Report) {
@@ -354,6 +592,11 @@ func (job *Job) end(p progress.Phase, out Outcome, err error) {
 		failure = err
 	}
 	job.add(job.stateFor(last, failure))
+	select {
+	case <-job.settled:
+	default:
+		close(job.settled)
+	}
 	job.mu.Unlock()
 	close(job.done)
 }

@@ -39,7 +39,7 @@ func (d *downloader) featureOn(_ context.Context, id feature.ID) (bool, error) {
 	return id != feature.Downloads || !d.off.Load(), nil
 }
 
-func (d *downloader) Download(_ context.Context, link string, user int64, perms access.Set) (downloads.Result, error) {
+func (d *downloader) Look(_ context.Context, link string, user int64, perms access.Set) (downloads.Result, *downloads.Listing, error) {
 	d.mu.Lock()
 	d.asked = append(d.asked, user)
 	d.perms = append(d.perms, perms)
@@ -47,27 +47,33 @@ func (d *downloader) Download(_ context.Context, link string, user int64, perms 
 	blob := strings.Repeat("ab", 32)
 	switch link {
 	case "https://x/none":
-		return downloads.Result{}, egress.ErrNoEgress
+		return downloads.Result{}, nil, egress.ErrNoEgress
 	case "https://x/off":
-		return downloads.Result{}, downloads.ErrOff
+		return downloads.Result{}, nil, downloads.ErrOff
 	case "https://x/stopped":
 		return downloads.Result{
 			Playlist: &store.Playlist{ID: 9, Name: "The Mix", Length: 1}, Added: 1, Stopped: 2,
 			Tracks: []store.Track{{ID: 50, Blob: blob, TrackMeta: store.TrackMeta{Title: "Item 0"}}},
-		}, nil
+		}, nil, nil
 	case "https://x/nothing":
-		return downloads.Result{Failed: 1, Stopped: 2}, nil
+		return downloads.Result{Failed: 1, Stopped: 2}, nil, nil
 	case "https://x/old":
-		return downloads.Result{Tracks: []store.Track{{ID: 41, Blob: blob, TrackMeta: store.TrackMeta{Title: "Old", Artist: "Band"}}}}, nil
+		return downloads.Result{Tracks: []store.Track{{ID: 41, Blob: blob, TrackMeta: store.TrackMeta{Title: "Old", Artist: "Band"}}}}, nil, nil
 	case "https://x/mix":
-		res := downloads.Result{Playlist: &store.Playlist{ID: 9, Name: "The Mix", Length: 3}, Added: 2, Failed: 1}
-		for i := range 3 {
-			res.Tracks = append(res.Tracks, store.Track{ID: int64(50 + i), Blob: blob, TrackMeta: store.TrackMeta{Title: fmt.Sprintf("Item %d", i)}})
-		}
-		return res, nil
+		// Saved once the Link job carries on.
+		return downloads.Result{}, &downloads.Listing{Name: "The Mix", Items: 3, Count: 3}, nil
 	}
 	title := strings.TrimPrefix(link, "https://x/")
-	return downloads.Result{Tracks: []store.Track{{ID: 42, Blob: blob, TrackMeta: store.TrackMeta{Title: title}}}, Added: 1}, nil
+	return downloads.Result{Tracks: []store.Track{{ID: 42, Blob: blob, TrackMeta: store.TrackMeta{Title: title}}}, Added: 1}, nil, nil
+}
+
+func (d *downloader) SavePlaylist(context.Context, *downloads.Listing, int64) (downloads.Result, error) {
+	blob := strings.Repeat("ab", 32)
+	res := downloads.Result{Playlist: &store.Playlist{ID: 9, Name: "The Mix", Length: 3}, Added: 2, Failed: 1}
+	for i := range 3 {
+		res.Tracks = append(res.Tracks, store.Track{ID: int64(50 + i), Blob: blob, TrackMeta: store.TrackMeta{Title: fmt.Sprintf("Item %d", i)}})
+	}
+	return res, nil
 }
 
 // newDownloadBot returns a bot with the download commands, on which the

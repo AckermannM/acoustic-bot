@@ -15,6 +15,8 @@ type Phase string
 // A Link job's phases. It starts in Starting and goes through the slow
 // phases in this order, each only if it needs to (waiting for an Egress
 // may come again for each item), and ends in Done, Failed or Cancelled.
+// A job asked to offer playlists stops in Offered once it has read one,
+// until it is confirmed and carries on, or cancelled.
 const (
 	// Starting is a job that hasn't reported anything yet.
 	Starting Phase = "starting"
@@ -26,6 +28,10 @@ const (
 	Reading Phase = "reading"
 	// Fetching is a job fetching an item's audio; Report.Item names it.
 	Fetching Phase = "fetching"
+	// Offered is a job that read a playlist and waits to be confirmed:
+	// Report.Playlist, Items and Count say what it would play or save.
+	// Only package linkjobs tells it.
+	Offered Phase = "offered"
 	// Saving is a playlist save under way: Report.Saved of Report.Total.
 	Saving Phase = "saving"
 
@@ -48,6 +54,9 @@ type Report struct {
 	// (Reading).
 	Playlist string
 	Items    int
+	// Count is how many of a playlist's items a job would play or save,
+	// the Host's cap and unplayable items left out (Offered).
+	Count int
 	// Item is the title of the item fetched (Fetching).
 	Item string
 	// Saved and Total count a playlist save's items (Saving).

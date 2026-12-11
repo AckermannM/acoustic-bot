@@ -79,8 +79,9 @@ func TestNoRouteExports(t *testing.T) {
 	for pattern := range server.RouteNeeds(options(t, openStore(t))) {
 		lower := strings.ToLower(pattern)
 		for _, word := range []string{"export", "backup", "download", "/audio", "/file", "/blob"} {
-			// Play & save downloads into the Library, on the Host.
-			if word == "download" && pattern == "POST /api/v1/instances/{id}/downloads" {
+			// Play & save downloads into the Library, on the Host, and so
+			// does confirming the playlist it offered.
+			if word == "download" && (pattern == "POST /api/v1/instances/{id}/downloads" || pattern == "POST /api/v1/instances/{id}/downloads/{job}/confirm") {
 				continue
 			}
 			if strings.Contains(lower, word) {

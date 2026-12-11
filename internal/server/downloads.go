@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
@@ -18,7 +18,6 @@ import (
 // Downloads saves links to the Library; *downloads.Downloader is one.
 // Its errors are fit to show the caller.
 type Downloads interface {
-	Download(ctx context.Context, link string, user int64, perms access.Set) (downloads.Result, error)
 	SaveStream(ctx context.Context, t instance.Track, user int64) (store.Track, bool, error)
 	Refresh(ctx context.Context, id, user int64) (downloads.Result, error)
 }
@@ -72,9 +71,10 @@ func (a *api) downloadOff(w http.ResponseWriter, err error) bool {
 }
 
 // downloadLink saves a link to the Library for the caller and plays it
-// now, its playlist's other items next, or adds them to the end of the
-// Queue (PRD 4.5, Play & save). A link already in the Library isn't
-// downloaded again. It answers once everything is saved.
+// now, or adds it to the end of the Queue (PRD 4.5, Play & save). A link
+// already in the Library isn't downloaded again. It answers once it is
+// saved. A new playlist link it doesn't save: it answers with an offer,
+// which confirmSave carries on.
 func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
@@ -98,14 +98,49 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	// The job ends with the request: closing the page cancels it.
-	done, err := a.o.Jobs.Save(r.Context(), req.URL, c.user.ID, c.perms).Wait(r.Context())
+	a.playSaved(w, r, c, in, req.Queue, a.o.Jobs.Save(r.Context(), req.URL, c.user.ID, c.perms, linkjobs.OfferPlaylists))
+}
+
+// confirmSave carries on a save job that offered a playlist: it saves the
+// playlist to the Library and plays its first item now and the others
+// next, or adds them to the end of the Queue. It answers once every item
+// is saved.
+func (a *api) confirmSave(w http.ResponseWriter, r *http.Request, c *caller) {
+	in, ok := a.loadInstance(w, r)
+	if !ok {
+		return
+	}
+	var req confirmRequest
+	if !readJSON(w, r, &req, "Send a JSON object, with queue: true to add the playlist to the Queue.") {
+		return
+	}
+	if a.o.Instances.Status(in.ID).State != instance.Connected {
+		notConnected(w)
+		return
+	}
+	job, ok := a.confirmLinkJob(w, r, c, linkjobs.Save)
+	if !ok {
+		return
+	}
+	a.playSaved(w, r, c, in, req.Queue, job)
+}
+
+// playSaved waits for job and plays what it saved on in: the first now
+// and the others next, or all at the end of the Queue if queue. It
+// answers with the job's offer instead, if it made one.
+func (a *api) playSaved(w http.ResponseWriter, r *http.Request, c *caller, in store.Instance, queue bool, job *linkjobs.Job) {
+	done, err := job.Wait(r.Context())
 	res := done.Saved
 	if err != nil {
 		if r.Context().Err() != nil || linkJobCancelled(w, err) || a.downloadOff(w, err) {
 			return
 		}
-		slog.InfoContext(r.Context(), "a link wasn't saved", "url", req.URL, "err", err)
+		slog.InfoContext(r.Context(), "a link wasn't saved", "url", job.State().Link, "err", err)
 		writeError(w, http.StatusUnprocessableEntity, "Can't save that link: "+strings.TrimSuffix(err.Error(), ".")+".")
+		return
+	}
+	if done.Offer != nil {
+		writeJSON(w, http.StatusOK, newOffered(job, *done.Offer))
 		return
 	}
 	out := savedInfo{Added: res.Added, Failed: res.Failed, stopped: a.stoppedBy(res.Stopped), Tracks: make([]trackInfo, 0, len(res.Tracks))}
@@ -113,7 +148,7 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		p := newPlaylistInfo(*res.Playlist)
 		out.Playlist = &p
 	} else {
-		out.partOf = partOfLink(req.URL)
+		out.partOf = partOfLink(job.State().Link)
 	}
 	tracks := make([]instance.Track, 0, len(res.Tracks))
 	for _, t := range res.Tracks {
@@ -127,7 +162,7 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	if len(tracks) > 0 {
 		items := queueItems(c, tracks)
-		if req.Queue {
+		if queue {
 			_, err = a.o.Instances.EnqueueAll(in.ID, items, false)
 		} else {
 			err = a.o.Instances.Play(in.ID, tracks[0])

@@ -40,7 +40,7 @@ func (r *Router) downloadLink(c Call, now bool) string {
 		name = "yt"
 	}
 	return r.linkCommand(c, name, downloadTimeout, func(ctx context.Context, link string) *linkjobs.Job {
-		return r.o.Jobs.Save(ctx, link, c.User.ID, c.Permissions)
+		return r.o.Jobs.Save(ctx, link, c.User.ID, c.Permissions, linkjobs.TakePlaylists)
 	}, func(ctx context.Context, job *linkjobs.Job) string {
 		return r.saveLink(ctx, c, job, now)
 	})

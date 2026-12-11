@@ -16,13 +16,15 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/progress"
+	"github.com/AckermannM/acoustic-bot/internal/streams"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // linker is a fake Streamer: "https://x/mix" is a playlist of three,
 // "https://x/none" is refused as no Egress would take it, and any other
 // link is one Stream named after it. It says which phase it is in, as
-// the Streamer does: reading, then fetching the first item.
+// the Streamer does: reading, then fetching the first item. Like the
+// Streamer, it stops at the playlist until the Link job carries on.
 type linker struct {
 	mu sync.Mutex
 	// asked are the Users who asked, in order.
@@ -33,7 +35,7 @@ type linker struct {
 	resolving func()
 }
 
-func (l *linker) Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error) {
+func (l *linker) Look(ctx context.Context, link string, user int64) ([]instance.Track, *streams.Listing, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
 	script, resolving := l.script, l.resolving
@@ -45,20 +47,25 @@ func (l *linker) Resolve(ctx context.Context, link string, user int64) ([]instan
 	if resolving != nil {
 		resolving()
 	}
-	var out []instance.Track
 	switch link {
 	case "https://x/none":
-		return nil, egress.ErrNoEgress
+		return nil, nil, egress.ErrNoEgress
 	case "https://x/mix":
 		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: "Mix", Items: 3})
+		l := &streams.Listing{Name: "Mix", Items: 3}
 		for i := range 3 {
-			out = append(out, instance.Track{Stream: true, URL: fmt.Sprintf("https://x/%d", i), Title: fmt.Sprintf("Item %d", i), Requester: user})
+			l.Tracks = append(l.Tracks, instance.Track{Stream: true, URL: fmt.Sprintf("https://x/%d", i), Title: fmt.Sprintf("Item %d", i), Requester: user})
 		}
-	default:
-		out = []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}
+		return nil, l, nil
 	}
+	out := []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}
 	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: out[0].Title})
-	return out, nil
+	return out, nil, nil
+}
+
+func (l *linker) Start(ctx context.Context, list *streams.Listing) ([]instance.Track, error) {
+	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: list.Tracks[0].Title})
+	return list.Tracks, nil
 }
 
 // later records what was said after a command returned.

@@ -2,7 +2,7 @@
 // (link-jobs.ts).
 import { describe, expect, it } from "vitest";
 import type { LinkJob } from "./api";
-import { phaseText, Follower } from "./link-jobs";
+import { offerText, phaseText, Follower } from "./link-jobs";
 
 const job = (j: Partial<LinkJob>): LinkJob => ({
   id: 1,
@@ -42,6 +42,26 @@ describe("phaseText", () => {
   });
 });
 
+describe("offerText", () => {
+  const offer = { job: 1, kind: "stream" as const, link: "https://x/list", playlist: "Chill", items: 87, count: 87 };
+
+  it("says all of a playlist will be queued when the cap allows", () => {
+    expect(offerText(offer)).toBe("Chill has 87 items. All 87 will be queued. This may take a few minutes.");
+  });
+
+  it("says only the first will be queued when there are more", () => {
+    expect(offerText({ ...offer, items: 250, count: 100 })).toBe(
+      "Chill has 250 items. The first 100 will be queued. This may take a few minutes.",
+    );
+  });
+
+  it("says a save's items will be saved to the Library and queued", () => {
+    expect(offerText({ ...offer, kind: "save", items: 1, count: 1 })).toBe(
+      "Chill has 1 item. It will be saved to the Library and queued. This may take a few minutes.",
+    );
+  });
+});
+
 describe("Follower", () => {
   it("follows the first running job of its kind for its link", () => {
     const f = new Follower("https://x/song", "stream");
@@ -52,6 +72,22 @@ describe("Follower", () => {
     expect(f.hear(job({ id: 7 }))).toBe(false);
     expect(f.hear(job({ id: 6, phase: "fetching", item: "Song" }))).toBe(true);
     expect(f.job).toMatchObject({ id: 6, phase: "fetching", item: "Song" });
+  });
+
+  it("follows a job by its ID once an offer names it", () => {
+    const f = new Follower("https://x/list", "stream", new Set());
+    expect(f.hear(job({ id: 6, link: "https://x/list", phase: "offered" }))).toBe(false);
+    f.follow(6);
+    expect(f.hear(job({ id: 7, link: "https://x/list" }))).toBe(false);
+    expect(f.hear(job({ id: 6, link: "https://x/list", phase: "fetching", item: "One" }))).toBe(true);
+    expect(f.job).toMatchObject({ id: 6, phase: "fetching" });
+  });
+
+  it("keeps to the job it found, by its ID", () => {
+    const f = new Follower("https://x/song", "stream", new Set());
+    expect(f.hear(job({ id: 6 }))).toBe(true);
+    expect(f.hear(job({ id: 6, link: "https://x/other" }))).toBe(true);
+    expect(f.hear(job({ id: 9 }))).toBe(false);
   });
 
   it("leaves jobs other followers follow alone", () => {

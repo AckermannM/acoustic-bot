@@ -63,7 +63,7 @@ func (r *Router) streamLink(c Call, now bool) string {
 		name = "ytstream"
 	}
 	return r.linkCommand(c, name, linkTimeout, func(ctx context.Context, link string) *linkjobs.Job {
-		return r.o.Jobs.Stream(ctx, link, c.User.ID)
+		return r.o.Jobs.Stream(ctx, link, c.User.ID, linkjobs.TakePlaylists)
 	}, func(ctx context.Context, job *linkjobs.Job) string {
 		return r.playLink(ctx, c, job, now)
 	})

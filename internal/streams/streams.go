@@ -145,66 +145,100 @@ func New(o Options) *Streamer {
 // Guest). The first Stream's audio is fetched before Resolve returns,
 // unless it is live, so that it can play at once.
 func (s *Streamer) Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error) {
+	tracks, l, err := s.Look(ctx, link, user)
+	if err != nil || l == nil {
+		return tracks, err
+	}
+	return s.Start(ctx, l)
+}
+
+// Listing is a playlist link read but not played yet.
+type Listing struct {
+	// Name and Items are the playlist's name and how many items it has.
+	Name  string
+	Items int
+	// Tracks are the Streams that would play: its first items up to the
+	// Host's cap, those that can't play left out.
+	Tracks []instance.Track
+}
+
+// Look is Resolve, but stops at a playlist: it gives the playlist's
+// Listing, with nothing fetched and no Egress held, so that whoever asked
+// can confirm it first, then Start it. One item it carries on with, as
+// Resolve does, and gives its Stream, ready to play.
+func (s *Streamer) Look(ctx context.Context, link string, user int64) ([]instance.Track, *Listing, error) {
 	if !weblink.Valid(link) {
-		return nil, weblink.ErrNotALink
+		return nil, nil, weblink.ErrNotALink
 	}
 	rt, err := s.o.Router.Route(ctx, egress.Job{User: user, URL: link})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	info, err := s.o.YTDLP.Info(ctx, link, rt.Proxy())
 	if err != nil {
 		rt.Done(context.WithoutCancel(ctx))
-		return nil, err
+		return nil, nil, err
 	}
-	var out []instance.Track
 	if info.IsPlaylist() {
+		rt.Done(context.WithoutCancel(ctx))
 		limit, err := s.o.PlaylistMax(ctx)
 		if err != nil {
-			rt.Done(context.WithoutCancel(ctx))
-			return nil, fmt.Errorf("read the playlist link setting: %w", err)
+			return nil, nil, fmt.Errorf("read the playlist link setting: %w", err)
 		}
 		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
+		l := &Listing{Name: info.Title, Items: len(info.Entries)}
 		for _, e := range info.Entries {
-			if len(out) == limit {
+			if len(l.Tracks) == limit {
 				break
 			}
 			if e.Link() == "" || e.Upcoming() {
 				continue
 			}
-			out = append(out, stream(e, user))
+			l.Tracks = append(l.Tracks, stream(e, user))
 		}
-		if len(out) == 0 {
-			rt.Done(context.WithoutCancel(ctx))
-			return nil, ytdlp.ErrEmptyPlaylist
+		if len(l.Tracks) == 0 {
+			return nil, nil, ytdlp.ErrEmptyPlaylist
 		}
-	} else {
-		if info.Upcoming() {
-			rt.Done(context.WithoutCancel(ctx))
-			return nil, ytdlp.ErrNotStarted
-		}
-		t := stream(info, user)
-		if t.URL == "" {
-			t.URL = link
-		}
-		out = []instance.Track{t}
+		return nil, l, nil
 	}
-	first := out[0]
-	if first.Live {
+	if info.Upcoming() {
 		rt.Done(context.WithoutCancel(ctx))
-		return out, nil
+		return nil, nil, ytdlp.ErrNotStarted
 	}
-	if _, ok := s.Cached(first.URL); ok {
-		rt.Done(context.WithoutCancel(ctx))
-		return out, nil
+	t := stream(info, user)
+	if t.URL == "" {
+		t.URL = link
 	}
-	// The first is fetched on the Route its link was read on.
-	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: first.Title})
-	if _, err := s.fetch(ctx, first, rt); err != nil {
+	// It is fetched on the Route its link was read on.
+	if err := s.first(ctx, t, rt); err != nil {
+		return nil, nil, err
+	}
+	return []instance.Track{t}, nil, nil
+}
+
+// Start fetches the first of a playlist's Streams, through an Egress
+// picked for whoever asked, and gives them all, ready to play.
+func (s *Streamer) Start(ctx context.Context, l *Listing) ([]instance.Track, error) {
+	if err := s.first(ctx, l.Tracks[0], nil); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return l.Tracks, nil
+}
+
+// first fetches t's audio through rt, or if nil a Route for its
+// requester, unless it is live or cached already. It ends rt.
+func (s *Streamer) first(ctx context.Context, t instance.Track, rt egress.Exit) error {
+	_, cached := s.Cached(t.URL)
+	if t.Live || cached {
+		if rt != nil {
+			rt.Done(context.WithoutCancel(ctx))
+		}
+		return nil
+	}
+	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: t.Title})
+	_, err := s.fetch(ctx, t, rt)
+	return err
 }
 
 // stream is the Stream for what info describes, asked for by user.

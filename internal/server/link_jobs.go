@@ -21,9 +21,11 @@ type linkJobInfo struct {
 	// (waiting-for-egress).
 	Egress      string `json:"egress,omitempty"`
 	WaitSeconds int    `json:"waitSeconds,omitempty"`
-	// Playlist and Items are a playlist's name and item count, once read.
+	// Playlist and Items are a playlist's name and item count, once read;
+	// Count is how many of them it would play or save (offered).
 	Playlist string `json:"playlist,omitempty"`
 	Items    int    `json:"items,omitempty"`
+	Count    int    `json:"count,omitempty"`
 	// Item is the title of the item fetched (fetching).
 	Item string `json:"item,omitempty"`
 	// Saved of Total items of a playlist save are saved (saving).
@@ -37,7 +39,7 @@ func newLinkJobInfo(s linkjobs.State) linkJobInfo {
 	out := linkJobInfo{
 		ID: s.ID, Kind: s.Kind, Link: s.Link, Phase: string(s.Phase),
 		Egress: s.Egress, WaitSeconds: int(s.Wait.Seconds()),
-		Playlist: s.Playlist, Items: s.Items, Item: s.Item, Saved: s.Saved, Total: s.Total,
+		Playlist: s.Playlist, Items: s.Items, Count: s.Count, Item: s.Item, Saved: s.Saved, Total: s.Total,
 	}
 	if s.Err != nil {
 		out.Error = s.Err.Error()
@@ -46,6 +48,59 @@ func newLinkJobInfo(s linkjobs.State) linkJobInfo {
 }
 
 const noLinkJob = "There is no such link job running."
+
+// offered answers a link request whose Link job read a playlist and
+// waits to be confirmed: nothing is queued yet.
+type offered struct {
+	Offer offerInfo `json:"offer"`
+}
+
+// offerInfo is the playlist a Link job offers, under the job's ID.
+type offerInfo struct {
+	Job  int64         `json:"job"`
+	Kind linkjobs.Kind `json:"kind"`
+	Link string        `json:"link"`
+	// Playlist and Items are its name and item count; Count is how many
+	// of them would be queued (the Host's cap).
+	Playlist string `json:"playlist"`
+	Items    int    `json:"items"`
+	Count    int    `json:"count"`
+}
+
+func newOffered(job *linkjobs.Job, o linkjobs.Offer) offered {
+	return offered{offerInfo{Job: job.ID(), Kind: job.State().Kind, Link: job.State().Link, Playlist: o.Playlist, Items: o.Items, Count: o.Count}}
+}
+
+// confirmRequest confirms a Link job's offer.
+type confirmRequest struct {
+	Queue bool `json:"queue"`
+}
+
+const noOffer = "There is no such link job waiting for a confirmation."
+
+// confirmLinkJob carries on the caller's offered Link job of the path's
+// job ID and kind, on the request's context, or answers why not.
+func (a *api) confirmLinkJob(w http.ResponseWriter, r *http.Request, c *caller, kind linkjobs.Kind) (*linkjobs.Job, bool) {
+	id, ok := pathInt(w, r, "job", noOffer)
+	if !ok {
+		return nil, false
+	}
+	// The job ends with the request: closing the page cancels it.
+	job, err := a.o.Jobs.Confirm(r.Context(), id, c.user.ID, kind)
+	switch {
+	case errors.Is(err, linkjobs.ErrNoJob):
+		writeError(w, http.StatusNotFound, noOffer)
+	case errors.Is(err, linkjobs.ErrNotYourOffer):
+		writeError(w, http.StatusForbidden, "Only whoever started a link job may confirm it.")
+	case errors.Is(err, linkjobs.ErrNotOffered):
+		writeError(w, http.StatusConflict, "That link job isn't waiting for a confirmation.")
+	case err != nil:
+		internalError(w, r, "confirm a link job", err)
+	default:
+		return job, true
+	}
+	return nil, false
+}
 
 // cancelLinkJob cancels a running Link job: yt-dlp stops, and its Egress
 // is released. Only whoever started it, or an Owner, may.
