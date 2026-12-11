@@ -198,18 +198,27 @@ func TestCancellingAnOfferEndsItAndQueuesNothing(t *testing.T) {
 	}
 }
 
-func TestAnOfferNobodyAnswersIsForgottenAfterAnHour(t *testing.T) {
+func TestAnOfferConfirmedHoursLaterReadsTheLinkAgain(t *testing.T) {
 	f := newFixture(t)
+	f.tube.hang = nil
 	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists)
 	if _, err := job.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	f.clock.advance(61 * time.Minute)
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); !errors.Is(err, linkjobs.ErrNoJob) {
-		t.Errorf("confirm after an hour: %v, want ErrNoJob", err)
+	f.clock.advance(3 * time.Hour)
+	f.jobs.Get(job.ID()) // housekeeping runs
+	if s := job.State(); s.Phase != progress.Offered {
+		t.Errorf("phase = %s, want it still offered", s.Phase)
 	}
-	if got := phases(t, job); got[len(got)-1] != progress.Cancelled {
-		t.Errorf("phases = %q, want it cancelled", got)
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); err != nil {
+		t.Fatalf("confirm after 3 hours: %v", err)
+	}
+	out, err := job.Wait(t.Context())
+	if err != nil || len(out.Tracks) != 3 {
+		t.Errorf("outcome = %+v, %v; want the playlist's 3 Streams", out, err)
+	}
+	if n := f.tube.read(); n != 2 {
+		t.Errorf("the link was read %d times, want twice", n)
 	}
 }
 

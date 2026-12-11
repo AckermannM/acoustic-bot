@@ -12,7 +12,8 @@
 //
 // Link jobs live in memory only, like the Queue: a job is listed while it
 // runs or waits to be confirmed, and forgotten once it ends. An offer
-// nobody answers is cancelled after an hour.
+// waits until it is confirmed or cancelled, however long: past Hold it
+// keeps only what it needs to read its link again.
 package linkjobs
 
 import (
@@ -45,8 +46,8 @@ var (
 // later, it reads the link again, for a current listing.
 const Hold = 5 * time.Minute
 
-// forgetAfter is how long an offered job waits to be confirmed before
-// it is cancelled and forgotten.
+// forgetAfter is how long a playlist save that ended is kept for, for
+// an Instance that still waits for one of its items.
 const forgetAfter = time.Hour
 
 // Streams turns links into Streams; *streams.Streamer is one. Their
@@ -386,30 +387,22 @@ func (j *Jobs) withdraw(job *Job) bool {
 	return true
 }
 
-// forgetOld lets go of what offers hold for longer than Hold, and
-// cancels those offered for longer than forgetAfter.
+// forgetOld lets go of the listings offers hold for longer than Hold
+// (they keep their look, to read their link again once confirmed), and
+// of the playlist saves that ended more than forgetAfter ago.
 func (j *Jobs) forgetOld() {
 	now := j.o.Now()
-	var old []*Job
 	j.mu.Lock()
-	for id, o := range j.offers {
-		age := now.Sub(o.at)
-		if age > Hold {
+	defer j.mu.Unlock()
+	for _, o := range j.offers {
+		if now.Sub(o.at) > Hold {
 			o.carry = nil
-		}
-		if age > forgetAfter {
-			delete(j.offers, id)
-			old = append(old, o.job)
 		}
 	}
 	for id, s := range j.saves {
 		if s.endedBefore(now.Add(-forgetAfter)) {
 			delete(j.saves, id)
 		}
-	}
-	j.mu.Unlock()
-	for _, job := range old {
-		job.end(progress.Cancelled, Outcome{}, context.Canceled)
 	}
 }
 
