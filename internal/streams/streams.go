@@ -22,7 +22,8 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
-// DefaultPlaylistMax is how many items of a playlist link play.
+// DefaultPlaylistMax is how many items of a playlist link play when
+// Options.PlaylistMax is nil: the Host setting's default.
 const DefaultPlaylistMax = 100
 
 // fetchTimeout bounds fetching one Stream's audio, waiting for an Egress
@@ -50,9 +51,10 @@ type Options struct {
 	// Limits returns the Host's limits for the cache, which is pruned
 	// after each download; nil means DefaultLimits.
 	Limits func(ctx context.Context) (Limits, error)
-	// PlaylistMax is how many items of a playlist play;
-	// DefaultPlaylistMax if 0.
-	PlaylistMax int
+	// PlaylistMax returns how many items of a playlist link play: the
+	// Host's playlist link setting, which saves follow too. nil means
+	// DefaultPlaylistMax.
+	PlaylistMax func(ctx context.Context) (int, error)
 	Log         *slog.Logger
 }
 
@@ -128,8 +130,8 @@ func New(o Options) *Streamer {
 	if o.Limits == nil {
 		o.Limits = func(context.Context) (Limits, error) { return DefaultLimits, nil }
 	}
-	if o.PlaylistMax == 0 {
-		o.PlaylistMax = DefaultPlaylistMax
+	if o.PlaylistMax == nil {
+		o.PlaylistMax = func(context.Context) (int, error) { return DefaultPlaylistMax, nil }
 	}
 	if o.Log == nil {
 		o.Log = slog.Default()
@@ -158,9 +160,14 @@ func (s *Streamer) Resolve(ctx context.Context, link string, user int64) ([]inst
 	}
 	var out []instance.Track
 	if info.IsPlaylist() {
+		limit, err := s.o.PlaylistMax(ctx)
+		if err != nil {
+			rt.Done(context.WithoutCancel(ctx))
+			return nil, fmt.Errorf("read the playlist link setting: %w", err)
+		}
 		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
 		for _, e := range info.Entries {
-			if len(out) == s.o.PlaylistMax {
+			if len(out) == limit {
 				break
 			}
 			if e.Link() == "" || e.Upcoming() {

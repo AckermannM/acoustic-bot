@@ -83,9 +83,9 @@ func (r *Router) saveLink(ctx context.Context, c Call, job *linkjobs.Job, now bo
 			said = first + " is in the Library already"
 		}
 		if pos == 0 {
-			return said + "; playing it now."
+			return said + "; playing it now." + partOf(c, link, "qyt")
 		}
-		return fmt.Sprintf("%s; queued it at position %d.", said, pos)
+		return fmt.Sprintf("%s; queued it at position %d.", said, pos) + partOf(c, link, "qyt")
 	}
 	said := fmt.Sprintf("Saved the Playlist %s (#%d): %d new %s in the Library", res.Playlist.Name, res.Playlist.ID,
 		res.Added, plural(res.Added, "Track", "Tracks"))

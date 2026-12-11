@@ -187,7 +187,7 @@ func (r *Router) playLink(ctx context.Context, c Call, job *linkjobs.Job, now bo
 		r.log.Info("chat: a link didn't play", "url", job.State().Link, "err", err)
 		return "Can't play that link: " + strings.TrimSuffix(err.Error(), ".") + "."
 	}
-	tracks := out.Tracks
+	tracks, link := out.Tracks, job.State().Link
 	// Streaming may have been switched off, and the Queues emptied of
 	// Streams, while the link was looked up.
 	if off, err := r.off(ctx, feature.Streaming); err != nil {
@@ -203,9 +203,9 @@ func (r *Router) playLink(ctx context.Context, c Call, job *linkjobs.Job, now bo
 	first, rest := tracks[0], tracks[1:]
 	switch {
 	case len(rest) == 0 && pos == 0:
-		return "Playing " + first.Name() + " now."
+		return "Playing " + first.Name() + " now." + partOf(c, link, "qytstream")
 	case len(rest) == 0:
-		return fmt.Sprintf("Queued %s at position %d.", first.Name(), pos)
+		return fmt.Sprintf("Queued %s at position %d.", first.Name(), pos) + partOf(c, link, "qytstream")
 	case pos == 0:
 		return fmt.Sprintf("Playing %s now; %d more from the playlist are next in the Queue.", first.Name(), len(rest))
 	}

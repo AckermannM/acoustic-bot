@@ -8,6 +8,13 @@ All notable changes to acoustic-bot: the Host, the Egress and the Stream Deck pl
 
 - **Link commands in chat say why they are slow.** `!ytstream`, `!qytstream`, `!yt` and `!qyt` stay silent when they answer within 5 seconds. After that, instead of "Fetching ‹link› …", they post one message the first time they wait for one of the sender's Egresses to come online (naming it), read a playlist (with its name and item count) or fetch an item, and then the answer as before.
 - **Cancelling a link stops its download.** When a Stream link is no longer waited for (such as a closed Queue page), yt-dlp stops and the Egress is released, unless the Stream is also about to play.
+- **The Streams cap follows the Host setting.** A playlist link plays as many Streams as the Host's playlist link setting allows (default 100), as saves already did.
+- **`/api/v1`:** `POST /instances/{id}/streams` and `POST /instances/{id}/downloads` answer with `list`, the playlist's own link, when the link named a video and a playlist and only the video played or was saved.
+
+### Fixed
+
+- **A link with a video and a list plays only the video.** A YouTube link opened from a Mix or from inside a playlist (`watch?v=…&list=…`) no longer queues or saves the whole list, with Play, Queue, Play & save, `!ytstream`, `!qytstream`, `!yt` and `!qyt` alike. The answer says it was part of a playlist and gives the playlist's own link to queue all of it. A playlist still expands from a playlist link.
+- **A Mix never expands.** A Mix link without a video is refused with a reason, and no Library Playlist is made from a Mix.
 
 ### Fixed
 

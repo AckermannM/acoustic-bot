@@ -72,6 +72,9 @@ type Info struct {
 	Extractor   string  `json:"extractor_key"`
 	// Entries are a playlist's items; nil for a single video.
 	Entries []Info `json:"entries"`
+	// List is the link of a playlist that the looked-up link named
+	// besides its video, which the lookup didn't expand; "" if none.
+	List string `json:"-"`
 }
 
 // IsPlaylist reports whether the link is a playlist.
@@ -110,19 +113,38 @@ func (i Info) Link() string {
 }
 
 // Info reads what link holds through proxy, without downloading media.
+//
+// A link that names a video and a list is the video (ADR-0005): yt-dlp is
+// told --no-playlist, and Info.List names the list so that a reply can say
+// how to queue all of it. A playlist expands only from a playlist link. A
+// Mix never expands: with a video it is the video, without one Info
+// refuses it with ErrMix before running yt-dlp.
 func (p Program) Info(ctx context.Context, link, proxy string) (Info, error) {
+	list := PlaylistOf(link)
+	if y, ok := readYouTube(link); ok && y.mix() {
+		if y.video == "" {
+			return Info{}, ErrMix
+		}
+		link = y.withoutList()
+	}
 	args, done, err := p.common(proxy)
 	if err != nil {
 		return Info{}, err
 	}
 	defer done()
-	out, err := p.run(ctx, append(args, "-J", "--flat-playlist", "--", link), proxy)
+	out, err := p.run(ctx, append(args, "-J", "--flat-playlist", "--no-playlist", "--", link), proxy)
 	if err != nil {
 		return Info{}, err
 	}
 	var info Info
 	if err := json.Unmarshal(out, &info); err != nil {
 		return Info{}, fmt.Errorf("yt-dlp: read its report: %w", err)
+	}
+	if info.isMix() {
+		return Info{}, ErrMix
+	}
+	if !info.IsPlaylist() {
+		info.List = list
 	}
 	return info, nil
 }

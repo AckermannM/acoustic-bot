@@ -314,7 +314,13 @@ export const enqueueStation = (id: number, stationId: number, front = false) =>
  * playlist link's items follow the first. Answers once the first can play, which may take a while.
  */
 export const streamLink = (id: number, url: string, queue = false) =>
-  call<Instance>("POST", `/instances/${id}/streams`, { url, queue });
+  call<Instance & PartOf>("POST", `/instances/${id}/streams`, { url, queue });
+
+/**
+ * For a link that named a video and the playlist it was opened from: only the video plays or is
+ * saved, and list is the playlist's own link, which queues all of it. Absent otherwise.
+ */
+export type PartOf = { list?: string };
 
 /** What Play & save saved, and the Instance after it played. */
 export type Saved = {
@@ -328,7 +334,7 @@ export type Saved = {
   /** The Library Playlist a playlist link became, or null for one video. */
   playlist: Playlist | null;
   tracks: Track[];
-};
+} & PartOf;
 
 /**
  * Play & save: downloads a link (or a playlist's items) into the Library, then plays it now or adds
