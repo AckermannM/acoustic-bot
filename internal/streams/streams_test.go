@@ -158,10 +158,10 @@ type fixture struct {
 }
 
 const (
-	song     = "https://www.youtube.com/watch?v=song"
-	shortURL = "https://youtu.be/song"
-	live     = "https://www.youtube.com/watch?v=live"
-	mix      = "https://www.youtube.com/playlist?list=mix"
+	song         = "https://www.youtube.com/watch?v=song"
+	shortURL     = "https://youtu.be/song"
+	live         = "https://www.youtube.com/watch?v=live"
+	playlistLink = "https://www.youtube.com/playlist?list=playlistLink"
 )
 
 func newFixture(t *testing.T) *fixture {
@@ -175,7 +175,7 @@ func newFixture(t *testing.T) *fixture {
 		shortURL:                               {Type: "video", Title: "Song", ArtistName: "Band", Seconds: 200, WebpageURL: song},
 		song:                                   {Type: "video", Title: "Song", ArtistName: "Band", Seconds: 200, WebpageURL: song},
 		live:                                   {Type: "video", Title: "Live", Uploader: "Channel", IsLive: true, WebpageURL: live},
-		mix:                                    {Type: "playlist", Title: "Mix", Entries: entries},
+		playlistLink:                           {Type: "playlist", Title: "Road trip", Entries: entries},
 		"https://www.youtube.com/watch?v=soon": {Type: "video", Title: "Soon", LiveStatus: "is_upcoming"},
 		"https://www.youtube.com/playlist?list=empty": {Type: "playlist", Title: "Empty", Entries: []ytdlp.Info{}},
 	}}}
@@ -369,7 +369,7 @@ func TestALiveStreamYetToStartIsRefused(t *testing.T) {
 func TestAPlaylistLinkGivesAsManyItemsAsTheHostsCapAllows(t *testing.T) {
 	f := newFixture(t)
 	f.playlistMax = 5
-	got, err := f.s.Resolve(t.Context(), mix, 3)
+	got, err := f.s.Resolve(t.Context(), playlistLink, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestAPlaylistLinkGivesAsManyItemsAsTheHostsCapAllows(t *testing.T) {
 
 func TestAPlaylistLinkGivesItsFirst100ItemsAsStreams(t *testing.T) {
 	f := newFixture(t)
-	got, err := f.s.Resolve(t.Context(), mix, 3)
+	got, err := f.s.Resolve(t.Context(), playlistLink, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestAPlaylistLinkGivesItsFirst100ItemsAsStreams(t *testing.T) {
 
 func TestAStreamNotFetchedYetIsFetchedWhenItIsRead(t *testing.T) {
 	f := newFixture(t)
-	got, err := f.s.Resolve(t.Context(), mix, 3)
+	got, err := f.s.Resolve(t.Context(), playlistLink, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestAStreamNotFetchedYetIsFetchedWhenItIsRead(t *testing.T) {
 
 func TestAStreamThatComesUpNextIsFetchedAheadOnce(t *testing.T) {
 	f := newFixture(t)
-	got, err := f.s.Resolve(t.Context(), mix, 3)
+	got, err := f.s.Resolve(t.Context(), playlistLink, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +575,7 @@ func TestTheCacheIsPrunedToTheHostsLimitsAfterADownload(t *testing.T) {
 	if _, err := s.Resolve(t.Context(), song, 3); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Resolve(t.Context(), "https://www.youtube.com/playlist?list=mix", 3); err != nil {
+	if _, err := s.Resolve(t.Context(), "https://www.youtube.com/playlist?list=playlistLink", 3); err != nil {
 		t.Fatal(err)
 	}
 	if n := countFiles(t, f.cache); n != 1 {

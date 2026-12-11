@@ -12,7 +12,8 @@
 //
 // Link jobs live in memory only, like the Queue: a job is listed while it
 // runs or waits to be confirmed, and forgotten once it ends. An offer
-// nobody answers is cancelled after an hour.
+// waits until it is confirmed or cancelled, however long: past Hold it
+// keeps only what it needs to read its link again.
 package linkjobs
 
 import (
@@ -45,16 +46,16 @@ var (
 // later, it reads the link again, for a current listing.
 const Hold = 5 * time.Minute
 
-// forgetAfter is how long an offered job waits to be confirmed before
-// it is cancelled and forgotten.
+// forgetAfter is how long a playlist save that ended is kept for, for
+// an Instance that still waits for one of its items.
 const forgetAfter = time.Hour
 
 // Streams turns links into Streams; *streams.Streamer is one. Their
 // errors are fit to show whoever asked.
 type Streams interface {
-	// Look returns the Stream link stands for, as user asks for it,
+	// Look finds the Stream link stands for, as user asks for it,
 	// fetched; or for a playlist its Listing, with nothing fetched.
-	Look(ctx context.Context, link string, user int64) ([]instance.Track, *streams.Listing, error)
+	Look(ctx context.Context, link string, user int64) (streams.Found, error)
 	// Start fetches the first of a Listing's Streams and gives them all.
 	Start(ctx context.Context, l *streams.Listing) ([]instance.Track, error)
 }
@@ -129,14 +130,6 @@ const (
 	OfferPlaylists
 )
 
-// Offer is a playlist an offered job read.
-type Offer struct {
-	// Playlist and Items are its name and item count; Count is how many
-	// of them would play or be saved.
-	Playlist     string
-	Items, Count int
-}
-
 // look is a job's work on the job's context. One that finds a playlist
 // gives an Outcome with its Offer, and carry: the rest of the work, from
 // what it read.
@@ -198,15 +191,16 @@ func (j *Jobs) CanSave() bool { return j != nil && j.o.Saves != nil }
 // or is offered, ctx ends or it is cancelled.
 func (j *Jobs) Stream(ctx context.Context, link string, user int64, p Playlists) *Job {
 	return j.start(ctx, Stream, link, user, p, nil, func(ctx context.Context) (Outcome, step, error) {
-		tracks, l, err := j.o.Streams.Look(ctx, link, user)
+		found, err := j.o.Streams.Look(ctx, link, user)
+		l := found.Listing
 		if err != nil || l == nil {
-			return Outcome{Tracks: tracks}, nil, err
+			return Outcome{Tracks: found.Tracks, List: found.List}, nil, err
 		}
 		carry := func(ctx context.Context, _ *Job, _ Place) (Outcome, error) {
 			tracks, err := j.o.Streams.Start(ctx, l)
 			return Outcome{Tracks: tracks}, err
 		}
-		return Outcome{Offer: &Offer{Playlist: l.Name, Items: l.Items, Count: len(l.Tracks)}}, carry, nil
+		return Outcome{Offer: &progress.Playlist{Name: l.Name, Items: l.Items, Count: len(l.Tracks)}}, carry, nil
 	})
 }
 
@@ -223,12 +217,12 @@ func (j *Jobs) Save(ctx context.Context, link string, user int64, perms access.S
 	return j.start(ctx, Save, link, user, p, place, func(ctx context.Context) (Outcome, step, error) {
 		res, l, err := j.o.Saves.Look(ctx, link, user, perms)
 		if err != nil || l == nil {
-			return Outcome{Saved: res}, nil, err
+			return Outcome{Saved: res, List: res.List}, nil, err
 		}
 		carry := func(ctx context.Context, job *Job, place Place) (Outcome, error) {
 			return j.savePlaylist(ctx, job, l, user, place)
 		}
-		return Outcome{Offer: &Offer{Playlist: l.Name, Items: l.Items, Count: l.Count}}, carry, nil
+		return Outcome{Offer: &l.Playlist}, carry, nil
 	})
 }
 
@@ -386,30 +380,22 @@ func (j *Jobs) withdraw(job *Job) bool {
 	return true
 }
 
-// forgetOld lets go of what offers hold for longer than Hold, and
-// cancels those offered for longer than forgetAfter.
+// forgetOld lets go of the listings offers hold for longer than Hold
+// (they keep their look, to read their link again once confirmed), and
+// of the playlist saves that ended more than forgetAfter ago.
 func (j *Jobs) forgetOld() {
 	now := j.o.Now()
-	var old []*Job
 	j.mu.Lock()
-	for id, o := range j.offers {
-		age := now.Sub(o.at)
-		if age > Hold {
+	defer j.mu.Unlock()
+	for _, o := range j.offers {
+		if now.Sub(o.at) > Hold {
 			o.carry = nil
-		}
-		if age > forgetAfter {
-			delete(j.offers, id)
-			old = append(old, o.job)
 		}
 	}
 	for id, s := range j.saves {
 		if s.endedBefore(now.Add(-forgetAfter)) {
 			delete(j.saves, id)
 		}
-	}
-	j.mu.Unlock()
-	for _, job := range old {
-		job.end(progress.Cancelled, Outcome{}, context.Canceled)
 	}
 }
 
@@ -505,7 +491,11 @@ type Outcome struct {
 	// Tracks again.
 	Queued bool
 	// Offer is the playlist an offered job read; nil for one that ended.
-	Offer *Offer
+	Offer *progress.Playlist
+	// List is the playlist the link named besides its one item, which
+	// the lookup didn't expand (ytdlp.Info.List), for the answer to say
+	// how to queue all of it; "" if none.
+	List string
 }
 
 // State is a job's phase, and what goes with it, at one time.
@@ -551,6 +541,12 @@ func (job *Job) ID() int64 { return job.id }
 
 // Owner is the User who asked for the job.
 func (job *Job) Owner() int64 { return job.owner }
+
+// Link is the link the job plays or saves.
+func (job *Job) Link() string { return job.link }
+
+// Kind is what the job does with its link.
+func (job *Job) Kind() Kind { return job.kind }
 
 // State returns the job's current state.
 func (job *Job) State() State {
@@ -600,18 +596,28 @@ func (job *Job) Cancel() {
 	}
 	job.mu.Lock()
 	job.cancelled = true
+	job.mu.Unlock()
+	job.interrupt()
+}
+
+// interrupt ends the context the job runs on now, as Cancel does, but
+// leaves it to the work to say how the job ended.
+func (job *Job) interrupt() {
+	job.mu.Lock()
 	cancel := job.cancel
 	job.mu.Unlock()
-	cancel()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // offered records that the job read a playlist and waits to be
 // confirmed.
-func (job *Job) offered(o Offer) {
+func (job *Job) offered(p progress.Playlist) {
 	job.mu.Lock()
 	defer job.mu.Unlock()
-	job.out = Outcome{Offer: &o}
-	job.add(job.stateFor(progress.Report{Phase: progress.Offered, Playlist: o.Playlist, Items: o.Items, Count: o.Count}, nil))
+	job.out = Outcome{Offer: &p}
+	job.add(job.stateFor(progress.Report{Phase: progress.Offered, Playlist: p}, nil))
 	close(job.settled)
 }
 
@@ -631,11 +637,11 @@ func (job *Job) tell(r progress.Report) {
 	if last.Phase.Ended() {
 		return
 	}
-	if r.Playlist == "" {
-		r.Playlist, r.Items = last.Playlist, last.Items
+	if r.Playlist == (progress.Playlist{}) {
+		r.Playlist = last.Playlist
 	}
-	if r.Total == 0 {
-		r.Saved, r.Failed, r.Stopped, r.Total = last.Saved, last.Failed, last.Stopped, last.Total
+	if r.Tally == (progress.Tally{}) {
+		r.Tally = last.Tally
 	}
 	job.add(job.stateFor(r, nil))
 }

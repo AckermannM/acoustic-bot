@@ -52,16 +52,8 @@ func (a *api) streamLink(w http.ResponseWriter, r *http.Request, c *caller) {
 // plays the playlist's first item now and the others next, or adds them
 // to the end of the Queue. It answers once the first can play.
 func (a *api) confirmStream(w http.ResponseWriter, r *http.Request, c *caller) {
-	in, ok := a.loadInstance(w, r)
+	in, req, ok := a.readConfirm(w, r)
 	if !ok {
-		return
-	}
-	var req confirmRequest
-	if !readJSON(w, r, &req, "Send a JSON object, with queue: true to add the playlist to the Queue.") {
-		return
-	}
-	if a.o.Instances.Status(in.ID).State != instance.Connected {
-		notConnected(w)
 		return
 	}
 	// The job ends with the request: closing the page cancels it.
@@ -82,7 +74,7 @@ func (a *api) playStreams(w http.ResponseWriter, r *http.Request, c *caller, in 
 		if r.Context().Err() != nil || linkJobCancelled(w, err) {
 			return
 		}
-		slog.InfoContext(r.Context(), "a link didn't play", "url", job.State().Link, "err", err)
+		slog.InfoContext(r.Context(), "a link didn't play", "url", job.Link(), "err", err)
 		writeError(w, http.StatusUnprocessableEntity, "Can't play that link: "+strings.TrimSuffix(err.Error(), ".")+".")
 		return
 	}
@@ -104,9 +96,6 @@ func (a *api) playStreams(w http.ResponseWriter, r *http.Request, c *caller, in 
 		internalError(w, r, "play a Stream", err)
 		return
 	}
-	info := streamedInfo{instanceInfo: a.instanceInfo(in, c)}
-	if len(tracks) == 1 {
-		info.partOf = partOfLink(job.State().Link)
-	}
+	info := streamedInfo{instanceInfo: a.instanceInfo(in, c), inPlaylist: inPlaylist{PlaylistLink: out.List}}
 	writeJSON(w, http.StatusOK, info)
 }

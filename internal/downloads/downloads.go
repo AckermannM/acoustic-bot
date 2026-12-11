@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
@@ -139,6 +140,9 @@ type Result struct {
 	// Stopped is how many of a playlist's items weren't started because
 	// downloading links was switched off meanwhile.
 	Stopped int
+	// List is the playlist the link named besides its one item, which
+	// wasn't expanded (ytdlp.Info.List); "" if none.
+	List string
 }
 
 // Download saves what link holds to the Library for user, who must be a
@@ -158,24 +162,25 @@ func (d *Downloader) Download(ctx context.Context, link string, user int64, perm
 
 // Listing is a playlist link read but not saved yet.
 type Listing struct {
-	// Name and Items are the playlist's name and how many items it has.
-	Name  string
-	Items int
-	// Count is how many of its items would be saved: up to the Host's
-	// cap, those that can't be saved left out.
-	Count int
+	// Playlist is its name, how many items it has, and how many of them
+	// would be saved: up to the Host's cap, those that can't be saved
+	// left out.
+	progress.Playlist
 	// Entries are the Count items that would be saved, in order.
 	Entries []Entry
 
 	info   ytdlp.Info
 	source string
+	// known is the Library Playlist from the link already, nil if none.
+	known *store.Playlist
 }
 
-// Look is Download, but stops at a new playlist: it gives the playlist's
+// Look is Download, but stops at a playlist: it gives the playlist's
 // Listing, with nothing saved and no Egress held, so that whoever asked
-// can confirm it first, then save it with SavePlaylist. One item, or a
-// playlist link the Library has already (which it refreshes), it carries
-// on with, as Download does.
+// can confirm it first, then save it with BeginPlaylist and SaveItem (or
+// SavePlaylist). A playlist the Library has already, by its link, is
+// listed the same way: saving it fills in what its Playlist misses, as
+// Refresh does. One item it carries on with, as Download does.
 func (d *Downloader) Look(ctx context.Context, link string, user int64, perms access.Set) (Result, *Listing, error) {
 	if !weblink.Valid(link) {
 		return Result{}, nil, weblink.ErrNotALink
@@ -186,8 +191,9 @@ func (d *Downloader) Look(ctx context.Context, link string, user int64, perms ac
 	if err := d.on(ctx); err != nil {
 		return Result{}, nil, err
 	}
-	if res, ok, err := d.known(ctx, link, user, perms); ok || err != nil {
-		return res, nil, err
+	t, p, err := d.known(ctx, link, user, perms)
+	if t != nil || err != nil {
+		return trackResult(t, false), nil, err
 	}
 	rt, err := d.o.Router.Route(ctx, egress.Job{User: user, URL: link})
 	if err != nil {
@@ -203,13 +209,15 @@ func (d *Downloader) Look(ctx context.Context, link string, user int64, perms ac
 	if source == "" {
 		source = link
 	}
-	if source != link {
-		if res, ok, err := d.known(ctx, source, user, perms); ok || err != nil {
+	if source != link && p == nil {
+		if t, p, err = d.known(ctx, source, user, perms); t != nil || err != nil {
+			res := trackResult(t, false)
+			res.List = info.List
 			return res, nil, err
 		}
 	}
 	if info.IsPlaylist() {
-		if !perms.Has(access.PlaylistsCreate) {
+		if p == nil && !perms.Has(access.PlaylistsCreate) {
 			return Result{}, nil, ErrMayNotCreatePlaylists
 		}
 		entries, err := d.entries(ctx, info)
@@ -219,8 +227,8 @@ func (d *Downloader) Look(ctx context.Context, link string, user int64, perms ac
 		if len(entries) == 0 {
 			return Result{}, nil, ytdlp.ErrEmptyPlaylist
 		}
-		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
-		l := &Listing{Name: info.Title, Items: len(info.Entries), Count: len(entries), info: info, source: source}
+		l := &Listing{Playlist: progress.Playlist{Name: info.Title, Items: len(info.Entries), Count: len(entries)}, info: info, source: source, known: p}
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: progress.Playlist{Name: l.Name, Items: l.Items}})
 		for _, e := range entries {
 			m := meta(e)
 			l.Entries = append(l.Entries, Entry{Link: e.Link(), Title: m.Title, Artist: m.Artist, Duration: m.Duration})
@@ -233,45 +241,48 @@ func (d *Downloader) Look(ctx context.Context, link string, user int64, perms ac
 	case info.Live():
 		return Result{}, nil, ErrLive
 	}
-	t, added, err := d.download(ctx, source, meta(info), 0, egress.Job{User: user}, user)
+	dl, added, err := d.download(ctx, source, meta(info), 0, egress.Job{User: user}, user)
 	if err != nil {
 		return Result{}, nil, err
 	}
-	res := Result{Tracks: []store.Track{t}}
-	if added {
-		res.Added = 1
-	}
+	res := trackResult(&dl, added)
+	res.List = info.List
 	return res, nil, nil
 }
 
-// known returns what the Library holds from link already, if it does: its
-// Track, or its Playlist refreshed for user if perms allow editing it.
-func (d *Downloader) known(ctx context.Context, link string, user int64, perms access.Set) (Result, bool, error) {
+// trackResult is the Result of saving the one Track t; empty if t is nil.
+func trackResult(t *store.Track, added bool) Result {
+	if t == nil {
+		return Result{}
+	}
+	res := Result{Tracks: []store.Track{*t}}
+	if added {
+		res.Added = 1
+	}
+	return res
+}
+
+// known returns what the Library holds from link already, if anything:
+// its Track, or its Playlist, if perms allow user to edit it.
+func (d *Downloader) known(ctx context.Context, link string, user int64, perms access.Set) (*store.Track, *store.Playlist, error) {
 	t, err := d.o.Store.TrackBySourceURL(ctx, link)
 	if err == nil {
-		return Result{Tracks: []store.Track{t}}, true, nil
+		return &t, nil, nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
-		return Result{}, false, err
+		return nil, nil, err
 	}
 	p, err := d.o.Store.PlaylistBySourceURL(ctx, link)
 	if errors.Is(err, store.ErrNotFound) {
-		return Result{}, false, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return Result{}, false, err
+		return nil, nil, err
 	}
 	if !perms.MayChange(access.PlaylistsEditOwn, access.PlaylistsEditAny, p.CreatedBy, user) {
-		return Result{}, true, ErrMayNotEditPlaylist
+		return nil, nil, ErrMayNotEditPlaylist
 	}
-	res, err := d.refresh(ctx, p, user)
-	if err != nil {
-		return Result{}, true, err
-	}
-	if res.Tracks, err = d.o.Store.PlaylistTracks(ctx, p.ID); err != nil {
-		return Result{}, true, err
-	}
-	return res, true, nil
+	return nil, &p, nil
 }
 
 // Entry is one item of a playlist Listing that would be saved: its link,
@@ -287,42 +298,67 @@ type Entry struct {
 // PlaylistSave is a playlist save under way: the Library Playlist, made
 // when it began, that SaveItem adds each saved item to.
 type PlaylistSave struct {
-	// Playlist is the Library Playlist as it was made, empty.
+	// Playlist is the Library Playlist as the save began: new and empty,
+	// or the one the Library has from the link already.
 	Playlist store.Playlist
 	l        *Listing
 	folder   int64
 	user     int64
+
+	mu sync.Mutex
+	// in are the links of the Playlist's Tracks, which it doesn't take
+	// again.
+	in map[string]bool
+	// edited says an item was added to a Playlist the Library had.
+	edited bool
 }
 
 // BeginPlaylist starts saving the playlist Look read for user: it makes
 // the folder named after it and its Library Playlist, empty, keeping the
-// link. SaveItem then saves its items, in any order, each added to the
-// end of the Playlist as it is saved, so that a save that stops leaves a
-// Playlist that Refresh can complete.
+// link; or takes the Playlist the Library has from the link already.
+// SaveItem then saves its items, in any order, each added to the end of
+// the Playlist as it is saved unless the Playlist has it already, so
+// that a save that stops leaves a Playlist that saving again, or
+// Refresh, can complete.
 func (d *Downloader) BeginPlaylist(ctx context.Context, l *Listing, user int64) (*PlaylistSave, error) {
 	if err := d.on(ctx); err != nil {
 		return nil, err
+	}
+	s := &PlaylistSave{l: l, user: user, in: map[string]bool{}}
+	if l.known != nil {
+		have, err := d.o.Store.PlaylistTracks(ctx, l.known.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range have {
+			s.in[t.SourceURL] = true
+		}
+		if s.folder, err = d.folder(ctx, l.known.Name, user); err != nil {
+			return nil, err
+		}
+		s.Playlist = *l.known
+		return s, nil
 	}
 	name := store.CleanTag(l.info.Title)
 	if name == "" {
 		name = "Untitled playlist"
 	}
-	folder, err := d.folder(ctx, name, user)
-	if err != nil {
+	var err error
+	if s.folder, err = d.folder(ctx, name, user); err != nil {
 		return nil, err
 	}
-	p, err := d.o.Store.CreateLinkPlaylist(ctx, name, l.source, nil, user, d.o.Now())
-	if err != nil {
+	if s.Playlist, err = d.o.Store.CreateLinkPlaylist(ctx, name, l.source, nil, user, d.o.Now()); err != nil {
 		return nil, err
 	}
-	d.record(ctx, user, activity.PlaylistCreated, p.Name)
-	return &PlaylistSave{Playlist: p, l: l, folder: folder, user: user}, nil
+	d.record(ctx, user, activity.PlaylistCreated, s.Playlist.Name)
+	return s, nil
 }
 
 // SaveItem saves the i-th of the Entries of s's playlist, unless the
-// Library has it already, and adds it to the end of the Playlist. It
-// returns the Track, and whether it is new to the Library. It refuses
-// with ErrOff, starting nothing, once downloading links is off.
+// Library has it already, and adds it to the end of the Playlist, unless
+// the Playlist has it already. It returns the Track, and whether it is
+// new to the Library. It refuses with ErrOff, starting nothing, once
+// downloading links is off.
 func (d *Downloader) SaveItem(ctx context.Context, s *PlaylistSave, i int) (store.Track, bool, error) {
 	e := s.l.Entries[i]
 	link := e.Link
@@ -341,10 +377,21 @@ func (d *Downloader) SaveItem(ctx context.Context, s *PlaylistSave, i int) (stor
 	case err != nil:
 		return store.Track{}, false, err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.in[link] {
+		return t, added, nil
+	}
 	// Once saved, the Track joins the Playlist even if the save is
 	// cancelled meanwhile, so that the two agree.
-	if err := d.o.Store.AppendToPlaylist(context.WithoutCancel(ctx), s.Playlist.ID, []int64{t.ID}); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if err := d.o.Store.AppendToPlaylist(ctx, s.Playlist.ID, []int64{t.ID}); err != nil {
 		return store.Track{}, false, err
+	}
+	s.in[link] = true
+	if s.l.known != nil && !s.edited {
+		s.edited = true
+		d.record(ctx, s.user, activity.PlaylistEdited, s.Playlist.Name)
 	}
 	return t, added, nil
 }

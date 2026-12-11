@@ -33,7 +33,7 @@ func TestWithStreamingOffNobodyPlaysALinkNotEvenAnOwner(t *testing.T) {
 func TestSwitchingStreamingOffEmptiesQueuedStreamsAndThePlayingOnePlaysOn(t *testing.T) {
 	h, _, base := newLinkHost(t)
 	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/song"}`)
-	h.queuePlaylist(h.owner, base, "/streams", "https://x/mix")
+	h.queuePlaylist(h.owner, base, "/streams", "https://x/playlist")
 
 	if r := h.owner.setFeature("streaming", false); r.code != http.StatusOK {
 		t.Fatalf("turn off: status = %d, body %s", r.code, r.msg)
@@ -67,7 +67,7 @@ func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
 func TestAHostStartingWithStreamingOffEmptiesQueuedStreams(t *testing.T) {
 	h, _, base := newLinkHost(t)
 	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/song"}`)
-	h.queuePlaylist(h.owner, base, "/streams", "https://x/mix")
+	h.queuePlaylist(h.owner, base, "/streams", "https://x/playlist")
 
 	// The Instances run, their Queues restored, when the API starts with
 	// the switch forced off.

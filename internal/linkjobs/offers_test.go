@@ -59,13 +59,13 @@ func TestAPlaylistLinkIsOfferedAndNothingIsFetched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := out.Offer; o == nil || o.Playlist != "Road trip" || o.Items != 3 || o.Count != 3 {
+	if o := out.Offer; o == nil || o.Name != "Road trip" || o.Items != 3 || o.Count != 3 {
 		t.Errorf("offer = %+v, want Road trip, 3 items, 3 to queue", o)
 	}
 	if len(out.Tracks) != 0 {
 		t.Errorf("Tracks = %+v, want none before it is confirmed", out.Tracks)
 	}
-	if s := job.State(); s.Phase != progress.Offered || s.Playlist != "Road trip" || s.Items != 3 || s.Count != 3 {
+	if s := job.State(); s.Phase != progress.Offered || s.Name != "Road trip" || s.Items != 3 || s.Count != 3 {
 		t.Errorf("state = %+v, want it offered with the playlist", s)
 	}
 	if f.router.stillOpen() != 0 {
@@ -198,18 +198,27 @@ func TestCancellingAnOfferEndsItAndQueuesNothing(t *testing.T) {
 	}
 }
 
-func TestAnOfferNobodyAnswersIsForgottenAfterAnHour(t *testing.T) {
+func TestAnOfferConfirmedHoursLaterReadsTheLinkAgain(t *testing.T) {
 	f := newFixture(t)
+	f.tube.hang = nil
 	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists)
 	if _, err := job.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	f.clock.advance(61 * time.Minute)
-	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); !errors.Is(err, linkjobs.ErrNoJob) {
-		t.Errorf("confirm after an hour: %v, want ErrNoJob", err)
+	f.clock.advance(3 * time.Hour)
+	f.jobs.Get(job.ID()) // housekeeping runs
+	if s := job.State(); s.Phase != progress.Offered {
+		t.Errorf("phase = %s, want it still offered", s.Phase)
 	}
-	if got := phases(t, job); got[len(got)-1] != progress.Cancelled {
-		t.Errorf("phases = %q, want it cancelled", got)
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); err != nil {
+		t.Fatalf("confirm after 3 hours: %v", err)
+	}
+	out, err := job.Wait(t.Context())
+	if err != nil || len(out.Tracks) != 3 {
+		t.Errorf("outcome = %+v, %v; want the playlist's 3 Streams", out, err)
+	}
+	if n := f.tube.read(); n != 2 {
+		t.Errorf("the link was read %d times, want twice", n)
 	}
 }
 
@@ -222,7 +231,7 @@ func TestAPlaylistSaveIsOfferedWithHowManyWillBeSaved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := out.Offer; o == nil || o.Playlist != "Road trip" || o.Items != 87 || o.Count != 50 {
+	if o := out.Offer; o == nil || o.Name != "Road trip" || o.Items != 87 || o.Count != 50 {
 		t.Errorf("offer = %+v, want Road trip, 87 items, 50 to save", o)
 	}
 	if _, saved := s.counts(); len(saved) != 0 {

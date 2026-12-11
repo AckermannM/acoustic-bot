@@ -32,7 +32,7 @@
     type Instance,
     type LinkJob,
     type Offer,
-    type PartOf,
+    type InPlaylist,
     type PlayingTrack,
     type Saved,
   } from "$lib/api";
@@ -124,9 +124,9 @@
           if (!(await decide(answer.offer, follower))) return;
           answer = await confirmStream(i.id, answer.offer.job, queue);
         }
-        const { list, ...played } = answer;
+        const { playlistLink, ...played } = answer;
         instances.replace(played);
-        partOf({ list });
+        tellWholePlaylist({ playlistLink });
       } else {
         const answer = await downloadLink(i.id, url, queue);
         if (isOffer(answer)) {
@@ -200,14 +200,14 @@
     if (saved.tracks.length === 0) toast.error(`Nothing was saved${failures}`);
     else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
     else toast.info(`${what} is in the Library already`);
-    partOf(saved);
+    tellWholePlaylist(saved);
   }
   // A link that named a video and its playlist played or saved only the
   // video: say so, and how to queue the whole playlist.
-  function partOf(answer: PartOf) {
-    if (answer.list)
+  function tellWholePlaylist(answer: InPlaylist) {
+    if (answer.playlistLink)
       toast.info("It was part of a playlist", {
-        description: `To queue the whole playlist, paste its own link: ${answer.list}`,
+        description: `To queue the whole playlist, paste its own link: ${answer.playlistLink}`,
         duration: 15000,
       });
   }

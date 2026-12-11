@@ -50,20 +50,31 @@ type Report struct {
 	// wait lasts at most (WaitingForEgress).
 	Egress string
 	Wait   time.Duration
-	// Playlist and Items are a playlist's name and item count, once read
-	// (Reading).
-	Playlist string
-	Items    int
-	// Count is how many of a playlist's items a job would play or save,
-	// the Host's cap and unplayable items left out (Offered).
-	Count int
+	// Playlist is the playlist read, once read (Reading); its Count once
+	// offered (Offered).
+	Playlist
 	// Item is the title of the item fetched (Fetching).
 	Item string
-	// Saved and Total count a playlist save's items (Saving); Failed
-	// couldn't be saved, and Stopped weren't started because downloading
-	// links was switched off.
+	// Tally counts a playlist save's items (Saving).
+	Tally
+}
+
+// Playlist is a playlist a job read: its name and how many items it
+// has, and how many of them the job would play or save, the Host's cap
+// and unplayable items left out.
+type Playlist struct {
+	Name  string
+	Items int
+	Count int
+}
+
+// Tally counts a playlist save's items: Saved of Total are saved, Failed
+// couldn't be, and Stopped weren't, because downloading links was
+// switched off; Off says it was.
+type Tally struct {
 	Saved, Total    int
 	Failed, Stopped int
+	Off             bool
 }
 
 type key struct{}

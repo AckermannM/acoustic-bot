@@ -21,13 +21,23 @@ export function linkJobChanged(job: LinkJob) {
 
 const items = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
+/** Whether a job is in one of the phases it ends in. */
+export const ended = (job: Pick<LinkJob, "phase">) =>
+  job.phase === "done" || job.phase === "failed" || job.phase === "cancelled";
+
+/** The line for waiting for the Egress named egress to come online. */
+export const waitingText = (egress = "") => `Waiting for Egress ${egress} …`;
+
+/** The line for fetching the audio of the item titled title. */
+export const fetchingText = (title: string) => `Fetching ${title} …`;
+
 /** What a job does now, and why it is slow, in a line; null is a job not heard of yet. */
 export function phaseText(job: LinkJob | null): string {
   switch (job?.phase) {
     case "waiting-for-egress":
-      return `Waiting for Egress ${job.egress} …`;
+      return waitingText(job.egress);
     case "fetching":
-      return job.item ? `Fetching ${job.item} …` : "Fetching the first item…";
+      return job.item ? fetchingText(job.item) : "Fetching the first item…";
     case "saving":
       return `Saving ${job.playlist}: ${(job.saved ?? 0) + (job.failed ?? 0)} of ${job.total ?? 0}`;
     case "reading":
@@ -47,9 +57,12 @@ export function saveSummary(job: LinkJob): { tone: "success" | "error" | "info";
   if (job.phase === "cancelled") {
     return { tone: "info", text: `Stopped saving ${name}: ${saved === 1 ? "1 item was" : `${saved} items were`} saved` };
   }
+  // The reason comes whenever downloading links going off stopped the
+  // save, even after its last item.
   const failures =
     (job.failed ? `; ${items(job.failed)} couldn't be downloaded` : "") +
-    (job.stopped ? `; ${items(job.stopped)} weren't started. ${job.reason ?? ""}`.trimEnd() : "");
+    (job.stopped ? `; ${items(job.stopped)} weren't started` : "") +
+    (job.reason ? `. ${job.reason}` : "");
   if (saved === 0) return { tone: "error", text: `Nothing of ${name} was saved${failures}` };
   return { tone: "success", text: `Saved the Playlist ${name} to the Library${failures}` };
 }
@@ -98,7 +111,7 @@ export class Follower {
   /** Hears of a job's phase; true if it is the followed job's. */
   hear(j: LinkJob): boolean {
     if (this.id === null) {
-      const settled = j.phase === "done" || j.phase === "failed" || j.phase === "cancelled" || j.phase === "offered";
+      const settled = ended(j) || j.phase === "offered";
       if (settled || j.link !== this.link || j.kind !== this.kind || this.taken.has(j.id)) return false;
       this.follow(j.id);
     } else if (j.id !== this.id) {

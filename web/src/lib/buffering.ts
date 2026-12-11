@@ -1,3 +1,5 @@
+import { fetchingText, waitingText } from "./link-jobs";
+
 /**
  * Why the item an Instance plays has no audio yet: its audio is being
  * fetched (a Stream) or downloaded into the Library (a pending item), or it
@@ -9,14 +11,14 @@ export type Buffering = {
   egress?: string;
 };
 
-/** What the player bar says while the item titled title buffers. */
+/** What the player bar says while the item titled title buffers, in a Link job's words. */
 export function bufferingText(b: Buffering, title: string): string {
   switch (b.reason) {
     case "waiting-for-egress":
-      return `Waiting for Egress ${b.egress ?? ""} …`;
+      return waitingText(b.egress);
     case "downloading":
       return `Downloading ${title} …`;
     default:
-      return `Fetching ${title} …`;
+      return fetchingText(title);
   }
 }

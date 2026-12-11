@@ -323,14 +323,14 @@ export const enqueueStation = (id: number, stationId: number, front = false) =>
  * with an offer, for confirmStream.
  */
 export const streamLink = (id: number, url: string, queue = false) =>
-  call<(Instance & PartOf) | Offered>("POST", `/instances/${id}/streams`, { url, queue });
+  call<(Instance & InPlaylist) | Offered>("POST", `/instances/${id}/streams`, { url, queue });
 
 /**
  * Confirms a playlist streamLink offered: its first item plays now and the others next, or all are
  * added to the end of the Queue. Answers once the first can play.
  */
 export const confirmStream = (id: number, job: number, queue = false) =>
-  call<Instance & PartOf>("POST", `/instances/${id}/streams/${job}/confirm`, { queue });
+  call<Instance & InPlaylist>("POST", `/instances/${id}/streams/${job}/confirm`, { queue });
 
 /** A playlist a link request read and offers, queueing nothing until it is confirmed. */
 export type Offer = {
@@ -352,9 +352,9 @@ export const isOffer = (answer: object): answer is Offered => "offer" in answer;
 
 /**
  * For a link that named a video and the playlist it was opened from: only the video plays or is
- * saved, and list is the playlist's own link, which queues all of it. Absent otherwise.
+ * saved, and playlistLink is the playlist's own link, which queues all of it. Absent otherwise.
  */
-export type PartOf = { list?: string };
+export type InPlaylist = { playlistLink?: string };
 
 /** A Link job's phases: those it runs in, then one it ends in. */
 export type LinkJobPhase =
@@ -387,8 +387,8 @@ export type LinkJob = {
   saved?: number;
   total?: number;
   /**
-   * How many of a playlist save's items couldn't be downloaded, and how many weren't started as
-   * downloading links was switched off, and why.
+   * How many of a playlist save's items couldn't be downloaded, and how many weren't saved as
+   * downloading links was switched off; reason is why it was, whenever that stopped the save.
    */
   failed?: number;
   stopped?: number;
@@ -415,7 +415,7 @@ export type Saved = {
   /** The Library Playlist a playlist link became, or null for one video. */
   playlist: Playlist | null;
   tracks: Track[];
-} & PartOf;
+} & InPlaylist;
 
 /**
  * Play & save: downloads a link into the Library, then plays it now or adds it to the end of the

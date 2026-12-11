@@ -77,10 +77,10 @@ func (y youtubeLink) playlist() string {
 	return u.String()
 }
 
-// PlaylistOf is the link of the playlist that link names besides its
+// playlistOf is the link of the playlist that link names besides its
 // video, which a lookup doesn't expand (it is Info.List), for a reply to
 // say how to queue all of it; "" if link names no such list.
-func PlaylistOf(link string) string {
+func playlistOf(link string) string {
 	if y, ok := readYouTube(link); ok {
 		return y.playlist()
 	}

@@ -42,7 +42,7 @@ type savedInfo struct {
 	// one video.
 	Playlist *playlistInfo `json:"playlist"`
 	Tracks   []trackInfo   `json:"tracks"`
-	partOf
+	inPlaylist
 }
 
 // stopped is how many of a playlist's items weren't started because
@@ -73,8 +73,8 @@ func (a *api) downloadOff(w http.ResponseWriter, err error) bool {
 // downloadLink saves a link to the Library for the caller and plays it
 // now, or adds it to the end of the Queue (PRD 4.5, Play & save). A link
 // already in the Library isn't downloaded again. It answers once it is
-// saved. A new playlist link it doesn't save: it answers with an offer,
-// which confirmSave carries on.
+// saved. A playlist link, new or in the Library already, it doesn't save:
+// it answers with an offer, which confirmSave carries on.
 func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
@@ -113,16 +113,8 @@ type confirmedSave struct {
 // or all at the end of the Queue, then saves them one by one into the
 // Library, and the Library Playlist. It goes on if the page is closed.
 func (a *api) confirmSave(w http.ResponseWriter, r *http.Request, c *caller) {
-	in, ok := a.loadInstance(w, r)
+	in, req, ok := a.readConfirm(w, r)
 	if !ok {
-		return
-	}
-	var req confirmRequest
-	if !readJSON(w, r, &req, "Send a JSON object, with queue: true to add the playlist to the Queue.") {
-		return
-	}
-	if a.o.Instances.Status(in.ID).State != instance.Connected {
-		notConnected(w)
 		return
 	}
 	place := func(pending []instance.Track) error { return a.playOn(in.ID, c, pending, req.Queue) }
@@ -143,7 +135,7 @@ func (a *api) playSaved(w http.ResponseWriter, r *http.Request, c *caller, in st
 		if r.Context().Err() != nil || linkJobCancelled(w, err) || a.downloadOff(w, err) {
 			return
 		}
-		slog.InfoContext(r.Context(), "a link wasn't saved", "url", job.State().Link, "err", err)
+		slog.InfoContext(r.Context(), "a link wasn't saved", "url", job.Link(), "err", err)
 		writeError(w, http.StatusUnprocessableEntity, "Can't save that link: "+strings.TrimSuffix(err.Error(), ".")+".")
 		return
 	}
@@ -151,12 +143,11 @@ func (a *api) playSaved(w http.ResponseWriter, r *http.Request, c *caller, in st
 		writeJSON(w, http.StatusOK, newOffered(job, *done.Offer))
 		return
 	}
-	out := savedInfo{Added: res.Added, Failed: res.Failed, stopped: a.stoppedBy(res.Stopped), Tracks: make([]trackInfo, 0, len(res.Tracks))}
+	out := savedInfo{Added: res.Added, Failed: res.Failed, stopped: a.stoppedBy(res.Stopped), Tracks: make([]trackInfo, 0, len(res.Tracks)),
+		inPlaylist: inPlaylist{PlaylistLink: done.List}}
 	if res.Playlist != nil {
 		p := newPlaylistInfo(*res.Playlist)
 		out.Playlist = &p
-	} else {
-		out.partOf = partOfLink(job.State().Link)
 	}
 	tracks := make([]instance.Track, 0, len(res.Tracks))
 	for _, t := range res.Tracks {
@@ -168,17 +159,7 @@ func (a *api) playSaved(w http.ResponseWriter, r *http.Request, c *caller, in st
 		tracks = append(tracks, pt)
 		out.Tracks = append(out.Tracks, newTrackInfo(t))
 	}
-	if len(tracks) > 0 {
-		items := queueItems(c, tracks)
-		if queue {
-			_, err = a.o.Instances.EnqueueAll(in.ID, items, false)
-		} else {
-			err = a.o.Instances.Play(in.ID, tracks[0])
-			if err == nil && len(items) > 1 {
-				_, err = a.o.Instances.EnqueueAll(in.ID, items[1:], true)
-			}
-		}
-	}
+	err = a.playOn(in.ID, c, tracks, queue)
 	if errors.Is(err, instance.ErrNotConnected) {
 		notConnected(w)
 		return

@@ -49,9 +49,9 @@ func (h *host) queuePlaylist(c *client, base, route, link string) *httptest.Resp
 
 func TestAPlaylistLinkAnswersWithAnOfferAndQueuesNothing(t *testing.T) {
 	h, l, base := newLinkHost(t)
-	got := h.offer(h.owner, base, "/streams", "https://x/mix").Offer
-	if got.Kind != "stream" || got.Link != "https://x/mix" || got.Playlist != "Mix" || got.Items != 3 || got.Count != 3 || got.Job == 0 {
-		t.Errorf("offer = %+v, want the Stream job's Mix, 3 items, 3 to queue", got)
+	got := h.offer(h.owner, base, "/streams", "https://x/playlist").Offer
+	if got.Kind != "stream" || got.Link != "https://x/playlist" || got.Playlist != "Road trip" || got.Items != 3 || got.Count != 3 || got.Job == 0 {
+		t.Errorf("offer = %+v, want the Stream job's Road trip, 3 items, 3 to queue", got)
 	}
 	if q := h.streamed(base).Status.Queue; len(q) != 0 {
 		t.Errorf("queue = %+v, want nothing before it is confirmed", q)
@@ -76,7 +76,7 @@ func TestOnlyWhoeverStartedALinkJobMayConfirmIt(t *testing.T) {
 	h, _, base := newLinkHost(t)
 	bob := h.streamer("bob")
 	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/song"}`)
-	o := h.offer(bob, base, "/streams", "https://x/mix").Offer
+	o := h.offer(bob, base, "/streams", "https://x/playlist").Offer
 	confirm := fmt.Sprintf("%s/streams/%d/confirm", base, o.Job)
 
 	if res := h.owner.do(http.MethodPost, confirm, `{}`); res.Code != http.StatusForbidden {
@@ -102,7 +102,7 @@ func TestOnlyWhoeverStartedALinkJobMayConfirmIt(t *testing.T) {
 
 func TestConfirmingAPlaylistPlaysItsFirstItemNow(t *testing.T) {
 	h, _, base := newLinkHost(t)
-	o := h.offer(h.owner, base, "/streams", "https://x/mix").Offer
+	o := h.offer(h.owner, base, "/streams", "https://x/playlist").Offer
 	res := h.owner.do(http.MethodPost, fmt.Sprintf("%s/streams/%d/confirm", base, o.Job), `{}`)
 	if res.Code != http.StatusOK {
 		t.Fatalf("confirm: status = %d, body %s", res.Code, res.Body)
@@ -116,13 +116,13 @@ func TestConfirmingAPlaylistPlaysItsFirstItemNow(t *testing.T) {
 func TestCancellingAnOfferQueuesNothing(t *testing.T) {
 	h, _, base := newLinkHost(t)
 	events := h.events(h.owner)
-	o := h.offer(h.owner, base, "/streams", "https://x/mix").Offer
+	o := h.offer(h.owner, base, "/streams", "https://x/playlist").Offer
 	var offered linkJobBody
 	for offered.Phase != "offered" {
 		offered = events.nextLinkJob()
 	}
-	if offered.ID != o.Job || offered.Playlist != "Mix" || offered.Count != 3 {
-		t.Errorf("offered event %+v, want job %d offering Mix, 3 to queue", offered, o.Job)
+	if offered.ID != o.Job || offered.Playlist != "Road trip" || offered.Count != 3 {
+		t.Errorf("offered event %+v, want job %d offering Road trip, 3 to queue", offered, o.Job)
 	}
 	if res := h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/link-jobs/%d/cancel", o.Job), ""); res.Code != http.StatusNoContent {
 		t.Fatalf("cancel: status = %d, body %s", res.Code, res.Body)

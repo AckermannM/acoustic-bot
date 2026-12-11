@@ -67,6 +67,13 @@ describe("saveSummary", () => {
     });
   });
 
+  it("says why downloading links stopped it, even with nothing left unstarted", () => {
+    expect(saveSummary(ended({ phase: "done", saved: 4, reason: "An Owner turned it off." }))).toEqual({
+      tone: "success",
+      text: "Saved the Playlist Chill to the Library. An Owner turned it off.",
+    });
+  });
+
   it("is an error when nothing was saved", () => {
     expect(saveSummary(ended({ phase: "done", saved: 0, failed: 4 }))).toEqual({
       tone: "error",

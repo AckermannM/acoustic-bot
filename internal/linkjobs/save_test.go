@@ -83,12 +83,13 @@ func name(link string) string {
 }
 
 type saveFixture struct {
-	jobs  *linkjobs.Jobs
-	db    *store.Store
-	tube  *tube
-	queue *queue
-	user  store.User
-	off   atomic.Bool
+	jobs   *linkjobs.Jobs
+	db     *store.Store
+	tube   *tube
+	queue  *queue
+	router *router
+	user   store.User
+	off    atomic.Bool
 }
 
 func newSaveFixture(t *testing.T) *saveFixture {
@@ -114,7 +115,7 @@ func newSaveFixture(t *testing.T) *saveFixture {
 		}
 		return entries
 	}
-	f := &saveFixture{db: db, user: user, queue: &queue{db: db}, tube: &tube{
+	f := &saveFixture{db: db, user: user, queue: &queue{db: db}, router: &router{}, tube: &tube{
 		infos: map[string]ytdlp.Info{
 			road: {Type: "playlist", Title: "Road trip", WebpageURL: road, Entries: items("a", "b", "c", "d")},
 			home: {Type: "playlist", Title: "Home", WebpageURL: home, Entries: items("e", "f")},
@@ -122,9 +123,10 @@ func newSaveFixture(t *testing.T) *saveFixture {
 		gates:   map[string]chan struct{}{},
 		started: make(chan string, 10),
 		broken:  map[string]bool{},
+		hang:    map[string]bool{},
 	}}
 	d := downloads.New(downloads.Options{
-		Store: db, Blobs: blobs, Router: &router{}, YTDLP: f.tube, Dir: filepath.Join(dir, "downloads"),
+		Store: db, Blobs: blobs, Router: f.router, YTDLP: f.tube, Dir: filepath.Join(dir, "downloads"),
 		Probe:    func(context.Context, string) (audio.Info, error) { return audio.Info{Duration: time.Minute}, nil },
 		Features: func(context.Context, feature.ID) (bool, error) { return !f.off.Load(), nil },
 	})
@@ -235,7 +237,7 @@ func TestThePlaylistExistsBeforeTheFirstItemIsSaved(t *testing.T) {
 	if err != nil || p.Length != 0 || p.Name != "Road trip" {
 		t.Errorf("Playlist = %+v, %v; want Road trip, empty, from the start", p, err)
 	}
-	if s := job.State(); s.Saved != 0 || s.Total != 4 || s.Playlist != "Road trip" {
+	if s := job.State(); s.Saved != 0 || s.Total != 4 || s.Name != "Road trip" {
 		t.Errorf("state = %+v, want saving Road trip, 0 of 4", s)
 	}
 	release()
@@ -335,27 +337,49 @@ func TestCancellingASaveDropsItsRemainingPendingItemsAndKeepsWhatWasSaved(t *tes
 	}
 }
 
-func TestSwitchingDownloadingOffStopsASaveAfterTheItemItDownloads(t *testing.T) {
-	f := newSaveFixture(t)
-	release := f.gate("b")
+// switchedOffWhile switches downloading links off, as an Owner would,
+// while the save job downloads item n, and returns how it ended.
+func (f *saveFixture) switchedOffWhile(t *testing.T, n string) (*linkjobs.Job, linkjobs.Outcome) {
+	t.Helper()
+	f.tube.hang[track(n)] = true
 	job := f.confirmed(t)
-	f.downloading(t, "b")
+	f.downloading(t, n)
 	f.off.Store(true)
 	f.jobs.StopSaves()
-	id := job.ID()
-	if got := f.queue.got(); got[len(got)-1] != fmt.Sprintf("forget %d but %q", id, "b") {
-		t.Errorf("the Queue heard %q, want the pending items but b forgotten at once", got)
-	}
-	release()
 	out, err := f.ended(t, job)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the save ended with %v, want it stopped, not failed or cancelled", err)
 	}
-	if len(out.Saved.Tracks) != 2 || out.Saved.Stopped != 2 {
-		t.Errorf("outcome = %+v, want a and b saved, 2 not started", out.Saved)
+	if got := f.tube.wasStopped(); !slices.Equal(got, []string{track(n)}) {
+		t.Errorf("yt-dlp stopped for %q, want item %s's download stopped", got, n)
 	}
-	if s := job.State(); s.Phase != progress.Done || s.Stopped != 2 {
-		t.Errorf("final state = %+v, want done with 2 not started", s)
+	if f.router.stillOpen() != 0 {
+		t.Errorf("%d Routes open, want the download's released", f.router.stillOpen())
+	}
+	return job, out
+}
+
+func TestSwitchingDownloadingOffStopsASaveLikeACancel(t *testing.T) {
+	f := newSaveFixture(t)
+	job, out := f.switchedOffWhile(t, "b")
+	id := job.ID()
+	want := []string{"placed 4", fmt.Sprintf("saved %d a as /blobs/a, Playlist of 1", id), fmt.Sprintf("forget %d but %q", id, "")}
+	if got := f.queue.got(); !slices.Equal(got[:3], want) {
+		t.Errorf("the Queue heard %q, want %q", got, want)
+	}
+	if len(out.Saved.Tracks) != 1 || out.Saved.Stopped != 3 {
+		t.Errorf("outcome = %+v, want a saved, 3 stopped", out.Saved)
+	}
+	if s := job.State(); s.Phase != progress.Done || s.Stopped != 3 || !s.Off {
+		t.Errorf("final state = %+v, want done, 3 stopped as downloading links went off", s)
+	}
+}
+
+func TestSwitchingDownloadingOffDuringTheLastItemStillSaysWhy(t *testing.T) {
+	f := newSaveFixture(t)
+	job, _ := f.switchedOffWhile(t, "d")
+	if s := job.State(); s.Phase != progress.Done || s.Saved != 3 || !s.Off {
+		t.Errorf("final state = %+v, want done, 3 saved, stopped as downloading links went off", s)
 	}
 }
 

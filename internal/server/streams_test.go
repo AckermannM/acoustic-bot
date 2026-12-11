@@ -17,7 +17,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
-// links is a fake Streamer: "https://x/mix" is the playlist "Mix" of
+// links is a fake Streamer: "https://x/playlist" is the playlist "Road trip" of
 // three, "https://x/none" is refused as no Egress would take it, any
 // other link is one Stream named after it. Like the Streamer, it tells
 // the Link job it is reading the link, then fetching the first item, and
@@ -32,7 +32,7 @@ type links struct {
 	resolving func(ctx context.Context) error
 }
 
-func (l *links) Look(ctx context.Context, link string, user int64) ([]instance.Track, *streams.Listing, error) {
+func (l *links) Look(ctx context.Context, link string, user int64) (streams.Found, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
 	resolving := l.resolving
@@ -40,22 +40,22 @@ func (l *links) Look(ctx context.Context, link string, user int64) ([]instance.T
 	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	if resolving != nil {
 		if err := resolving(ctx); err != nil {
-			return nil, nil, err
+			return streams.Found{}, err
 		}
 	}
-	if link == "https://x/mix" {
-		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: "Mix", Items: 3})
-		list := &streams.Listing{Name: "Mix", Items: 3}
+	if link == "https://x/playlist" {
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Name: "Road trip", Items: 3})
+		list := &streams.Listing{Name: "Road trip", Items: 3}
 		for i := range 3 {
 			list.Tracks = append(list.Tracks, instance.Track{Stream: true, URL: fmt.Sprintf("https://x/%d", i), Title: fmt.Sprintf("Item %d", i), Requester: user})
 		}
-		return nil, list, nil
+		return streams.Found{Listing: list}, nil
 	}
 	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: strings.TrimPrefix(link, "https://x/")})
 	if link == "https://x/none" {
-		return nil, nil, egress.ErrNoEgress
+		return streams.Found{}, egress.ErrNoEgress
 	}
-	return []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}, nil, nil
+	return streams.Found{Tracks: []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}, List: listOf(link)}, nil
 }
 
 func (l *links) Start(ctx context.Context, list *streams.Listing) ([]instance.Track, error) {
@@ -127,7 +127,7 @@ func TestPlayPlaysALinkNowAndQueueAddsIt(t *testing.T) {
 	if p := got.Status.Playing; p == nil || !p.Stream || p.Title != "song" {
 		t.Errorf("playing %+v, want the Stream", p)
 	}
-	res = h.queuePlaylist(h.owner, base, "/streams", "https://x/mix")
+	res = h.queuePlaylist(h.owner, base, "/streams", "https://x/playlist")
 	got = decodeAs[streamedBody](t, res)
 	if q := got.Status.Queue; len(q) != 3 || q[0].Track.Title != "Item 0" || !q[2].Track.Stream || q[0].By != "alice" {
 		t.Errorf("queue = %+v, want the playlist's items as alice's Streams", q)

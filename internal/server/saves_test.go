@@ -88,7 +88,7 @@ func TestAConfirmedPlaylistSaveAnswersAtOnceAndQueuesItsItemsAsPending(t *testin
 	}
 }
 
-func TestSwitchingDownloadingOffDropsASavesPendingItemsAndSaysWhy(t *testing.T) {
+func TestSwitchingDownloadingOffStopsASaveLikeACancelAndSaysWhy(t *testing.T) {
 	h, s, base := newSaveHost(t)
 	s.hold = make(chan struct{})
 	s.waiting = make(chan int, 2)
@@ -103,19 +103,14 @@ func TestSwitchingDownloadingOffDropsASavesPendingItemsAndSaysWhy(t *testing.T) 
 	if r := h.owner.setFeature("downloads", false); r.code != http.StatusOK {
 		t.Fatalf("turn off: status = %d, body %s", r.code, r.msg)
 	}
-	// Item 0 downloads already, so it stays; Item 1 leaves at once.
-	st := decodeAs[pendingStatus](t, h.owner.do(http.MethodGet, base, ""))
-	if q := st.Status.Queue; len(q) != 1 || q[0].Track.Title != "Item 0" {
-		t.Errorf("Queue = %+v, want only Item 0, which downloads", q)
-	}
-	s.hold <- struct{}{}
+	// Item 0's download stops too, and every pending item leaves.
 	jobs := events.untilJobEnds()
-	if last := jobs[len(jobs)-1]; last.Phase != "done" || last.Saved != 1 || last.Stopped != 1 || last.Reason != downloadsOff {
-		t.Errorf("the save ended %+v, want 1 saved, 1 not started, and why", last)
+	if last := jobs[len(jobs)-1]; last.Phase != "done" || last.Saved != 0 || last.Stopped != 2 || last.Reason != downloadsOff {
+		t.Errorf("the save ended %+v, want nothing saved, 2 stopped, and why", last)
 	}
-	st = decodeAs[pendingStatus](t, h.owner.do(http.MethodGet, base, ""))
-	if q := st.Status.Queue; len(q) != 1 || q[0].Track.ID == 0 {
-		t.Errorf("Queue = %+v, want Item 0's Track", q)
+	st := decodeAs[pendingStatus](t, h.owner.do(http.MethodGet, base, ""))
+	if q := st.Status.Queue; len(q) != 0 {
+		t.Errorf("Queue = %+v, want the pending items gone", q)
 	}
 }
 
