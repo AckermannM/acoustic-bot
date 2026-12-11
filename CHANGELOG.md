@@ -16,6 +16,10 @@ All notable changes to acoustic-bot: the Host, the Egress and the Stream Deck pl
 - **A link with a video and a list plays only the video.** A YouTube link opened from a Mix or from inside a playlist (`watch?v=…&list=…`) no longer queues or saves the whole list, with Play, Queue, Play & save, `!ytstream`, `!qytstream`, `!yt` and `!qyt` alike. The answer says it was part of a playlist and gives the playlist's own link to queue all of it. A playlist still expands from a playlist link.
 - **A Mix never expands.** A Mix link without a video is refused with a reason, and no Library Playlist is made from a Mix.
 
+### Fixed
+
+- **A Stream whose audio isn't fetched yet shows as buffering, not as playing silence.** The player bar shows a spinner with "Fetching ‹Title› …" or "Waiting for Egress ‹Name› …", and the position holds still until the audio starts. When an Instance shows now playing in its description, the description says the same meanwhile; nothing is posted to chat. In `/api/v1`, an Instance's `status` gains `buffering` (`null`, or `{reason, egress}` with reason `fetching`, `downloading` or `waiting-for-egress`).
+
 ## [0.1.0-beta.1] - 2026-12-09
 
 The first beta: Phase 1 (Core) and Phase 2 (Soundboard) of the [v1 PRD](https://github.com/AckermannM/acoustic-bot/blob/main/docs/prd/v1.md). It replaces our SinusBot.

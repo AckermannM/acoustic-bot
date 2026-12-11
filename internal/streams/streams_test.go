@@ -16,6 +16,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/streams"
 	"github.com/AckermannM/acoustic-bot/internal/weblink"
@@ -29,6 +30,11 @@ type router struct {
 	jobs []egress.Job
 	open int
 	err  error
+	// offline, if set, is the Egress each Route waits for, as the Router
+	// tells it, until online closes.
+	offline string
+	online  chan struct{}
+	waits   int
 }
 
 type route struct {
@@ -47,7 +53,21 @@ func (r *route) Done(context.Context) {
 	})
 }
 
-func (r *router) Route(_ context.Context, j egress.Job) (egress.Exit, error) {
+func (r *router) Route(ctx context.Context, j egress.Job) (egress.Exit, error) {
+	r.mu.Lock()
+	offline, online := r.offline, r.online
+	if offline != "" {
+		r.waits++
+	}
+	r.mu.Unlock()
+	if offline != "" {
+		progress.Tell(ctx, progress.Report{Phase: progress.WaitingForEgress, Egress: offline, Wait: 10 * time.Minute})
+		select {
+		case <-online:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
@@ -56,6 +76,13 @@ func (r *router) Route(_ context.Context, j egress.Job) (egress.Exit, error) {
 	r.jobs = append(r.jobs, j)
 	r.open++
 	return &route{r: r, proxy: fmt.Sprintf("socks5://egress-%d", j.User)}, nil
+}
+
+// waiting is how many Routes waited for an Egress so far.
+func (r *router) waiting() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.waits
 }
 
 // stillOpen is how many Routes weren't Done.
@@ -218,7 +245,7 @@ func TestALinkResolvesToAStreamFetchedThroughTheRequestersEgress(t *testing.T) {
 		t.Errorf("Cached = %q, %v; want the audio in the Stream cache", path, ok)
 	}
 
-	src, err := f.s.Open(got[0], 30*time.Second)
+	src, err := f.s.Open(t.Context(), got[0], 30*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +331,7 @@ func TestALiveStreamPlaysAsItComesAndIsNeverCached(t *testing.T) {
 	if len(got) != 1 || !got[0].Stream || !got[0].Live || got[0].Duration != 0 || got[0].Artist != "Channel" {
 		t.Fatalf("Resolve = %+v, want one live Stream", got)
 	}
-	src, err := f.s.Open(got[0], 0)
+	src, err := f.s.Open(t.Context(), got[0], 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +411,7 @@ func TestAStreamNotFetchedYetIsFetchedWhenItIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	third := got[2]
-	src, err := f.s.Open(third, 0)
+	src, err := f.s.Open(t.Context(), third, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +438,7 @@ func TestAStreamThatComesUpNextIsFetchedAheadOnce(t *testing.T) {
 	third := got[2]
 	f.s.Upcoming(third)
 	f.s.Upcoming(got[1]) // live: nothing to fetch
-	src, err := f.s.Open(third, 0)
+	src, err := f.s.Open(t.Context(), third, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +463,7 @@ func TestAFailedFetchFailsTheRead(t *testing.T) {
 	if _, err := f.s.Resolve(t.Context(), song, 3); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("Resolve = %v, want the download's failure", err)
 	}
-	src, err := f.s.Open(instance.Track{Stream: true, URL: song, Requester: 3}, 0)
+	src, err := f.s.Open(t.Context(), instance.Track{Stream: true, URL: song, Requester: 3}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,6 +471,93 @@ func TestAFailedFetchFailsTheRead(t *testing.T) {
 		t.Errorf("read = %v, want the download's failure", err)
 	}
 	src.Close()
+}
+
+// heard collects the Reports told to a context, in order.
+type heard struct {
+	mu      sync.Mutex
+	reports []progress.Report
+}
+
+func (h *heard) ctx(t *testing.T) context.Context {
+	return progress.With(t.Context(), func(r progress.Report) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.reports = append(h.reports, r)
+	})
+}
+
+// phases are the phases told so far, each with what names it.
+func (h *heard) phases() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for _, r := range h.reports {
+		out = append(out, string(r.Phase)+" "+r.Item+r.Egress)
+	}
+	return out
+}
+
+func TestOpeningAStreamNotFetchedYetSaysItIsFetching(t *testing.T) {
+	f := newFixture(t)
+	var h heard
+	a := instance.Track{Stream: true, Title: "Song", URL: song, Requester: 3}
+	src, err := f.s.Open(h.ctx(t), a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := h.phases(); len(p) != 0 {
+		t.Errorf("told %q before the first read", p)
+	}
+	readAll(t, src)
+	if p := h.phases(); !slices.Equal(p, []string{"fetching Song"}) {
+		t.Errorf("told %q, want fetching", p)
+	}
+
+	// Cached now: nothing to wait for, nothing to say.
+	var again heard
+	src, err = f.s.Open(again.ctx(t), a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readAll(t, src)
+	if p := again.phases(); len(p) != 0 {
+		t.Errorf("told %q for a cached Stream, want nothing", p)
+	}
+}
+
+func TestAStreamFetchedAheadThatWaitsForAnEgressSaysWhichOne(t *testing.T) {
+	f := newFixture(t)
+	f.router.offline, f.router.online = "Home PC", make(chan struct{})
+	a := instance.Track{Stream: true, Title: "Song", URL: song, Requester: 3}
+	f.s.Upcoming(a)
+	// The fetch ahead waits for the Egress before the Stream is read.
+	for f.router.waiting() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	var h heard
+	src, err := f.s.Open(h.ctx(t), a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(src)
+		read <- string(b)
+	}()
+	want := []string{"fetching Song", "waiting-for-egress Home PC"}
+	for !slices.Equal(h.phases(), want) {
+		time.Sleep(time.Millisecond)
+	}
+	close(f.router.online)
+	if s := <-read; s != "audio of "+song+" from 0s" {
+		t.Errorf("played %q", s)
+	}
+	src.Close()
+	want = append(want, "fetching Song")
+	if p := h.phases(); !slices.Equal(p, want) {
+		t.Errorf("told %q, want %q", p, want)
+	}
 }
 
 func TestTheCacheIsPrunedToTheHostsLimitsAfterADownload(t *testing.T) {

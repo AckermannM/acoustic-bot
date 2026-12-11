@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,8 +106,10 @@ func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Op
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     dec,
 		Stream:     func(string) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil },
-		OpenStream: func(instance.Track, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil },
-		Fallback:   instance.Library{Store: db, TrackPath: o.Blobs.Path}.Fallback,
+		OpenStream: func(context.Context, instance.Track, time.Duration) (io.ReadCloser, error) {
+			return audiotest.Tone(5000, 1000), nil
+		},
+		Fallback: instance.Library{Store: db, TrackPath: o.Blobs.Path}.Fallback,
 	})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })
 	o.Instances = m
