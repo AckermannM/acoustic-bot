@@ -149,27 +149,54 @@ type Result struct {
 // user's: a new Playlist needs Playlists create, and refreshing one edit
 // own or any on it.
 func (d *Downloader) Download(ctx context.Context, link string, user int64, perms access.Set) (Result, error) {
+	res, l, err := d.Look(ctx, link, user, perms)
+	if err != nil || l == nil {
+		return res, err
+	}
+	return d.SavePlaylist(ctx, l, user)
+}
+
+// Listing is a playlist link read but not saved yet.
+type Listing struct {
+	// Name and Items are the playlist's name and how many items it has.
+	Name  string
+	Items int
+	// Count is how many of its items would be saved: up to the Host's
+	// cap, those that can't be saved left out.
+	Count int
+
+	info    ytdlp.Info
+	source  string
+	entries []ytdlp.Info
+}
+
+// Look is Download, but stops at a new playlist: it gives the playlist's
+// Listing, with nothing saved and no Egress held, so that whoever asked
+// can confirm it first, then save it with SavePlaylist. One item, or a
+// playlist link the Library has already (which it refreshes), it carries
+// on with, as Download does.
+func (d *Downloader) Look(ctx context.Context, link string, user int64, perms access.Set) (Result, *Listing, error) {
 	if !weblink.Valid(link) {
-		return Result{}, weblink.ErrNotALink
+		return Result{}, nil, weblink.ErrNotALink
 	}
 	if user == 0 {
-		return Result{}, egress.ErrNotAUser
+		return Result{}, nil, egress.ErrNotAUser
 	}
 	if err := d.on(ctx); err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	if res, ok, err := d.known(ctx, link, user, perms); ok || err != nil {
-		return res, err
+		return res, nil, err
 	}
 	rt, err := d.o.Router.Route(ctx, egress.Job{User: user, URL: link})
 	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	info, err := d.o.YTDLP.Info(ctx, link, rt.Proxy())
 	rt.Done(context.WithoutCancel(ctx))
 	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	source := info.Link()
 	if source == "" {
@@ -177,30 +204,38 @@ func (d *Downloader) Download(ctx context.Context, link string, user int64, perm
 	}
 	if source != link {
 		if res, ok, err := d.known(ctx, source, user, perms); ok || err != nil {
-			return res, err
+			return res, nil, err
 		}
 	}
 	if info.IsPlaylist() {
 		if !perms.Has(access.PlaylistsCreate) {
-			return Result{}, ErrMayNotCreatePlaylists
+			return Result{}, nil, ErrMayNotCreatePlaylists
 		}
-		return d.playlist(ctx, info, source, user)
+		entries, err := d.entries(ctx, info)
+		if err != nil {
+			return Result{}, nil, err
+		}
+		if len(entries) == 0 {
+			return Result{}, nil, ytdlp.ErrEmptyPlaylist
+		}
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
+		return Result{}, &Listing{Name: info.Title, Items: len(info.Entries), Count: len(entries), info: info, source: source, entries: entries}, nil
 	}
 	switch {
 	case info.Upcoming():
-		return Result{}, ytdlp.ErrNotStarted
+		return Result{}, nil, ytdlp.ErrNotStarted
 	case info.Live():
-		return Result{}, ErrLive
+		return Result{}, nil, ErrLive
 	}
 	t, added, err := d.download(ctx, source, meta(info), 0, egress.Job{User: user}, user)
 	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	res := Result{Tracks: []store.Track{t}}
 	if added {
 		res.Added = 1
 	}
-	return res, nil
+	return res, nil, nil
 }
 
 // known returns what the Library holds from link already, if it does: its
@@ -233,9 +268,11 @@ func (d *Downloader) known(ctx context.Context, link string, user int64, perms a
 	return res, true, nil
 }
 
-// playlist saves a playlist link's items and makes them a Playlist.
-func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source string, user int64) (Result, error) {
-	name := store.CleanTag(info.Title)
+// SavePlaylist saves the items of a playlist Look read for user, into a
+// folder named after it, and makes them a Library Playlist that keeps
+// the link.
+func (d *Downloader) SavePlaylist(ctx context.Context, l *Listing, user int64) (Result, error) {
+	name := store.CleanTag(l.info.Title)
 	if name == "" {
 		name = "Untitled playlist"
 	}
@@ -243,15 +280,7 @@ func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source strin
 	if err != nil {
 		return Result{}, err
 	}
-	entries, err := d.entries(ctx, info)
-	if err != nil {
-		return Result{}, err
-	}
-	if len(entries) == 0 {
-		return Result{}, ytdlp.ErrEmptyPlaylist
-	}
-	progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: info.Title, Items: len(info.Entries)})
-	res := d.items(ctx, entries, folder, egress.Job{User: user}, user)
+	res := d.items(ctx, l.entries, folder, egress.Job{User: user}, user)
 	switch {
 	case len(res.Tracks) > 0:
 	case res.Stopped == 0:
@@ -268,7 +297,7 @@ func (d *Downloader) playlist(ctx context.Context, info ytdlp.Info, source strin
 	for i, t := range res.Tracks {
 		ids[i] = t.ID
 	}
-	p, err := d.o.Store.CreateLinkPlaylist(ctx, name, source, ids, user, d.o.Now())
+	p, err := d.o.Store.CreateLinkPlaylist(ctx, name, l.source, ids, user, d.o.Now())
 	if err != nil {
 		return Result{}, err
 	}

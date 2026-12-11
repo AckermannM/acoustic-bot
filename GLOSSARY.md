@@ -76,7 +76,7 @@ A saved link to a live audio stream, such as internet radio, kept in the **Libra
 _Avoid_: URL entry (SinusBot's term), radio, Stream (a Stream is an unsaved link)
 
 **Link job**:
-One link request in progress, from the web or chat, to play a link as **Streams** or save it to the **Library**: who asked for it, which phase it is in (waiting for an **Egress**, reading the link, fetching an item) and why it is slow, until it is done, fails or is cancelled.
+One link request in progress, from the web or chat, to play a link as **Streams** or save it to the **Library**: who asked for it, which phase it is in (waiting for an **Egress**, reading the link, fetching an item) and why it is slow, until it is done, fails or is cancelled. On the web, one that finds a playlist stops and offers it until its User confirms it.
 _Avoid_: Download (a Link job may only stream), task, request
 
 ### Access

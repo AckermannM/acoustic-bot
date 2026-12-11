@@ -76,9 +76,13 @@ type tube struct {
 	mu      sync.Mutex
 	started chan string
 	stopped []string
+	reads   int
 }
 
 func (y *tube) Info(_ context.Context, link, _ string) (ytdlp.Info, error) {
+	y.mu.Lock()
+	y.reads++
+	y.mu.Unlock()
 	info, ok := y.infos[link]
 	if !ok {
 		return ytdlp.Info{}, errors.New("Unsupported URL: " + link)
@@ -102,6 +106,13 @@ func (y *tube) Pipe(context.Context, string, string) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("live")), nil
 }
 
+// read is how often a link was read.
+func (y *tube) read() int {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	return y.reads
+}
+
 func (y *tube) wasStopped() []string {
 	y.mu.Lock()
 	defer y.mu.Unlock()
@@ -118,11 +129,30 @@ type fixture struct {
 	jobs   *linkjobs.Jobs
 	router *router
 	tube   *tube
+	clock  *clock
+}
+
+// clock is a fake clock that only moves when told.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{router: &router{}, tube: &tube{
+	f := &fixture{router: &router{}, clock: &clock{now: time.Date(2026, 12, 11, 20, 0, 0, 0, time.UTC)}, tube: &tube{
 		infos: map[string]ytdlp.Info{
 			song: {Type: "video", Title: "Song", ArtistName: "Band", Seconds: 200, WebpageURL: song},
 			slow: {Type: "video", Title: "Slow", Seconds: 200, WebpageURL: slow},
@@ -138,7 +168,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	s := streams.New(streams.Options{Router: f.router, YTDLP: f.tube, Cache: cache})
-	f.jobs = linkjobs.New(linkjobs.Options{Streams: s})
+	f.jobs = linkjobs.New(linkjobs.Options{Streams: s, Saves: &saver{}, Now: f.clock.Now})
 	return f
 }
 
@@ -168,7 +198,7 @@ func phases(t *testing.T, job *linkjobs.Job) []progress.Phase {
 
 func TestAStreamJobReadsTheLinkThenFetchesTheFirstItem(t *testing.T) {
 	f := newFixture(t)
-	job := f.jobs.Stream(t.Context(), song, 3)
+	job := f.jobs.Stream(t.Context(), song, 3, linkjobs.TakePlaylists)
 	got := phases(t, job)
 	want := []progress.Phase{progress.Starting, progress.Reading, progress.Fetching, progress.Done}
 	if !slices.Equal(got, want) {
@@ -189,7 +219,7 @@ func TestAStreamJobReadsTheLinkThenFetchesTheFirstItem(t *testing.T) {
 func TestAJobThatWaitsForAnEgressSaysWhichFirst(t *testing.T) {
 	f := newFixture(t)
 	f.router.offline = make(chan struct{})
-	job := f.jobs.Stream(t.Context(), song, 3)
+	job := f.jobs.Stream(t.Context(), song, 3, linkjobs.TakePlaylists)
 	until(t, job, progress.WaitingForEgress)
 	if s := job.State(); s.Egress != "Bob's" {
 		t.Errorf("waiting for %q, want Bob's", s.Egress)
@@ -205,7 +235,7 @@ func TestAJobThatWaitsForAnEgressSaysWhichFirst(t *testing.T) {
 func TestAPlaylistJobSaysItsNameAndItemCountWhenRead(t *testing.T) {
 	f := newFixture(t)
 	f.tube.hang = nil
-	job := f.jobs.Stream(t.Context(), list, 3)
+	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.TakePlaylists)
 	var read []linkjobs.State
 	for _, s := range all(t, job) {
 		if s.Phase == progress.Reading && s.Playlist != "" {
@@ -219,7 +249,7 @@ func TestAPlaylistJobSaysItsNameAndItemCountWhenRead(t *testing.T) {
 
 func TestCancellingAJobStopsYTDLPAndReleasesItsRoute(t *testing.T) {
 	f := newFixture(t)
-	job := f.jobs.Stream(t.Context(), slow, 3)
+	job := f.jobs.Stream(t.Context(), slow, 3, linkjobs.TakePlaylists)
 	<-f.tube.started
 	if err := f.jobs.Cancel(job.ID(), 4, false); !errors.Is(err, linkjobs.ErrNotYours) {
 		t.Errorf("another User's cancel: %v, want ErrNotYours", err)
@@ -248,7 +278,7 @@ func TestCancellingAJobStopsYTDLPAndReleasesItsRoute(t *testing.T) {
 
 func TestAnOwnerMayCancelAnyonesJob(t *testing.T) {
 	f := newFixture(t)
-	job := f.jobs.Stream(t.Context(), slow, 3)
+	job := f.jobs.Stream(t.Context(), slow, 3, linkjobs.TakePlaylists)
 	<-f.tube.started
 	if err := f.jobs.Cancel(job.ID(), 1, true); err != nil {
 		t.Fatal(err)
@@ -263,7 +293,7 @@ func TestAnOwnerMayCancelAnyonesJob(t *testing.T) {
 
 func TestAJobThatFailsSaysWhy(t *testing.T) {
 	f := newFixture(t)
-	job := f.jobs.Stream(t.Context(), "https://example.com/nothing", 3)
+	job := f.jobs.Stream(t.Context(), "https://example.com/nothing", 3, linkjobs.TakePlaylists)
 	got := phases(t, job)
 	if got[len(got)-1] != progress.Failed {
 		t.Errorf("phases = %q, want it failed", got)
@@ -279,7 +309,7 @@ func TestAJobThatFailsSaysWhy(t *testing.T) {
 func TestEveryOneWhoFollowsAJobSeesItsWholeStory(t *testing.T) {
 	f := newFixture(t)
 	f.router.offline = make(chan struct{})
-	job := f.jobs.Stream(t.Context(), song, 3)
+	job := f.jobs.Stream(t.Context(), song, 3, linkjobs.TakePlaylists)
 	until(t, job, progress.WaitingForEgress)
 	close(f.router.offline)
 	first, second := phases(t, job), phases(t, job)

@@ -12,23 +12,27 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/progress"
+	"github.com/AckermannM/acoustic-bot/internal/streams"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
-// links is a fake Streamer: "https://x/mix" is a playlist of three,
-// "https://x/none" is refused as no Egress would take it, any other link
-// is one Stream named after it. Like the Streamer, it tells the Link job
-// it is reading the link, then fetching the first item.
+// links is a fake Streamer: "https://x/mix" is the playlist "Mix" of
+// three, "https://x/none" is refused as no Egress would take it, any
+// other link is one Stream named after it. Like the Streamer, it tells
+// the Link job it is reading the link, then fetching the first item, and
+// stops at a playlist until the job carries on.
 type links struct {
 	mu    sync.Mutex
 	asked []int64
+	// started counts the playlists carried on.
+	started int
 	// resolving, if set, runs while a link is looked up, with the Link
 	// job's context; its error, if any, is the lookup's.
 	resolving func(ctx context.Context) error
 }
 
-func (l *links) Resolve(ctx context.Context, link string, user int64) ([]instance.Track, error) {
+func (l *links) Look(ctx context.Context, link string, user int64) ([]instance.Track, *streams.Listing, error) {
 	l.mu.Lock()
 	l.asked = append(l.asked, user)
 	resolving := l.resolving
@@ -36,21 +40,30 @@ func (l *links) Resolve(ctx context.Context, link string, user int64) ([]instanc
 	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
 	if resolving != nil {
 		if err := resolving(ctx); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+	}
+	if link == "https://x/mix" {
+		progress.Tell(ctx, progress.Report{Phase: progress.Reading, Playlist: "Mix", Items: 3})
+		list := &streams.Listing{Name: "Mix", Items: 3}
+		for i := range 3 {
+			list.Tracks = append(list.Tracks, instance.Track{Stream: true, URL: fmt.Sprintf("https://x/%d", i), Title: fmt.Sprintf("Item %d", i), Requester: user})
+		}
+		return nil, list, nil
 	}
 	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: strings.TrimPrefix(link, "https://x/")})
-	switch link {
-	case "https://x/none":
-		return nil, egress.ErrNoEgress
-	case "https://x/mix":
-		var out []instance.Track
-		for i := range 3 {
-			out = append(out, instance.Track{Stream: true, URL: fmt.Sprintf("https://x/%d", i), Title: fmt.Sprintf("Item %d", i), Requester: user})
-		}
-		return out, nil
+	if link == "https://x/none" {
+		return nil, nil, egress.ErrNoEgress
 	}
-	return []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}, nil
+	return []instance.Track{{Stream: true, URL: link, Title: strings.TrimPrefix(link, "https://x/"), Requester: user}}, nil, nil
+}
+
+func (l *links) Start(ctx context.Context, list *streams.Listing) ([]instance.Track, error) {
+	l.mu.Lock()
+	l.started++
+	l.mu.Unlock()
+	progress.Tell(ctx, progress.Report{Phase: progress.Fetching, Item: list.Tracks[0].Title})
+	return list.Tracks, nil
 }
 
 func (l *links) users() []int64 {
@@ -114,10 +127,7 @@ func TestPlayPlaysALinkNowAndQueueAddsIt(t *testing.T) {
 	if p := got.Status.Playing; p == nil || !p.Stream || p.Title != "song" {
 		t.Errorf("playing %+v, want the Stream", p)
 	}
-	res = h.owner.do(http.MethodPost, base+"/streams", `{"url":"https://x/mix","queue":true}`)
-	if res.Code != http.StatusOK {
-		t.Fatalf("queue: status = %d, body %s", res.Code, res.Body)
-	}
+	res = h.queuePlaylist(h.owner, base, "/streams", "https://x/mix")
 	got = decodeAs[streamedBody](t, res)
 	if q := got.Status.Queue; len(q) != 3 || q[0].Track.Title != "Item 0" || !q[2].Track.Stream || q[0].By != "alice" {
 		t.Errorf("queue = %+v, want the playlist's items as alice's Streams", q)

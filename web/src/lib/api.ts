@@ -310,11 +310,37 @@ export const enqueueStation = (id: number, stationId: number, front = false) =>
   call<Instance>("POST", `/instances/${id}/queue${front ? "/front" : ""}`, { stationId });
 
 /**
- * Plays a link (YouTube, SoundCloud, …) as a Stream now, or adds it to the end of the Queue; a
- * playlist link's items follow the first. Answers once the first can play, which may take a while.
+ * Plays a link (YouTube, SoundCloud, …) as a Stream now, or adds it to the end of the Queue.
+ * Answers once it can play, which may take a while. A playlist link it doesn't queue: it answers
+ * with an offer, for confirmStream.
  */
 export const streamLink = (id: number, url: string, queue = false) =>
-  call<Instance & PartOf>("POST", `/instances/${id}/streams`, { url, queue });
+  call<(Instance & PartOf) | Offered>("POST", `/instances/${id}/streams`, { url, queue });
+
+/**
+ * Confirms a playlist streamLink offered: its first item plays now and the others next, or all are
+ * added to the end of the Queue. Answers once the first can play.
+ */
+export const confirmStream = (id: number, job: number, queue = false) =>
+  call<Instance & PartOf>("POST", `/instances/${id}/streams/${job}/confirm`, { queue });
+
+/** A playlist a link request read and offers, queueing nothing until it is confirmed. */
+export type Offer = {
+  /** The ID of the Link job that waits for the confirmation. */
+  job: number;
+  kind: LinkJob["kind"];
+  link: string;
+  /** The playlist's name and item count, and how many of them would be queued (the Host's cap). */
+  playlist: string;
+  items: number;
+  count: number;
+};
+
+/** A link request's answer when its link is a playlist. */
+export type Offered = { offer: Offer };
+
+/** Whether a link request's answer is an offer. */
+export const isOffer = (answer: object): answer is Offered => "offer" in answer;
 
 /**
  * For a link that named a video and the playlist it was opened from: only the video plays or is
@@ -328,6 +354,7 @@ export type LinkJobPhase =
   | "waiting-for-egress"
   | "reading"
   | "fetching"
+  | "offered"
   | "saving"
   | "done"
   | "failed"
@@ -342,9 +369,10 @@ export type LinkJob = {
   /** The Egress waited for, and for at most how long (waiting-for-egress). */
   egress?: string;
   waitSeconds?: number;
-  /** A playlist's name and item count, once read. */
+  /** A playlist's name and item count, once read; how many of them it would queue (offered). */
   playlist?: string;
   items?: number;
+  count?: number;
   /** The title of the item fetched (fetching). */
   item?: string;
   /** How many of a playlist save's items are saved (saving). */
@@ -375,12 +403,19 @@ export type Saved = {
 } & PartOf;
 
 /**
- * Play & save: downloads a link (or a playlist's items) into the Library, then plays it now or adds
- * it to the end of the Queue. A link already in the Library isn't downloaded again. Answers once
- * everything is saved, which may take a long while for a playlist.
+ * Play & save: downloads a link into the Library, then plays it now or adds it to the end of the
+ * Queue. A link already in the Library isn't downloaded again. A new playlist link it doesn't
+ * save: it answers with an offer, for confirmSave.
  */
 export const downloadLink = (id: number, url: string, queue = false) =>
-  call<Saved>("POST", `/instances/${id}/downloads`, { url, queue });
+  call<Saved | Offered>("POST", `/instances/${id}/downloads`, { url, queue });
+
+/**
+ * Confirms a playlist downloadLink offered: its items are saved into the Library as a Playlist and
+ * played. Answers once everything is saved, which may take a long while.
+ */
+export const confirmSave = (id: number, job: number, queue = false) =>
+  call<Saved>("POST", `/instances/${id}/downloads/${job}/confirm`, { queue });
 
 /** Saves the Stream the Instance plays now to the Library, from the Stream cache. */
 export const saveNowPlaying = (id: number) =>

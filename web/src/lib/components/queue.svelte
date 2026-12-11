@@ -5,8 +5,9 @@
   // links as well, a link plays, or is queued, as a Stream from here; with
   // Download to Library, Play & save saves it to the Library and plays it.
   // While streaming links is switched off, no link plays as a Stream.
-  // While a link is looked up for Play or Queue, a dialog shows its Link
-  // job's phase, with Cancel.
+  // While a link is looked up for Play, Queue or Play & save, a dialog
+  // shows its Link job's phase, with Cancel. A playlist link is offered
+  // there first, and nothing is queued until the User confirms it.
   // What plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
@@ -19,14 +20,19 @@
     ApiError,
     cancelLinkJob,
     clearQueue,
+    confirmSave,
+    confirmStream,
     downloadLink,
+    isOffer,
     moveInQueue,
     removeFromQueue,
     streamLink,
     type Instance,
     type LinkJob,
+    type Offer,
     type PartOf,
     type PlayingTrack,
+    type Saved,
   } from "$lib/api";
   import { Follower, onLinkJob } from "$lib/link-jobs";
   import type { Instances } from "$lib/instances.svelte";
@@ -75,19 +81,30 @@
     i.permissions.includes("links.download") &&
     i.permissions.includes("playback.control");
 
-  // The link Play or Queue looks up now, and its Link job as heard of.
+  // The link Play, Queue or Play & save looks up now, its Link job as
+  // heard of, and the playlist it offers while the User decides.
   let running = $state<{
     title: string;
+    action: string;
     link: string;
     job: LinkJob | null;
     cancelling: boolean;
+    offer: Offer | null;
+    decide?: (yes: boolean) => void;
   } | null>(null);
 
-  async function playLink(i: Instance, queue: boolean) {
+  async function runLink(i: Instance, kind: LinkJob["kind"], queue: boolean) {
     const url = link.trim();
     if (!url) return;
-    const follower = new Follower(url, "stream");
-    running = { title: queue ? "Queueing the link" : "Playing the link", link: url, job: null, cancelling: false };
+    const follower = new Follower(url, kind);
+    running = {
+      title: kind === "save" ? "Saving the link" : queue ? "Queueing the link" : "Playing the link",
+      action: kind === "save" ? "Play & save" : queue ? "Queue" : "Play",
+      link: url,
+      job: null,
+      cancelling: false,
+      offer: null,
+    };
     const stop = onLinkJob((j) => {
       if (!running || !follower.hear(j)) return;
       const first = running.job === null;
@@ -98,9 +115,24 @@
     fetching = true;
     failed = null;
     try {
-      const { list, ...played } = await streamLink(i.id, url, queue);
-      instances.replace(played);
-      partOf({ list });
+      if (kind === "stream") {
+        let answer = await streamLink(i.id, url, queue);
+        if (isOffer(answer)) {
+          if (!(await decide(answer.offer, follower))) return;
+          answer = await confirmStream(i.id, answer.offer.job, queue);
+        }
+        const { list, ...played } = answer;
+        instances.replace(played);
+        partOf({ list });
+      } else {
+        let answer = await downloadLink(i.id, url, queue);
+        if (isOffer(answer)) {
+          if (!(await decide(answer.offer, follower))) return;
+          answer = await confirmSave(i.id, answer.offer.job, queue);
+        }
+        instances.replace(answer.instance);
+        tellSaved(answer);
+      }
       link = "";
     } catch (e) {
       if (!(e instanceof ApiError && e.code === "link-job-cancelled")) {
@@ -114,8 +146,34 @@
     }
   }
 
+  // Shows the playlist offer and waits for the User: true to carry on,
+  // following the job by the ID the offer names; false cancels the job,
+  // which lets go of what it read.
+  function decide(offer: Offer, follower: Follower): Promise<boolean> {
+    follower.follow(offer.job);
+    if (!running || running.cancelling) {
+      cancelJob(offer.job);
+      return Promise.resolve(false);
+    }
+    const r = running;
+    r.job = null;
+    r.offer = offer;
+    return new Promise((resolve) => {
+      r.decide = (yes) => {
+        r.offer = null;
+        r.decide = undefined;
+        if (!yes) cancelJob(offer.job);
+        resolve(yes);
+      };
+    });
+  }
+
   function cancelRunning() {
     if (!running || running.cancelling) return;
+    if (running.decide) {
+      running.decide(false);
+      return;
+    }
     running.cancelling = true;
     if (running.job) cancelJob(running.job.id);
   }
@@ -123,25 +181,18 @@
   // A job that ended meanwhile can't be cancelled; its request answers anyway.
   const cancelJob = (id: number) => void cancelLinkJob(id).catch(() => {});
 
-  async function saveLink(i: Instance) {
-    if (!link.trim()) return;
-    fetching = true;
-    await update(i, async () => {
-      const saved = await downloadLink(i.id, link.trim());
-      const what = saved.playlist
-        ? `the Playlist ${saved.playlist.name}`
-        : saved.tracks.map((t) => (t.artist ? `${t.artist} – ${t.title}` : t.title)).join(", ");
-      const failures =
-        (saved.failed > 0 ? `; ${count(saved.failed)} couldn't be downloaded` : "") +
-        (saved.stopped > 0 ? `; ${count(saved.stopped)} weren't started. ${saved.reason}` : "");
-      if (saved.tracks.length === 0) toast.error(`Nothing was saved${failures}`);
-      else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
-      else toast.info(`${what} is in the Library already`);
-      partOf(saved);
-      return saved.instance;
-    });
-    fetching = false;
-    if (failed === null) link = "";
+  // What Play & save saved, in a toast.
+  function tellSaved(saved: Saved) {
+    const what = saved.playlist
+      ? `the Playlist ${saved.playlist.name}`
+      : saved.tracks.map((t) => (t.artist ? `${t.artist} – ${t.title}` : t.title)).join(", ");
+    const failures =
+      (saved.failed > 0 ? `; ${count(saved.failed)} couldn't be downloaded` : "") +
+      (saved.stopped > 0 ? `; ${count(saved.stopped)} weren't started. ${saved.reason}` : "");
+    if (saved.tracks.length === 0) toast.error(`Nothing was saved${failures}`);
+    else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
+    else toast.info(`${what} is in the Library already`);
+    partOf(saved);
   }
   // A link that named a video and its playlist played or saved only the
   // video: say so, and how to queue the whole playlist.
@@ -191,8 +242,8 @@
         class="flex flex-wrap items-center gap-2"
         onsubmit={(e) => {
           e.preventDefault();
-          if (canStream(i)) playLink(i, false);
-          else saveLink(i);
+          if (canStream(i)) runLink(i, "stream", false);
+          else runLink(i, "save", false);
         }}
       >
         <Input
@@ -207,7 +258,7 @@
         <div class="flex flex-wrap gap-2">
           {#if canStream(i)}
             <Button type="submit" size="sm" disabled={fetching}>Play</Button>
-            <Button type="button" size="sm" variant="outline" disabled={fetching} onclick={() => playLink(i, true)}>
+            <Button type="button" size="sm" variant="outline" disabled={fetching} onclick={() => runLink(i, "stream", true)}>
               Queue
             </Button>
           {/if}
@@ -217,7 +268,7 @@
               size="sm"
               variant={canStream(i) ? "secondary" : "default"}
               disabled={fetching}
-              onclick={canStream(i) ? () => saveLink(i) : undefined}
+              onclick={canStream(i) ? () => runLink(i, "save", false) : undefined}
             >
               Play &amp; save
             </Button>
@@ -300,5 +351,8 @@
   link={running?.link ?? ""}
   job={running?.job ?? null}
   cancelling={running?.cancelling ?? false}
+  offer={running?.offer ?? null}
+  action={running?.action}
   oncancel={cancelRunning}
+  onconfirm={() => running?.decide?.(true)}
 />

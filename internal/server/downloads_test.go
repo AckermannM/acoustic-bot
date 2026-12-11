@@ -24,9 +24,10 @@ import (
 // links went off before it started, "https://x/stopped" saves one Track
 // and stops before two more as if it went off meanwhile,
 // "https://x/nothing" saves none as its one item tried failed before it
-// went off, and any other
-// link becomes a Track named after it. Saving a Stream makes a Track from it; a refresh adds
-// one Track named "fresh".
+// went off, "https://x/list" is the playlist "The List" of two items,
+// offered before it is saved, and any other link becomes a Track named
+// after it. Saving a Stream makes a Track from it; a refresh adds one
+// Track named "fresh".
 type saver struct {
 	db *store.Store
 	mu sync.Mutex
@@ -48,24 +49,47 @@ func (s *saver) got() []string {
 	return append([]string(nil), s.asked...)
 }
 
-func (s *saver) Download(ctx context.Context, link string, user int64, _ access.Set) (downloads.Result, error) {
+func (s *saver) Look(ctx context.Context, link string, user int64, _ access.Set) (downloads.Result, *downloads.Listing, error) {
 	s.ask(fmt.Sprintf("download %s for %d", link, user))
 	switch link {
 	case "https://x/none":
-		return downloads.Result{}, egress.ErrNoEgress
+		return downloads.Result{}, nil, egress.ErrNoEgress
 	case "https://x/off":
-		return downloads.Result{}, downloads.ErrOff
+		return downloads.Result{}, nil, downloads.ErrOff
 	case "https://x/nothing":
-		return downloads.Result{Failed: 1, Stopped: 2}, nil
+		return downloads.Result{Failed: 1, Stopped: 2}, nil, nil
+	case "https://x/list":
+		return downloads.Result{}, &downloads.Listing{Name: "The List", Items: 2, Count: 2}, nil
 	}
 	t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: strings.TrimPrefix(link, "https://x/"), SourceURL: link}, user, time.Now())
 	if err != nil {
-		return downloads.Result{}, err
+		return downloads.Result{}, nil, err
 	}
 	res := downloads.Result{Tracks: []store.Track{t}, Added: 1}
 	if link == "https://x/stopped" {
 		res.Stopped = 2
 	}
+	return res, nil, nil
+}
+
+func (s *saver) SavePlaylist(ctx context.Context, l *downloads.Listing, user int64) (downloads.Result, error) {
+	s.ask(fmt.Sprintf("save playlist %s for %d", l.Name, user))
+	var res downloads.Result
+	var ids []int64
+	for i := range l.Count {
+		link := fmt.Sprintf("https://x/list/%d", i)
+		t, err := s.db.CreateTrack(ctx, saverBlob, 0, store.TrackMeta{Title: fmt.Sprintf("Item %d", i), SourceURL: link}, user, time.Now())
+		if err != nil {
+			return downloads.Result{}, err
+		}
+		res.Tracks = append(res.Tracks, t)
+		ids = append(ids, t.ID)
+	}
+	p, err := s.db.CreateLinkPlaylist(ctx, l.Name, "https://x/list", ids, user, time.Now())
+	if err != nil {
+		return downloads.Result{}, err
+	}
+	res.Playlist, res.Added = &p, len(ids)
 	return res, nil
 }
 

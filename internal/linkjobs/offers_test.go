@@ -1,0 +1,249 @@
+package linkjobs_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/downloads"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
+	"github.com/AckermannM/acoustic-bot/internal/store"
+)
+
+// saver is a fake Downloader: the list link is the playlist "Road trip"
+// of 87 items, of which 50 would be saved; anything else is one Track.
+type saver struct {
+	mu    sync.Mutex
+	reads int
+	saved []string
+}
+
+func (s *saver) Look(ctx context.Context, link string, _ int64, _ access.Set) (downloads.Result, *downloads.Listing, error) {
+	s.mu.Lock()
+	s.reads++
+	s.mu.Unlock()
+	progress.Tell(ctx, progress.Report{Phase: progress.Reading})
+	if link == list {
+		return downloads.Result{}, &downloads.Listing{Name: "Road trip", Items: 87, Count: 50}, nil
+	}
+	return downloads.Result{Tracks: []store.Track{{ID: 1, Title: link}}, Added: 1}, nil, nil
+}
+
+func (s *saver) SavePlaylist(_ context.Context, l *downloads.Listing, _ int64) (downloads.Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saved = append(s.saved, l.Name)
+	return downloads.Result{Tracks: []store.Track{{ID: 2, Title: "Song"}}, Added: 1}, nil
+}
+
+func (s *saver) counts() (reads int, saved []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads, slices.Clone(s.saved)
+}
+
+func TestAPlaylistLinkIsOfferedAndNothingIsFetched(t *testing.T) {
+	f := newFixture(t)
+	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists)
+	out, err := job.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.Offer; o == nil || o.Playlist != "Road trip" || o.Items != 3 || o.Count != 3 {
+		t.Errorf("offer = %+v, want Road trip, 3 items, 3 to queue", o)
+	}
+	if len(out.Tracks) != 0 {
+		t.Errorf("Tracks = %+v, want none before it is confirmed", out.Tracks)
+	}
+	if s := job.State(); s.Phase != progress.Offered || s.Playlist != "Road trip" || s.Items != 3 || s.Count != 3 {
+		t.Errorf("state = %+v, want it offered with the playlist", s)
+	}
+	if f.router.stillOpen() != 0 {
+		t.Errorf("%d Routes open, want the offered job to hold none", f.router.stillOpen())
+	}
+	select {
+	case <-job.Done():
+		t.Error("the offered job has ended, want it waiting for a confirmation")
+	default:
+	}
+}
+
+func TestASingleItemCarriesOnWithoutAnOffer(t *testing.T) {
+	f := newFixture(t)
+	out, err := f.jobs.Stream(t.Context(), song, 3, linkjobs.OfferPlaylists).Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Offer != nil || len(out.Tracks) != 1 || out.Tracks[0].Title != "Song" {
+		t.Errorf("outcome = %+v, want the Stream of Song and no offer", out)
+	}
+}
+
+func TestConfirmingAnOfferWithinFiveMinutesCarriesOnFromTheHeldListing(t *testing.T) {
+	f := newFixture(t)
+	f.tube.hang = nil
+	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists)
+	if _, err := job.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(4 * time.Minute)
+	confirmed, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed != job {
+		t.Error("Confirm gave another job")
+	}
+	out, err := job.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Offer != nil || len(out.Tracks) != 3 || out.Tracks[0].Title != "Song" {
+		t.Errorf("outcome = %+v, want the playlist's 3 Streams", out)
+	}
+	if n := f.tube.read(); n != 1 {
+		t.Errorf("the link was read %d times, want once", n)
+	}
+	got := phases(t, job)
+	want := []progress.Phase{progress.Starting, progress.Reading, progress.Reading, progress.Offered, progress.Fetching, progress.Done}
+	if !slices.Equal(got, want) {
+		t.Errorf("phases = %q, want %q", got, want)
+	}
+}
+
+func TestConfirmingAnOfferAfterFiveMinutesReadsTheLinkAgain(t *testing.T) {
+	f := newFixture(t)
+	f.tube.hang = nil
+	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists)
+	if _, err := job.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(6 * time.Minute)
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream); err != nil {
+		t.Fatal(err)
+	}
+	out, err := job.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Offer != nil || len(out.Tracks) != 3 {
+		t.Errorf("outcome = %+v, want the playlist's 3 Streams without another offer", out)
+	}
+	if n := f.tube.read(); n != 2 {
+		t.Errorf("the link was read %d times, want twice", n)
+	}
+}
+
+func TestOnlyWhoeverStartedAJobMayConfirmIt(t *testing.T) {
+	f := newFixture(t)
+	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists)
+	if _, err := job.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 4, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNotYourOffer) {
+		t.Errorf("another User confirms: %v, want ErrNotYourOffer", err)
+	}
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Save); !errors.Is(err, linkjobs.ErrNoJob) {
+		t.Errorf("confirm it as a save: %v, want ErrNoJob", err)
+	}
+	if _, err := f.jobs.Confirm(t.Context(), 999, 3, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNoJob) {
+		t.Errorf("confirm no job: %v, want ErrNoJob", err)
+	}
+	if s := job.State(); s.Phase != progress.Offered {
+		t.Errorf("phase = %s, want it still offered", s.Phase)
+	}
+}
+
+func TestARunningJobIsNotConfirmed(t *testing.T) {
+	f := newFixture(t)
+	job := f.jobs.Stream(t.Context(), slow, 3, linkjobs.OfferPlaylists)
+	<-f.tube.started
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNotOffered) {
+		t.Errorf("confirm a running job: %v, want ErrNotOffered", err)
+	}
+	job.Cancel()
+}
+
+func TestCancellingAnOfferEndsItAndQueuesNothing(t *testing.T) {
+	f := newFixture(t)
+	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists)
+	if _, err := job.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.jobs.Cancel(job.ID(), 4, false); !errors.Is(err, linkjobs.ErrNotYours) {
+		t.Errorf("another User cancels: %v, want ErrNotYours", err)
+	}
+	if err := f.jobs.Cancel(job.ID(), 3, false); err != nil {
+		t.Fatal(err)
+	}
+	got := phases(t, job)
+	if got[len(got)-1] != progress.Cancelled {
+		t.Errorf("phases = %q, want it cancelled", got)
+	}
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNoJob) {
+		t.Errorf("confirm the cancelled offer: %v, want ErrNoJob", err)
+	}
+	if f.router.stillOpen() != 0 {
+		t.Errorf("%d Routes open, want none", f.router.stillOpen())
+	}
+}
+
+func TestAnOfferNobodyAnswersIsForgottenAfterAnHour(t *testing.T) {
+	f := newFixture(t)
+	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists)
+	if _, err := job.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(61 * time.Minute)
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream); !errors.Is(err, linkjobs.ErrNoJob) {
+		t.Errorf("confirm after an hour: %v, want ErrNoJob", err)
+	}
+	if got := phases(t, job); got[len(got)-1] != progress.Cancelled {
+		t.Errorf("phases = %q, want it cancelled", got)
+	}
+}
+
+func TestAPlaylistSaveIsOfferedWithHowManyWillBeSaved(t *testing.T) {
+	f := newFixture(t)
+	s := &saver{}
+	f.jobs = linkjobs.New(linkjobs.Options{Saves: s, Now: f.clock.Now})
+	job := f.jobs.Save(t.Context(), list, 3, access.Set{}, linkjobs.OfferPlaylists)
+	out, err := job.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.Offer; o == nil || o.Playlist != "Road trip" || o.Items != 87 || o.Count != 50 {
+		t.Errorf("offer = %+v, want Road trip, 87 items, 50 to save", o)
+	}
+	if _, saved := s.counts(); len(saved) != 0 {
+		t.Errorf("saved %q before the offer was confirmed", saved)
+	}
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Save); err != nil {
+		t.Fatal(err)
+	}
+	out, err = job.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads, saved := s.counts(); reads != 1 || !slices.Equal(saved, []string{"Road trip"}) || len(out.Saved.Tracks) != 1 {
+		t.Errorf("read %d times, saved %q, outcome %+v; want one read and the playlist saved", reads, saved, out)
+	}
+}
+
+func TestTakingPlaylistsSavesAPlaylistWithoutAnOffer(t *testing.T) {
+	f := newFixture(t)
+	s := &saver{}
+	f.jobs = linkjobs.New(linkjobs.Options{Saves: s, Now: f.clock.Now})
+	out, err := f.jobs.Save(t.Context(), list, 3, access.Set{}, linkjobs.TakePlaylists).Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Offer != nil || len(out.Saved.Tracks) != 1 {
+		t.Errorf("outcome = %+v, want the playlist saved at once", out)
+	}
+}

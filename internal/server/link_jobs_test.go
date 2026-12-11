@@ -17,6 +17,9 @@ type linkJobBody struct {
 	Phase string `json:"phase"`
 	Item  string `json:"item"`
 	Error string `json:"error"`
+	// Playlist and Count are what an offered job offers.
+	Playlist string `json:"playlist"`
+	Count    int    `json:"count"`
 }
 
 // jobEvent is an event on /api/v1/events as the Queue page reads it.

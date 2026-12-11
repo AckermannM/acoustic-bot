@@ -334,6 +334,33 @@ func TestOnlyWebLinksAreDownloaded(t *testing.T) {
 	}
 }
 
+func TestLookingAtAPlaylistLinkSavesNothingUntilItIsSaved(t *testing.T) {
+	f := newFixture(t)
+	if err := f.db.SetLinkPlaylistMax(t.Context(), 3); err != nil {
+		t.Fatal(err)
+	}
+	res, l, err := f.d.Look(t.Context(), mix, f.user.ID, curator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l == nil || l.Name != "The Mix" || l.Items != 5 || l.Count != 3 || len(res.Tracks) != 0 {
+		t.Fatalf("Look = %+v, %+v; want The Mix's listing, 5 items, 3 to save, and nothing saved", res, l)
+	}
+	if d := f.tube.downloads(); len(d) != 0 {
+		t.Errorf("downloaded %q before it was saved", d)
+	}
+	if n := f.router.stillOpen(); n != 0 {
+		t.Errorf("%d Routes held by the listing", n)
+	}
+	res, err = f.d.SavePlaylist(t.Context(), l, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Playlist == nil || res.Playlist.Length != 3 || res.Playlist.SourceURL != mix {
+		t.Errorf("result = %+v, want the Playlist of 3 from the link", res)
+	}
+}
+
 func TestAPlaylistLinkDownloadsItsItemsUpToTheCapIntoALibraryPlaylist(t *testing.T) {
 	f := newFixture(t)
 	if err := f.db.SetLinkPlaylistMax(t.Context(), 3); err != nil {

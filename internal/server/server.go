@@ -363,8 +363,12 @@ func (a *api) routes() []route {
 		// Playing a link starts playback, which needs control; going
 		// through an Egress needs Stream from links.
 		{"POST /api/v1/instances/{id}/streams", onInstanceAll(access.StreamFromLinks, access.PlaybackControl).when(feature.Streaming), a.streamLink},
+		// Confirming a playlist a link request offered plays it the same
+		// way; only whoever started the job may, which the handler checks.
+		{"POST /api/v1/instances/{id}/streams/{job}/confirm", onInstanceAll(access.StreamFromLinks, access.PlaybackControl).when(feature.Streaming), a.confirmStream},
 		// Play & save starts playback too.
 		{"POST /api/v1/instances/{id}/downloads", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.downloadLink},
+		{"POST /api/v1/instances/{id}/downloads/{job}/confirm", onInstanceAll(access.DownloadToLibrary, access.PlaybackControl).when(feature.Downloads), a.confirmSave},
 		// Cancelling needs nothing more than having started the job, or
 		// being an Owner, which the handler checks.
 		{"POST /api/v1/link-jobs/{id}/cancel", signedIn, a.cancelLinkJob},
