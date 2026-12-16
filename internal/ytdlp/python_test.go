@@ -189,17 +189,17 @@ func TestPythonTellsWhatAYtDlpSolvesChallengesWith(t *testing.T) {
 		name, libraries, runtimes string
 		want                      ytdlp.Solver
 	}{
-		{"both", "sqlite3-3.54.1, yt_dlp_ejs-0.9.0", "deno-2.7.4", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.9.0", Wants: "0.9.0"}},
-		{"no scripts", "sqlite3-3.54.1", "deno-2.7.4", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Wants: "0.9.0"}},
-		{"other scripts", "yt_dlp_ejs-0.8.0", "deno-2.7.4, node-24.1.0", ytdlp.Solver{Runtimes: []string{"deno-2.7.4", "node-24.1.0"}, Scripts: "0.8.0", Wants: "0.9.0"}},
-		{"none", "none", "none", ytdlp.Solver{Wants: "0.9.0"}},
-		{"disabled", "yt_dlp_ejs-0.9.0", "none (disabled)", ytdlp.Solver{Scripts: "0.9.0", Wants: "0.9.0"}},
-		{"unusable", "yt_dlp_ejs-0.9.0", "deno-1.40.0 (unsupported), node (unknown)", ytdlp.Solver{Scripts: "0.9.0", Wants: "0.9.0"}},
+		{"both", "sqlite3-3.54.1, yt_dlp_ejs-0.9.0", "deno-2.7.4", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.9.0", Pinned: "0.9.0"}},
+		{"no scripts", "sqlite3-3.54.1", "deno-2.7.4", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Pinned: "0.9.0"}},
+		{"other scripts", "yt_dlp_ejs-0.8.0", "deno-2.7.4, node-24.1.0", ytdlp.Solver{Runtimes: []string{"deno-2.7.4", "node-24.1.0"}, Scripts: "0.8.0", Pinned: "0.9.0"}},
+		{"none", "none", "none", ytdlp.Solver{Pinned: "0.9.0"}},
+		{"disabled", "yt_dlp_ejs-0.9.0", "none (disabled)", ytdlp.Solver{Scripts: "0.9.0", Pinned: "0.9.0"}},
+		{"unusable", "yt_dlp_ejs-0.9.0", "deno-1.40.0 (unsupported), node (unknown)", ytdlp.Solver{Scripts: "0.9.0", Pinned: "0.9.0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bin := fakeVenv(t, ytdlpRequires, debugHeader(tc.libraries, tc.runtimes))
 			got, err := ytdlp.Python{}.Solver(t.Context(), bin)
-			if err != nil || !slices.Equal(got.Runtimes, tc.want.Runtimes) || got.Scripts != tc.want.Scripts || got.Wants != tc.want.Wants {
+			if err != nil || !slices.Equal(got.Runtimes, tc.want.Runtimes) || got.Scripts != tc.want.Scripts || got.Pinned != tc.want.Pinned {
 				t.Errorf("solver = %+v, %v; want %+v", got, err, tc.want)
 			}
 		})
@@ -215,7 +215,7 @@ func TestPythonFindsTheVenvOfAYtDlpOnThePath(t *testing.T) {
 	}
 	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
 	got, err := ytdlp.Python{}.Solver(t.Context(), "yt-dlp")
-	if err != nil || got.Wants != "0.9.0" || got.Scripts != "0.9.0" {
+	if err != nil || got.Pinned != "0.9.0" || got.Scripts != "0.9.0" {
 		t.Errorf("solver = %+v, %v; want the pin from its venv", got, err)
 	}
 }

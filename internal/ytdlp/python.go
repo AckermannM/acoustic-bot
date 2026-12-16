@@ -44,16 +44,25 @@ func (p Python) Install(ctx context.Context, venv string, ch Channel) error {
 	if _, err := run(ctx, pip, append(args, "yt-dlp")...); err != nil {
 		return err
 	}
-	requires, _, err := output(ctx, filepath.Join(venv, "bin", "python"), "-c", printRequires)
+	ejs, err := pinnedScripts(ctx, filepath.Join(venv, "bin"))
 	if err != nil {
 		return fmt.Errorf("read yt-dlp's requirements: %w", err)
 	}
-	ejs := solverPin(requires)
 	if ejs == "" {
 		return errors.New("the new yt-dlp pins no version of its challenge solver scripts (yt-dlp-ejs)")
 	}
 	_, err = run(ctx, pip, append(install, "yt-dlp-ejs=="+ejs)...)
 	return err
+}
+
+// pinnedScripts returns the version of the challenge solver scripts that
+// the yt-dlp in the venv whose programs are in binDir pins, "" if none.
+func pinnedScripts(ctx context.Context, binDir string) (string, error) {
+	requires, _, err := output(ctx, filepath.Join(binDir, "python"), "-c", printRequires)
+	if err != nil {
+		return "", err
+	}
+	return solverPin(requires), nil
 }
 
 // printRequires prints the requirements in yt-dlp's package metadata, one
@@ -113,40 +122,45 @@ func (Python) Solver(ctx context.Context, bin string) (Solver, error) {
 	if ctx.Err() != nil {
 		return Solver{}, fmt.Errorf("%s took too long", filepath.Base(bin))
 	}
+	libraries, ok := debugList(errOut.String(), "Optional libraries")
+	runtimes, ok2 := debugList(errOut.String(), "JS runtimes")
+	if !ok || !ok2 {
+		return Solver{}, fmt.Errorf("yt-dlp -v didn't say what it found: %s", lastLine(errOut.String()))
+	}
 	var s Solver
-	var libraries, runtimes bool
-	for line := range strings.Lines(errOut.String()) {
-		if list, ok := strings.CutPrefix(strings.TrimSpace(line), "[debug] Optional libraries: "); ok {
-			libraries = true
-			for lib := range strings.SplitSeq(list, ", ") {
-				if v, ok := strings.CutPrefix(lib, "yt_dlp_ejs-"); ok {
-					s.Scripts = v
-				}
-			}
-		}
-		if list, ok := strings.CutPrefix(strings.TrimSpace(line), "[debug] JS runtimes: "); ok {
-			runtimes = true
-			for rt := range strings.SplitSeq(list, ", ") {
-				// "none", "none (disabled)", "deno-1.40.0 (unsupported)"
-				// and "node (unknown)" are no runtime it can use.
-				if rt != "none" && !strings.Contains(rt, " ") {
-					s.Runtimes = append(s.Runtimes, rt)
-				}
-			}
+	for _, lib := range libraries {
+		if v, ok := strings.CutPrefix(lib, "yt_dlp_ejs-"); ok {
+			s.Scripts = v
 		}
 	}
-	if !libraries || !runtimes {
-		return Solver{}, fmt.Errorf("yt-dlp -v didn't say what it found: %s", lastLine(errOut.String()))
+	for _, rt := range runtimes {
+		// "none", "none (disabled)", "deno-1.40.0 (unsupported)" and
+		// "node (unknown)" are no runtime it can use.
+		if rt != "none" && !strings.Contains(rt, " ") {
+			s.Runtimes = append(s.Runtimes, rt)
+		}
 	}
 	if path, err := exec.LookPath(bin); err == nil {
 		if real, err := filepath.EvalSymlinks(path); err == nil {
 			// A yt-dlp outside a venv has no pin to read.
-			if requires, _, err := output(ctx, filepath.Join(filepath.Dir(real), "python"), "-c", printRequires); err == nil {
-				s.Wants = solverPin(requires)
+			if pin, err := pinnedScripts(ctx, filepath.Dir(real)); err == nil {
+				s.Pinned = pin
 			}
 		}
 	}
 	return s, nil
+}
+
+// debugList returns the items of the list labelled label in the debug
+// header yt-dlp -v printed, such as "[debug] JS runtimes: deno-2.7.4",
+// and whether it printed one.
+func debugList(header, label string) ([]string, bool) {
+	for line := range strings.Lines(header) {
+		if list, ok := strings.CutPrefix(strings.TrimSpace(line), "[debug] "+label+": "); ok {
+			return strings.Split(list, ", "), true
+		}
+	}
+	return nil, false
 }
 
 // run runs name and returns the last line it printed, or, if it fails,

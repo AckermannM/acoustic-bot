@@ -70,19 +70,22 @@ func (a *api) cantSolveChallenges(ctx context.Context) ([]problem, error) {
 	if a.o.YtDlp == nil {
 		return nil, nil
 	}
-	missing := a.o.YtDlp.SolverMissing()
-	if missing == "" {
+	lacks := a.o.YtDlp.SolverLacks()
+	if len(lacks) == 0 {
 		return nil, nil
 	}
-	for _, id := range []feature.ID{feature.Streaming, feature.Downloads} {
-		on, err := a.features.On(ctx, id)
+	for _, sw := range feature.All() {
+		if serving[sw.ID].setup != ytdlpRuns {
+			continue
+		}
+		on, err := a.features.On(ctx, sw.ID)
 		if err != nil {
 			return nil, err
 		}
 		if on {
 			return []problem{{
 				Kind:    "ytdlp-cannot-solve-challenges",
-				Message: "yt-dlp can't solve YouTube's JS challenges, as " + missing + ", so some YouTube links fail with HTTP 403.",
+				Message: "yt-dlp can't solve YouTube's JS challenges, as " + lacks.String() + ", so some YouTube links fail with HTTP 403.",
 				Card:    cardYtDlp,
 			}}, nil
 		}

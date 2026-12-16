@@ -169,7 +169,9 @@ func (brokenYtDlp) Configure(context.Context, ytdlp.Settings) error { return nil
 
 func (brokenYtDlp) AfterUpdate(func(context.Context)) {}
 
-func (brokenYtDlp) SolverMissing() string { return "" }
+func (brokenYtDlp) Runs() bool { return false }
+
+func (brokenYtDlp) SolverLacks() ytdlp.Lacks { return nil }
 
 func TestDownloadingForcedOnWhileYtDlpDoesntRunIsAHostProblem(t *testing.T) {
 	const warning = `"Downloading links is forced on by ACOUSTIC_BOT_DOWNLOADS_ENABLED, but yt-dlp doesn't run." problem=downloads-forced-on`
@@ -218,7 +220,7 @@ func TestAYtDlpUpdateEndsTheProblemSoItIsWarnedOfAgainIfItReturns(t *testing.T) 
 	var broken atomic.Bool
 	broken.Store(true)
 	var updater *ytdlp.Updater
-	h, log := newLoggedHost(t, func(o *server.Options) {
+	_, log := newLoggedHost(t, func(o *server.Options) {
 		o.Features[feature.Streaming] = feature.ForcedOn
 		updater = ytdlp.NewUpdater(ytdlp.Options{
 			Dir:   filepath.Join(t.TempDir(), "yt-dlp"),
@@ -226,6 +228,7 @@ func TestAYtDlpUpdateEndsTheProblemSoItIsWarnedOfAgainIfItReturns(t *testing.T) 
 			Store: o.Store.(ytdlp.Store),
 			Log:   slog.New(slog.DiscardHandler),
 		})
+		updater.CheckInUse(t.Context())
 		o.YtDlp = updater
 	})
 	if got := log.warnings(); len(got) != 1 || got[0] != warning {
@@ -235,10 +238,10 @@ func TestAYtDlpUpdateEndsTheProblemSoItIsWarnedOfAgainIfItReturns(t *testing.T) 
 	if r := updater.Update(t.Context()); r.Outcome != ytdlp.Updated {
 		t.Fatalf("update = %+v, want updated", r)
 	}
-	// yt-dlp stops running again; the next look at the Host's settings
-	// finds the problem anew.
+	// yt-dlp stops running again; the next update finds the problem
+	// anew.
 	broken.Store(true)
-	h.owner.setFeature("password-reset", false)
+	updater.Update(t.Context())
 	if got := log.warnings(); len(got) != 2 || got[1] != warning {
 		t.Errorf("after the update ended it and it returned, warned %q, want it twice", got)
 	}
@@ -283,7 +286,7 @@ func newHostWithoutDeno(t *testing.T, edit func(*server.Options)) (*host, *serve
 			Store: o.Store.(ytdlp.Store),
 			Log:   slog.New(slog.DiscardHandler),
 		})
-		updater.CheckSolver(t.Context())
+		updater.CheckInUse(t.Context())
 		o.YtDlp = updater
 		edit(o)
 	})
@@ -346,11 +349,24 @@ func TestTheChallengeProblemCountsOnlyWhileAYtDlpFeatureIsOn(t *testing.T) {
 }
 
 func TestTheHealthCardDoesntRunYtDlp(t *testing.T) {
-	h, _, _, runs := newHostWithoutDeno(t, func(*server.Options) {})
-	before := runs.Load()
-	h.owner.problems()
-	h.owner.problems()
-	if got := runs.Load() - before; got != 0 {
-		t.Errorf("yt-dlp ran %d times for the Health card, want none", got)
+	for _, tc := range []struct {
+		name string
+		edit func(*server.Options)
+	}{
+		{"switched on", func(*server.Options) {}},
+		{"forced on", func(o *server.Options) {
+			o.Features[feature.Streaming] = feature.ForcedOn
+			o.Features[feature.Downloads] = feature.ForcedOn
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, _, runs := newHostWithoutDeno(t, tc.edit)
+			before := runs.Load()
+			h.owner.problems()
+			h.owner.problems()
+			if got := runs.Load() - before; got != 0 {
+				t.Errorf("yt-dlp ran %d times for the Health card, want none", got)
+			}
+		})
 	}
 }

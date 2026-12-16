@@ -37,22 +37,29 @@ type pypi struct {
 	solvers map[string]ytdlp.Solver
 	down    bool
 	checked []check
+	// installed is what the yt-dlp of each install has to solve
+	// challenges with, if not fineSolver.
+	installed *ytdlp.Solver
+	// unreadable are the programs whose yt-dlp -v says nothing of what
+	// they solve challenges with.
+	unreadable map[string]bool
 	// lookedAt counts the solver checks.
 	lookedAt int
 }
 
 // fineSolver is what yt-dlp 2026.12.6 has in the image.
-var fineSolver = ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.9.0", Wants: "0.9.0"}
+var fineSolver = ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.9.0", Pinned: "0.9.0"}
 
 type check struct{ version, proxy string }
 
 func newPyPI(image string) *pypi {
 	return &pypi{
-		image:   image,
-		latest:  map[ytdlp.Channel]string{ytdlp.Stable: image, ytdlp.Nightly: image},
-		broken:  map[string]string{},
-		warns:   map[string][]string{},
-		solvers: map[string]ytdlp.Solver{},
+		image:      image,
+		latest:     map[ytdlp.Channel]string{ytdlp.Stable: image, ytdlp.Nightly: image},
+		broken:     map[string]string{},
+		warns:      map[string][]string{},
+		solvers:    map[string]ytdlp.Solver{},
+		unreadable: map[string]bool{},
 	}
 }
 
@@ -102,8 +109,14 @@ func (p *pypi) Solver(_ context.Context, bin string) (ytdlp.Solver, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lookedAt++
+	if p.unreadable[program(bin)] {
+		return ytdlp.Solver{}, errors.New("yt-dlp -v didn't say what it found")
+	}
 	if s, ok := p.solvers[program(bin)]; ok {
 		return s, nil
+	}
+	if p.installed != nil && bin != "yt-dlp" {
+		return *p.installed, nil
 	}
 	return fineSolver, nil
 }
@@ -122,6 +135,14 @@ func (h *host) withoutSolver(s ytdlp.Solver) {
 	h.pypi.mu.Lock()
 	defer h.pypi.mu.Unlock()
 	h.pypi.solvers[program(h.updater.Bin())] = s
+}
+
+// solverChecks is how many times a yt-dlp was asked what it solves
+// challenges with.
+func (p *pypi) solverChecks() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lookedAt
 }
 
 func (p *pypi) setDown(down bool) {
@@ -429,7 +450,7 @@ func TestAnUpdateThatCantSolveYouTubesChallengesIsRolledBack(t *testing.T) {
 		warnings []string
 		cause    string
 	}{
-		{"no JS runtime", []string{noJSRuntime}, "found no JavaScript runtime"},
+		{"no JS runtime", []string{noJSRuntime}, "has no JS runtime"},
 		{"no solver scripts", []string{solverSkipped, nFailed}, "has no challenge solver scripts"},
 		{"signature", []string{signatureFailed}, "couldn't solve YouTube's signature challenge"},
 		{"n", []string{nFailed}, "couldn't solve YouTube's n challenge"},
@@ -537,7 +558,7 @@ func TestAnUpdateReinstallsTheLatestYtDlpWhenTheOneInUseCantSolveChallenges(t *t
 				h.pypi.release(ytdlp.Stable, latest)
 				h.update()
 			}
-			h.withoutSolver(ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Wants: "0.9.0"})
+			h.withoutSolver(ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Pinned: "0.9.0"})
 
 			r := h.update()
 			if r.Outcome != ytdlp.Updated || r.From != latest || r.To != latest {
@@ -549,7 +570,7 @@ func TestAnUpdateReinstallsTheLatestYtDlpWhenTheOneInUseCantSolveChallenges(t *t
 			if got := h.pypi.checks(); len(got) == 0 || got[len(got)-1].version != latest {
 				t.Errorf("checks = %+v, want the reinstalled %s checked", got, latest)
 			}
-			if got := h.updater.SolverMissing(); got != "" {
+			if got := h.updater.SolverLacks().String(); got != "" {
 				t.Errorf("solver missing after the reinstall = %q, want nothing", got)
 			}
 		})
@@ -560,12 +581,12 @@ func TestAReinstallThatFailsTheCheckIsRolledBack(t *testing.T) {
 	h := newHost(t)
 	h.pypi.release(ytdlp.Stable, "2026.12.12")
 	h.update()
-	h.withoutSolver(ytdlp.Solver{Wants: "0.9.0"})
+	h.withoutSolver(ytdlp.Solver{Pinned: "0.9.0"})
 	inUse := program(h.updater.Bin())
 	h.pypi.warns["2026.12.12"] = []string{noJSRuntime}
 
 	r := h.update()
-	if r.Outcome != ytdlp.RolledBack || !strings.Contains(r.Message, "found no JavaScript runtime") {
+	if r.Outcome != ytdlp.RolledBack || !strings.Contains(r.Message, "has no JS runtime") {
 		t.Errorf("result = %+v, want rolled back, saying why", r)
 	}
 	if got := program(h.updater.Bin()); got != inUse {
@@ -588,6 +609,76 @@ func TestAnUpdateWithNothingNewerKeepsAYtDlpThatSolvesChallenges(t *testing.T) {
 	}
 }
 
+func TestAnUpdateWithNothingNewerKeepsAYtDlpThatDoesntSayWhatItSolvesWith(t *testing.T) {
+	h := newHost(t)
+	h.pypi.mu.Lock()
+	h.pypi.unreadable["yt-dlp"] = true
+	h.pypi.mu.Unlock()
+
+	r := h.update()
+	if r.Outcome != ytdlp.UpToDate || r.From != "2026.12.6" {
+		t.Errorf("result = %+v, want up to date at 2026.12.6", r)
+	}
+	if got := h.pypi.checks(); len(got) != 0 {
+		t.Errorf("checks = %+v, want none", got)
+	}
+}
+
+func TestAReinstallThatStillCantSolveChallengesIsRolledBack(t *testing.T) {
+	h := newHost(t)
+	h.withoutSolver(ytdlp.Solver{Scripts: "0.9.0", Pinned: "0.9.0"})
+	h.pypi.mu.Lock()
+	h.pypi.installed = &ytdlp.Solver{Scripts: "0.9.0", Pinned: "0.9.0"}
+	h.pypi.mu.Unlock()
+
+	r := h.update()
+	if r.Outcome != ytdlp.RolledBack || !strings.Contains(r.Message, "it has no JS runtime") {
+		t.Errorf("result = %+v, want rolled back, saying it has no JS runtime", r)
+	}
+	if got := h.updater.Bin(); got != "yt-dlp" {
+		t.Errorf("bin = %q, want still the image's yt-dlp", got)
+	}
+}
+
+func TestAnUpdateThatCantSolveChallengesWithoutWarningIsRolledBack(t *testing.T) {
+	h := newHost(t)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.pypi.mu.Lock()
+	h.pypi.installed = &ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.8.0", Pinned: "0.9.0"}
+	h.pypi.mu.Unlock()
+
+	r := h.update()
+	if r.Outcome != ytdlp.RolledBack || !strings.Contains(r.Message, "matching its version (yt-dlp-ejs 0.9.0)") {
+		t.Errorf("result = %+v, want rolled back, saying which scripts it lacks", r)
+	}
+	if got := h.inUse(); got != "2026.12.6" {
+		t.Errorf("in use = %q, want still 2026.12.6", got)
+	}
+}
+
+func TestAnUpdateAsksEachYtDlpWhatItSolvesWithOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		release string
+		want    ytdlp.Outcome
+	}{
+		{"up to date", "2026.12.6", ytdlp.UpToDate},
+		{"updated", "2026.12.7", ytdlp.Updated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHost(t)
+			h.pypi.release(ytdlp.Stable, tc.release)
+			before := h.pypi.solverChecks()
+			if r := h.update(); r.Outcome != tc.want {
+				t.Fatalf("result = %+v, want %s", r, tc.want)
+			}
+			if got := h.pypi.solverChecks() - before; got != 1 {
+				t.Errorf("asked %d times what it solves with, want once", got)
+			}
+		})
+	}
+}
+
 func TestTheUpdaterTellsWhatTheYtDlpInUseLacksToSolveChallenges(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -595,20 +686,20 @@ func TestTheUpdaterTellsWhatTheYtDlpInUseLacksToSolveChallenges(t *testing.T) {
 		want   string
 	}{
 		{"fine", fineSolver, ""},
-		{"no runtime", ytdlp.Solver{Scripts: "0.9.0", Wants: "0.9.0"}, "it has no JS runtime"},
-		{"no scripts", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Wants: "0.9.0"}, "it has no challenge solver scripts matching its version (yt-dlp-ejs 0.9.0)"},
-		{"other scripts", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.8.0", Wants: "0.9.0"}, "it has no challenge solver scripts matching its version (yt-dlp-ejs 0.9.0)"},
-		{"neither", ytdlp.Solver{Wants: "0.9.0"}, "it has no JS runtime, and it has no challenge solver scripts matching its version (yt-dlp-ejs 0.9.0)"},
+		{"no runtime", ytdlp.Solver{Scripts: "0.9.0", Pinned: "0.9.0"}, "it has no JS runtime"},
+		{"no scripts", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Pinned: "0.9.0"}, "it has no challenge solver scripts matching its version (yt-dlp-ejs 0.9.0)"},
+		{"other scripts", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.8.0", Pinned: "0.9.0"}, "it has no challenge solver scripts matching its version (yt-dlp-ejs 0.9.0)"},
+		{"neither", ytdlp.Solver{Pinned: "0.9.0"}, "it has no JS runtime, and it has no challenge solver scripts matching its version (yt-dlp-ejs 0.9.0)"},
 		{"no pin known", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}}, "it has no challenge solver scripts"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHost(t)
 			h.withoutSolver(tc.solver)
-			if got := h.updater.SolverMissing(); got != "" {
+			if got := h.updater.SolverLacks().String(); got != "" {
 				t.Errorf("before any check = %q, want nothing", got)
 			}
-			h.updater.CheckSolver(t.Context())
-			if got := h.updater.SolverMissing(); got != tc.want {
+			h.updater.CheckInUse(t.Context())
+			if got := h.updater.SolverLacks().String(); got != tc.want {
 				t.Errorf("solver missing = %q, want %q", got, tc.want)
 			}
 		})
@@ -618,21 +709,21 @@ func TestTheUpdaterTellsWhatTheYtDlpInUseLacksToSolveChallenges(t *testing.T) {
 func TestEachUpdateChecksTheSolverOfTheYtDlpInUse(t *testing.T) {
 	h := newHost(t)
 	h.pypi.release(ytdlp.Stable, "2026.12.7")
-	h.withoutSolver(ytdlp.Solver{Wants: "0.9.0"})
-	h.updater.CheckSolver(t.Context())
-	if got := h.updater.SolverMissing(); got == "" {
+	h.withoutSolver(ytdlp.Solver{Pinned: "0.9.0"})
+	h.updater.CheckInUse(t.Context())
+	if got := h.updater.SolverLacks().String(); got == "" {
 		t.Fatal("solver missing = \"\", want the image's lacks")
 	}
 	if r := h.update(); r.Outcome != ytdlp.Updated {
 		t.Fatalf("result = %+v, want updated", r)
 	}
-	if got := h.updater.SolverMissing(); got != "" {
+	if got := h.updater.SolverLacks().String(); got != "" {
 		t.Errorf("after the update: solver missing = %q, want nothing", got)
 	}
-	h.withoutSolver(ytdlp.Solver{Scripts: "0.9.0", Wants: "0.9.0"})
+	h.withoutSolver(ytdlp.Solver{Scripts: "0.9.0", Pinned: "0.9.0"})
 	h.pypi.setDown(true)
 	h.update()
-	if got := h.updater.SolverMissing(); got != "it has no JS runtime" {
+	if got := h.updater.SolverLacks().String(); got != "it has no JS runtime" {
 		t.Errorf("after a failed update: solver missing = %q, want the runtime missing", got)
 	}
 }

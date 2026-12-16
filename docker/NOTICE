@@ -40,8 +40,8 @@ yt-dlp-ejs (yt-dlp's challenge solver scripts, in the same virtualenv)
     Installed from PyPI at the version in yt-dlp-ejs/VERSION. Its scripts
     are run by Deno, from Alpine Linux, to solve YouTube's JS challenges.
     Licence: The Unlicense, see yt-dlp-ejs/LICENSE. They bundle astring
-    (MIT) and meriyah (ISC), whose notices are in
-    yt-dlp-ejs/BUNDLED-LICENCES.txt.
+    (MIT) and meriyah (ISC), whose copyright notices and licence texts
+    are in yt-dlp-ejs/BUNDLED-LICENCES.txt.
 
 yamux (github.com/hashicorp/yamux, compiled into acoustic-bot)
     Copyright (c) 2014 HashiCorp, Inc.

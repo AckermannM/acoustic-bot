@@ -81,8 +81,8 @@ RUN ./configure \
 FROM alpine:${ALPINE_VERSION} AS ytdlp
 RUN apk add --no-cache python3
 COPY docker/yt-dlp-requirements.txt /tmp/requirements.txt
-# The scripts bundle astring (MIT) and meriyah (ISC); their notices are the
-# header comment of lib.min.js.
+# The scripts bundle astring (MIT) and meriyah (ISC); their names, copyright
+# lines and licence texts in full are the header comment of lib.min.js.
 RUN python3 -m venv /opt/yt-dlp \
     && /opt/yt-dlp/bin/pip install --no-cache-dir --no-deps --require-hashes -r /tmp/requirements.txt \
     && mkdir -p /opt/notice/yt-dlp /opt/notice/yt-dlp-ejs \
@@ -93,7 +93,9 @@ RUN python3 -m venv /opt/yt-dlp \
     && cp "$site"/yt_dlp_ejs-*.dist-info/licenses/LICENSE /opt/notice/yt-dlp-ejs/LICENSE \
     && awk '{ print } /\*\// { exit }' "$site"/yt_dlp_ejs/yt/solver/lib.min.js > /opt/notice/yt-dlp-ejs/BUNDLED-LICENCES.txt \
     && grep -q 'Name: astring' /opt/notice/yt-dlp-ejs/BUNDLED-LICENCES.txt \
-    && grep -q 'Name: meriyah' /opt/notice/yt-dlp-ejs/BUNDLED-LICENCES.txt
+    && grep -q 'Permission is hereby granted, free of charge' /opt/notice/yt-dlp-ejs/BUNDLED-LICENCES.txt \
+    && grep -q 'Name: meriyah' /opt/notice/yt-dlp-ejs/BUNDLED-LICENCES.txt \
+    && grep -q 'Permission to use, copy, modify, and/or distribute' /opt/notice/yt-dlp-ejs/BUNDLED-LICENCES.txt
 
 # --- Runtime ----------------------------------------------------------------
 FROM alpine:${ALPINE_VERSION}
