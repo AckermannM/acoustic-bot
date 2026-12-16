@@ -130,8 +130,13 @@ func TestATokenHearsOfNowPlayingAndSoundsOnlyByItsScopes(t *testing.T) {
 		t.Errorf("without playback:read: first event = %+v, want no Instances", first)
 	}
 
+	// Sound changes the lister has not yet been told of are told as one
+	// "sounds" event, so it reads of the rename before the rename back.
 	sound := fmt.Sprintf("/api/v1/sounds/%d", h.rimshot)
 	h.mustDo(http.MethodPatch, sound, `{"name":"Rim"}`)
+	if e := lister.nextApp(); e.Type != "sounds" {
+		t.Errorf("sounds:read, the rename: event = %+v, want sounds", e)
+	}
 	playSound(h.owner, h.rimshot, a.ID)
 	h.waitSound(a.ID, "Rim")
 	h.mustDo(http.MethodPatch, sound, `{"name":"Rimshot"}`)
@@ -139,10 +144,8 @@ func TestATokenHearsOfNowPlayingAndSoundsOnlyByItsScopes(t *testing.T) {
 	if e := reader.nextApp(); e.Type != "instance" || e.Instance.ID != a.ID {
 		t.Errorf("without sounds:read: next event = %+v, want the Instance change after the Sound change", e)
 	}
-	for _, what := range []string{"the rename", "the rename back (and nothing of the Instance between)"} {
-		if e := lister.nextApp(); e.Type != "sounds" {
-			t.Errorf("sounds:read, %s: event = %+v, want sounds", what, e)
-		}
+	if e := lister.nextApp(); e.Type != "sounds" {
+		t.Errorf("sounds:read, the rename back (and nothing of the Instance between): event = %+v, want sounds", e)
 	}
 
 	none := h.app(h.owner.personalToken("Remote", []string{"sounds:play", "playback:control"}).Token)
