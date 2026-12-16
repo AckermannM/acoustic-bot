@@ -1,6 +1,6 @@
 # Deploying acoustic-bot
 
-acoustic-bot ships as one Docker image, `ghcr.io/ackermannm/acoustic-bot`, for linux/amd64 and linux/arm64. It contains the Host with its web UI, an LGPL build of FFmpeg and yt-dlp from PyPI. The notices for all three are in `/usr/share/doc/acoustic-bot/` inside the image.
+acoustic-bot ships as one Docker image, `ghcr.io/ackermannm/acoustic-bot`, for linux/amd64 and linux/arm64. It contains the Host with its web UI, an LGPL build of FFmpeg, and yt-dlp from PyPI with its challenge solver scripts (`yt-dlp-ejs`) and Deno to run them. The notices are in `/usr/share/doc/acoustic-bot/` inside the image.
 
 ## With Compose behind Traefik
 
@@ -83,6 +83,8 @@ Optional features each have a **Feature switch** that turns them off for everyon
 Each switch has a variable, `ACOUSTIC_BOT_<FEATURE>_ENABLED`, that forces it over the web UI. It takes only `true` or `false`, in any letter case; any other value stops the Host from starting. Unset or empty leaves the switch to the web UI. A forced switch shows locked on the Features card with its variable's name, and the choice saved in the web UI applies again once the variable is gone. The server log names each forced switch at startup.
 
 A switch only allows a feature: one that is on still needs its setup, and the Features card says what is missing. A switch forced on without its setup is a **Host problem**: the server log warns once when it starts (at startup, or when an Owner clears a setting it needs), and the **Health** card, first under Host settings, lists it with a link to the card that fixes it until it is fixed.
+
+A yt-dlp in use that can't solve YouTube's JavaScript challenges, as it has no JavaScript runtime or no challenge solver scripts matching its version, is a Host problem too, while *Streaming links* or *Downloading links* is on; it links to the yt-dlp card. The Host looks when it starts and after each yt-dlp update. See [yt-dlp updates](#yt-dlp-updates).
 
 | Switch | Variable | Off means |
 |---|---|---|
@@ -201,6 +203,10 @@ yt-dlp traffic leaves through an Egress on a home network, which dials in over t
 ## yt-dlp updates
 
 The image pins a yt-dlp version, but YouTube changes faster than images are rebuilt. Once a day (first a few minutes after start) the Host installs the latest yt-dlp from PyPI into a new venv in `yt-dlp/` on the data volume, checks it with a short extraction and only then switches to it; if the check fails, the previous version stays in use. The version in use and the one before are kept; until the first update, the image's yt-dlp is in use.
+
+YouTube makes yt-dlp solve JavaScript challenges before it hands out the media; without solving them, some downloads fail with `HTTP Error 403: Forbidden`. So the image has Deno, which yt-dlp finds on the `PATH` and runs YouTube's code in, sandboxed, and yt-dlp's challenge solver scripts (`yt-dlp-ejs`) from PyPI. The scripts must match yt-dlp, so each update installs exactly the version the new yt-dlp names, and nothing else. The check fails, and the previous version stays in use, if the new yt-dlp finds no JavaScript runtime, has no solver scripts or can't solve a challenge; the update's message says which. Deno is updated only with the image: if a new yt-dlp needs a newer one, its updates fail the check until the image is updated.
+
+If the yt-dlp in use has no JavaScript runtime or no solver scripts matching its version, such as one a Host updated to before updates installed the scripts, the next update reinstalls it even when no newer version is out, and switches to it once it passes the check. Until then the Health card lists it as a Host problem.
 
 Owners set it under *Administration → Host settings → yt-dlp updates*, which also shows the version in use and how the last update went:
 

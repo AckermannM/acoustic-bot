@@ -7,10 +7,11 @@
 # tools (Vite, esbuild, svelte-check, ...) are not distributed and not
 # checked.
 #
-# Out of scope: the separate programs in the image (FFmpeg, yt-dlp and the
-# Alpine packages they run on). They are aggregated, not linked into
-# acoustic-bot; scripts/image-smoke-test.sh checks that FFmpeg is an LGPL
-# build and that their notices ship.
+# Out of scope: the separate programs in the image (FFmpeg, yt-dlp with its
+# challenge solver scripts, and the Alpine packages they run on, Deno among
+# them). They are aggregated, not linked into acoustic-bot;
+# scripts/image-smoke-test.sh checks that FFmpeg is an LGPL build and that
+# their notices ship.
 #
 # Needs Go, Node and pnpm on PATH, and `pnpm install` run in web/ and
 # stream-deck/.

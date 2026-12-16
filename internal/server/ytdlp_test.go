@@ -35,8 +35,13 @@ func (fakePyPI) Version(_ context.Context, bin string) (string, error) {
 	return string(b), err
 }
 
-func (fakePyPI) Extract(context.Context, string, string) (string, error) {
-	return "Me at the zoo", nil
+func (fakePyPI) Extract(context.Context, string, string) (ytdlp.Extraction, error) {
+	return ytdlp.Extraction{Title: "Me at the zoo"}, nil
+}
+
+// Solver says every yt-dlp has Deno and the solver scripts it pins.
+func (fakePyPI) Solver(context.Context, string) (ytdlp.Solver, error) {
+	return ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.9.0", Pinned: "0.9.0"}, nil
 }
 
 // newYtDlp is the Host's yt-dlp Updater on db, with fakePyPI; features
@@ -50,7 +55,7 @@ func newYtDlp(t *testing.T, db server.Store, hub *egress.Hub, features feature.C
 	if !ok {
 		t.Fatalf("%T can't keep yt-dlp's settings", db)
 	}
-	return ytdlp.NewUpdater(ytdlp.Options{
+	u := ytdlp.NewUpdater(ytdlp.Options{
 		Dir:      filepath.Join(t.TempDir(), "yt-dlp"),
 		Env:      fakePyPI{},
 		Store:    s,
@@ -58,6 +63,9 @@ func newYtDlp(t *testing.T, db server.Store, hub *egress.Hub, features feature.C
 		Features: features,
 		Log:      slog.New(slog.DiscardHandler),
 	})
+	// As the Host does when it starts.
+	u.CheckInUse(t.Context())
+	return u
 }
 
 type ytdlpBody struct {

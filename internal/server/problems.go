@@ -35,6 +35,7 @@ const (
 // check here; the server log and the Health card pick it up.
 var problemChecks = []func(a *api, ctx context.Context) ([]problem, error){
 	(*api).forcedButUnusable,
+	(*api).cantSolveChallenges,
 }
 
 // forcedButUnusable finds the Feature switches forced on whose feature
@@ -60,6 +61,36 @@ func (a *api) forcedButUnusable(ctx context.Context) ([]problem, error) {
 		})
 	}
 	return out, nil
+}
+
+// cantSolveChallenges finds a yt-dlp in use that can't solve YouTube's JS
+// challenges, so some links fail with HTTP 403. It counts only while a
+// feature that runs yt-dlp is on.
+func (a *api) cantSolveChallenges(ctx context.Context) ([]problem, error) {
+	if a.o.YtDlp == nil {
+		return nil, nil
+	}
+	lacks := a.o.YtDlp.SolverLacks()
+	if len(lacks) == 0 {
+		return nil, nil
+	}
+	for _, sw := range feature.All() {
+		if serving[sw.ID].setup != ytdlpRuns {
+			continue
+		}
+		on, err := a.features.On(ctx, sw.ID)
+		if err != nil {
+			return nil, err
+		}
+		if on {
+			return []problem{{
+				Kind:    "ytdlp-cannot-solve-challenges",
+				Message: "yt-dlp can't solve YouTube's JS challenges, as " + lacks.String() + ", so some YouTube links fail with HTTP 403.",
+				Card:    cardYtDlp,
+			}}, nil
+		}
+	}
+	return nil, nil
 }
 
 // lastProblems remembers the Host problems found last, so each is warned

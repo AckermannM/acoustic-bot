@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -99,13 +100,88 @@ type Status struct {
 // Env is what touches Python, pip and yt-dlp; Python in production.
 type Env interface {
 	// Install creates a venv at venv and installs the latest yt-dlp of
-	// ch into it, as venv/bin/yt-dlp.
+	// ch into it, as venv/bin/yt-dlp, with the challenge solver scripts
+	// that yt-dlp pins.
 	Install(ctx context.Context, venv string, ch Channel) error
 	// Version returns the version of the yt-dlp program bin.
 	Version(ctx context.Context, bin string) (string, error)
 	// Extract runs a short extraction with bin through proxy ("" for
-	// direct) and says what it found.
-	Extract(ctx context.Context, bin, proxy string) (string, error)
+	// direct) and says what it found and what yt-dlp warned about.
+	Extract(ctx context.Context, bin, proxy string) (Extraction, error)
+	// Solver says what the yt-dlp program bin has to solve YouTube's JS
+	// challenges with, without going online.
+	Solver(ctx context.Context, bin string) (Solver, error)
+}
+
+// Solver is what a yt-dlp has to solve YouTube's JS challenges (signature
+// and n) with: a JS runtime, and the challenge solver scripts (yt-dlp-ejs)
+// of the version it pins.
+type Solver struct {
+	// Runtimes are the JS runtimes it found, such as "deno-2.7.4".
+	Runtimes []string
+	// Scripts is the version of the solver scripts it found, "" if none.
+	Scripts string
+	// Pinned is the version of the scripts it pins, "" if unknown.
+	Pinned string
+}
+
+// Lacks says what keeps it from solving the challenges.
+func (s Solver) Lacks() Lacks {
+	var l Lacks
+	if len(s.Runtimes) == 0 {
+		l = append(l, lacksRuntime)
+	}
+	switch {
+	case s.Pinned != "" && s.Scripts != s.Pinned:
+		l = append(l, lacksScripts+" matching its version (yt-dlp-ejs "+s.Pinned+")")
+	case s.Scripts == "":
+		l = append(l, lacksScripts)
+	}
+	return l
+}
+
+// Lacks are what keep a yt-dlp from solving YouTube's JS challenges, each
+// a clause such as "it has no JS runtime"; none if nothing does. Without
+// a solution some formats are refused with HTTP 403.
+type Lacks []string
+
+// What keeps a yt-dlp from solving YouTube's JS challenges.
+const (
+	lacksRuntime = "it has no JS runtime"
+	lacksScripts = "it has no challenge solver scripts"
+)
+
+// String joins them into one clause.
+func (l Lacks) String() string { return strings.Join(l, ", and ") }
+
+// Extraction is what a short extraction found.
+type Extraction struct {
+	// Title is the video's title.
+	Title string
+	// Warnings are the warnings yt-dlp logged, one per line, as it
+	// printed them ("WARNING: ...").
+	Warnings []string
+}
+
+// challengeWarnings are the parts of yt-dlp's warnings that say it can't
+// solve YouTube's JS challenges, and what each means.
+var challengeWarnings = []struct{ part, lack string }{
+	{"No supported JavaScript runtime could be found", lacksRuntime},
+	{"challenge solver script", lacksScripts},
+	{"Signature solving failed", "it couldn't solve YouTube's signature challenge"},
+	{"n challenge solving failed", "it couldn't solve YouTube's n challenge"},
+}
+
+// Lacks says what kept yt-dlp from solving YouTube's challenges, as its
+// warnings tell.
+func (x Extraction) Lacks() Lacks {
+	var l Lacks
+	for _, w := range challengeWarnings {
+		if slices.ContainsFunc(x.Warnings, func(s string) bool { return strings.Contains(s, w.part) }) {
+			l = append(l, w.lack)
+		}
+	}
+	return l
 }
 
 // Store is what an Updater needs from the database; *store.Store is one.
@@ -154,6 +230,9 @@ const (
 	RetryNotTested = time.Hour
 	// updateTimeout bounds one update: making the venv, pip and the check.
 	updateTimeout = 10 * time.Minute
+	// solverTimeout bounds a look at the yt-dlp in use: whether it runs
+	// and what it solves YouTube's challenges with.
+	solverTimeout = time.Minute
 )
 
 // Updater updates yt-dlp.
@@ -165,6 +244,78 @@ type Updater struct {
 	listenersMu sync.Mutex
 	// listeners run after each update.
 	listeners []func(ctx context.Context)
+	// inUseMu guards inUse.
+	inUseMu sync.Mutex
+	// inUse is what the yt-dlp in use was found to be when last looked
+	// at.
+	inUse seen
+}
+
+// seen is what a look at a yt-dlp found.
+type seen struct {
+	// runs tells whether it ran.
+	runs bool
+	// lacks is what it lacks to solve YouTube's JS challenges.
+	lacks Lacks
+}
+
+// CheckInUse looks whether the yt-dlp in use runs and what it lacks to
+// solve YouTube's JS challenges, for Runs and SolverLacks to tell. Each
+// update looks too; call it when the Host starts.
+func (u *Updater) CheckInUse(ctx context.Context) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.checkInUse(ctx)
+}
+
+// Runs tells whether the yt-dlp in use ran when last looked at, false
+// before CheckInUse. It doesn't run yt-dlp.
+func (u *Updater) Runs() bool {
+	u.inUseMu.Lock()
+	defer u.inUseMu.Unlock()
+	return u.inUse.runs
+}
+
+// SolverLacks says what the yt-dlp in use lacked to solve YouTube's JS
+// challenges when last looked at, nothing before CheckInUse. It doesn't
+// run yt-dlp.
+func (u *Updater) SolverLacks() Lacks {
+	u.inUseMu.Lock()
+	defer u.inUseMu.Unlock()
+	return u.inUse.lacks
+}
+
+// checkInUse is CheckInUse with u.mu held.
+func (u *Updater) checkInUse(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, solverTimeout)
+	defer cancel()
+	f := seen{}
+	bin := u.Bin()
+	if _, err := u.o.Env.Version(ctx, bin); err != nil {
+		u.o.Log.WarnContext(ctx, "yt-dlp version", "bin", bin, "err", err)
+	} else {
+		f = seen{runs: true, lacks: u.solverLacks(ctx, bin)}
+	}
+	u.remember(f)
+}
+
+// remember keeps f as what the yt-dlp in use was found to be.
+func (u *Updater) remember(f seen) {
+	u.inUseMu.Lock()
+	defer u.inUseMu.Unlock()
+	u.inUse = f
+}
+
+// solverLacks says what the yt-dlp program bin lacks to solve YouTube's
+// challenges. One that doesn't tell what it has is logged and counts as
+// lacking nothing: whether it runs is another matter.
+func (u *Updater) solverLacks(ctx context.Context, bin string) Lacks {
+	s, err := u.o.Env.Solver(ctx, bin)
+	if err != nil {
+		u.o.Log.WarnContext(ctx, "look at yt-dlp's challenge solver", "bin", bin, "err", err)
+		return nil
+	}
+	return s.Lacks()
 }
 
 // AfterUpdate has f run after each update, whatever its outcome, as the
@@ -330,8 +481,14 @@ func (u *Updater) Update(ctx context.Context) Result {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	updateCtx, cancel := context.WithTimeout(ctx, updateTimeout)
-	r := u.update(updateCtx)
+	r, inUse := u.update(updateCtx)
 	cancel()
+	// Unless the update looked at the yt-dlp now in use, look now.
+	if inUse != nil {
+		u.remember(*inUse)
+	} else {
+		u.checkInUse(ctx)
+	}
 	u.o.Log.InfoContext(ctx, "yt-dlp update", "outcome", r.Outcome, "from", r.From, "to", r.To, "message", r.Message)
 	if err := u.o.Store.SetSetting(ctx, store.SettingYtDlpLast, r); err != nil {
 		u.o.Log.ErrorContext(ctx, "record the yt-dlp update", "err", err)
@@ -345,11 +502,14 @@ func (u *Updater) Update(ctx context.Context) Result {
 	return r
 }
 
-func (u *Updater) update(ctx context.Context) Result {
+// update returns the update's result and, if it looked at the yt-dlp in
+// use once done, what it found.
+func (u *Updater) update(ctx context.Context) (Result, *seen) {
 	r := Result{At: u.o.Now(), Channel: Stable}
-	end := func(o Outcome, msg string) Result {
+	var inUse *seen
+	end := func(o Outcome, msg string) (Result, *seen) {
 		r.Outcome, r.Message = o, msg
-		return r
+		return r, inUse
 	}
 	s, err := u.settings(ctx)
 	if err != nil {
@@ -410,19 +570,40 @@ func (u *Updater) update(ctx context.Context) Result {
 	if r.To, err = u.o.Env.Version(ctx, bin); err != nil {
 		return end(Failed, "Couldn't run the new yt-dlp: "+err.Error())
 	}
+	// The same version is reinstalled if the one in use can't solve
+	// YouTube's challenges, such as one that updated itself before
+	// updates installed the solver.
+	var lacked Lacks
 	if r.To == r.From {
-		r.To = ""
-		return end(UpToDate, fmt.Sprintf("yt-dlp %s is the latest on %s.", r.From, s.Channel))
+		lacked = u.solverLacks(ctx, u.Bin())
+		inUse = &seen{runs: true, lacks: lacked}
+		if len(lacked) == 0 {
+			r.To = ""
+			return end(UpToDate, fmt.Sprintf("yt-dlp %s is the latest on %s.", r.From, s.Channel))
+		}
 	}
-	found, err := u.o.Env.Extract(ctx, bin, proxy)
+	x, err := u.o.Env.Extract(ctx, bin, proxy)
 	if err != nil {
 		return end(RolledBack, fmt.Sprintf("yt-dlp %s failed the check (%v), so %s stays in use.", r.To, err, r.From))
+	}
+	// Its warnings tell what it lacked for the video; its -v, what it
+	// lacks for any, which a video that needed no solving doesn't show.
+	lacks := x.Lacks()
+	if len(lacks) == 0 {
+		lacks = u.solverLacks(ctx, bin)
+	}
+	if len(lacks) > 0 {
+		return end(RolledBack, fmt.Sprintf("yt-dlp %s failed the check (%s), so %s stays in use.", r.To, lacks, r.From))
 	}
 	if err := u.use(venv); err != nil {
 		return end(Failed, "Couldn't switch to the new yt-dlp: "+err.Error())
 	}
 	keep = true
-	return end(Updated, fmt.Sprintf("yt-dlp %s passed the check (it extracted %q) and is now in use.", r.To, found))
+	inUse = &seen{runs: true}
+	if len(lacked) > 0 {
+		return end(Updated, fmt.Sprintf("yt-dlp %s was reinstalled with its challenge solver, which the one in use lacked (%s), and passed the check (it extracted %q).", r.To, lacked, x.Title))
+	}
+	return end(Updated, fmt.Sprintf("yt-dlp %s passed the check (it extracted %q) and is now in use.", r.To, x.Title))
 }
 
 // use makes the yt-dlp in venv the one in use, and removes all but it and

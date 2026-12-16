@@ -17,6 +17,12 @@ type YtDlp interface {
 	// AfterUpdate has f run after each update, which may start or end
 	// a Host problem.
 	AfterUpdate(f func(ctx context.Context))
+	// Runs tells whether the yt-dlp in use ran when last looked at, as
+	// the Host started or after an update. It doesn't run yt-dlp.
+	Runs() bool
+	// SolverLacks says what the yt-dlp in use lacked to solve YouTube's
+	// JS challenges when last looked at. It doesn't run yt-dlp.
+	SolverLacks() ytdlp.Lacks
 }
 
 // ytdlpInfo is what Owners see of yt-dlp updates.
@@ -30,16 +36,10 @@ type ytdlpInfo struct {
 	LastUpdate *ytdlp.Result `json:"lastUpdate"`
 }
 
-// cantRunYtDlp says "yt-dlp doesn't run" if it doesn't, or "".
-func (a *api) cantRunYtDlp(ctx context.Context) (string, error) {
-	if a.o.YtDlp == nil {
-		return "yt-dlp doesn't run", nil
-	}
-	st, err := a.o.YtDlp.Status(ctx)
-	if err != nil {
-		return "", err
-	}
-	if st.Version == "" {
+// cantRunYtDlp says "yt-dlp doesn't run" if it didn't when last looked
+// at, or "". It doesn't run yt-dlp, so the Health card doesn't either.
+func (a *api) cantRunYtDlp(context.Context) (string, error) {
+	if a.o.YtDlp == nil || !a.o.YtDlp.Runs() {
 		return "yt-dlp doesn't run", nil
 	}
 	return "", nil
