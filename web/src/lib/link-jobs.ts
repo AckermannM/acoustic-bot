@@ -74,6 +74,24 @@ export function offerText(o: Offer): string {
   return `${o.playlist} has ${items(o.items)}. ${which} will be ${where}. This may take a few minutes.`;
 }
 
+/**
+ * The toast after a link that named a video and its playlist played,
+ * queued or saved only the video: where the playlist is, and the button
+ * that queues all of it as its kind did (saving it too after Play & save).
+ */
+export function wholePlaylist(
+  kind: LinkJob["kind"],
+  queue: boolean,
+  playlistLink: string,
+): { title: string; description: string; action: string } {
+  const done = kind === "save" ? "was saved" : queue ? "was queued" : "played";
+  return {
+    title: "It was part of a playlist",
+    description: `Only the video ${done}. The playlist: ${playlistLink}`,
+    action: kind === "save" ? "Save playlist" : "Queue playlist",
+  };
+}
+
 // The jobs some Follower follows, so that two requests for the same link
 // never follow the same job.
 const followed = new Set<number>();

@@ -9,7 +9,9 @@
   // shows its Link job's phase, with Cancel. A playlist link is offered
   // there first, and nothing is queued until the User confirms it. A
   // confirmed Play & save of a playlist runs in the background: its items
-  // are queued as pending items at once, and a toast follows the save.
+  // are queued as pending items at once, and a toast follows the save. A
+  // link to a video in a playlist plays only the video; its toast's button
+  // queues the whole playlist the same way, offer first.
   // What plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
@@ -36,11 +38,12 @@
     type PlayingTrack,
     type Saved,
   } from "$lib/api";
-  import { Follower, onLinkJob } from "$lib/link-jobs";
+  import { Follower, onLinkJob, wholePlaylist } from "$lib/link-jobs";
   import { followSave } from "$lib/saves";
   import type { Instances } from "$lib/instances.svelte";
   import { isOn, type Features } from "$lib/features";
   import { toast } from "svelte-sonner";
+  import { onDestroy } from "svelte";
 
   let { instances, features, onCreateInstance }: {
     instances: Instances;
@@ -96,9 +99,11 @@
     decide?: (yes: boolean) => void;
   } | null>(null);
 
-  async function runLink(i: Instance, kind: LinkJob["kind"], queue: boolean) {
-    const url = link.trim();
-    if (!url) return;
+  // Runs the link typed in, or else the one given, such as a playlist's
+  // own link from the toast after its video played.
+  async function runLink(i: Instance, kind: LinkJob["kind"], queue: boolean, given?: string) {
+    const url = given ?? link.trim();
+    if (!url || running) return;
     const follower = new Follower(url, kind);
     running = {
       title: kind === "save" ? "Saving the link" : queue ? "Queueing the link" : "Playing the link",
@@ -126,7 +131,7 @@
         }
         const { playlistLink, ...played } = answer;
         instances.replace(played);
-        tellWholePlaylist({ playlistLink });
+        tellWholePlaylist(i, kind, queue, { playlistLink });
       } else {
         const answer = await downloadLink(i.id, url, queue);
         if (isOffer(answer)) {
@@ -135,13 +140,14 @@
           // toast follows it.
           const { job } = await confirmSave(i.id, answer.offer.job, queue);
           followSave(follower.job?.id === job.id && follower.job.phase !== "offered" ? follower.job : job);
-          link = "";
+          if (!given) link = "";
           return;
         }
         instances.replace(answer.instance);
         tellSaved(answer);
+        tellWholePlaylist(i, kind, queue, answer);
       }
-      link = "";
+      if (!given) link = "";
     } catch (e) {
       if (!(e instanceof ApiError && e.code === "link-job-cancelled")) {
         failed = { instance: i.id, message: e instanceof Error ? e.message : String(e) };
@@ -200,17 +206,31 @@
     if (saved.tracks.length === 0) toast.error(`Nothing was saved${failures}`);
     else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
     else toast.info(`${what} is in the Library already`);
-    tellWholePlaylist(saved);
   }
   // A link that named a video and its playlist played or saved only the
-  // video: say so, and how to queue the whole playlist.
-  function tellWholePlaylist(answer: InPlaylist) {
-    if (answer.playlistLink)
-      toast.info("It was part of a playlist", {
-        description: `To queue the whole playlist, paste its own link: ${answer.playlistLink}`,
-        duration: 15000,
-      });
+  // video: say so, with a button that queues (or saves) the whole
+  // playlist as if its own link were pasted and queued, offer and all.
+  function tellWholePlaylist(i: Instance, kind: LinkJob["kind"], queue: boolean, { playlistLink }: InPlaylist) {
+    if (!playlistLink) return;
+    const t = wholePlaylist(kind, queue, playlistLink);
+    toast.info(t.title, {
+      id: wholePlaylistToast,
+      description: t.description,
+      duration: 15000,
+      action: {
+        label: t.action,
+        onClick: (e) => {
+          // While another link is read, the toast stays for later.
+          if (running) e.preventDefault();
+          else runLink(i, kind, true, playlistLink);
+        },
+      },
+    });
   }
+  // One such toast at a time; its button needs this page's dialog for the
+  // offer, so it goes with the page.
+  const wholePlaylistToast = "whole-playlist";
+  onDestroy(() => toast.dismiss(wholePlaylistToast));
   const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
   async function clearAll(i: Instance) {

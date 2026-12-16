@@ -2,7 +2,7 @@
 // (link-jobs.ts).
 import { describe, expect, it } from "vitest";
 import type { LinkJob } from "./api";
-import { offerText, phaseText, saveSummary, Follower } from "./link-jobs";
+import { offerText, phaseText, saveSummary, wholePlaylist, Follower } from "./link-jobs";
 
 const job = (j: Partial<LinkJob>): LinkJob => ({
   id: 1,
@@ -90,6 +90,25 @@ describe("saveSummary", () => {
       tone: "info",
       text: "Stopped saving Chill: 2 items were saved",
     });
+  });
+});
+
+describe("wholePlaylist", () => {
+  const list = "https://www.youtube.com/playlist?list=PL1";
+
+  it("offers to queue the playlist after Play or Queue", () => {
+    expect(wholePlaylist("stream", false, list)).toEqual({
+      title: "It was part of a playlist",
+      description: `Only the video played. The playlist: ${list}`,
+      action: "Queue playlist",
+    });
+    expect(wholePlaylist("stream", true, list).description).toBe(`Only the video was queued. The playlist: ${list}`);
+    expect(wholePlaylist("stream", true, list).action).toBe("Queue playlist");
+  });
+
+  it("offers to save the playlist after Play & save", () => {
+    expect(wholePlaylist("save", false, list).description).toBe(`Only the video was saved. The playlist: ${list}`);
+    expect(wholePlaylist("save", false, list).action).toBe("Save playlist");
   });
 });
 
