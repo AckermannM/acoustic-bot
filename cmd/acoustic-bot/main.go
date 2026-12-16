@@ -180,6 +180,9 @@ func serve() error {
 	if err := os.Setenv("PATH", ytdlpUpdater.BinDir()+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		return err
 	}
+	// Whether the yt-dlp in use can solve YouTube's JS challenges is a
+	// Host problem the server warns of as it starts, so look before it does.
+	ytdlpUpdater.CheckSolver(ctx)
 	go ytdlpUpdater.Run(ctx)
 
 	// YouTube cookies, if an Owner gives some, go to every yt-dlp run.

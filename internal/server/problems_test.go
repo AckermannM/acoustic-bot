@@ -169,6 +169,8 @@ func (brokenYtDlp) Configure(context.Context, ytdlp.Settings) error { return nil
 
 func (brokenYtDlp) AfterUpdate(func(context.Context)) {}
 
+func (brokenYtDlp) SolverMissing() string { return "" }
+
 func TestDownloadingForcedOnWhileYtDlpDoesntRunIsAHostProblem(t *testing.T) {
 	const warning = `"Downloading links is forced on by ACOUSTIC_BOT_DOWNLOADS_ENABLED, but yt-dlp doesn't run." problem=downloads-forced-on`
 	h, log := newLoggedHost(t, func(o *server.Options) {
@@ -239,5 +241,116 @@ func TestAYtDlpUpdateEndsTheProblemSoItIsWarnedOfAgainIfItReturns(t *testing.T) 
 	h.owner.setFeature("password-reset", false)
 	if got := log.warnings(); len(got) != 2 || got[1] != warning {
 		t.Errorf("after the update ended it and it returned, warned %q, want it twice", got)
+	}
+}
+
+// imageWithoutDeno is fakePyPI whose image yt-dlp finds no JS runtime;
+// those it installs do. It counts the times yt-dlp runs.
+type imageWithoutDeno struct {
+	fakePyPI
+	runs *atomic.Int32
+}
+
+func (p imageWithoutDeno) Version(ctx context.Context, bin string) (string, error) {
+	p.runs.Add(1)
+	return p.fakePyPI.Version(ctx, bin)
+}
+
+func (p imageWithoutDeno) Extract(ctx context.Context, bin, proxy string) (ytdlp.Extraction, error) {
+	p.runs.Add(1)
+	return p.fakePyPI.Extract(ctx, bin, proxy)
+}
+
+func (p imageWithoutDeno) Solver(ctx context.Context, bin string) (ytdlp.Solver, error) {
+	p.runs.Add(1)
+	s, err := p.fakePyPI.Solver(ctx, bin)
+	if bin == "yt-dlp" {
+		s.Runtimes = nil
+	}
+	return s, err
+}
+
+// newHostWithoutDeno is a Host whose image yt-dlp finds no JS runtime,
+// checked as the Host starts, with its Updater and the yt-dlp runs.
+func newHostWithoutDeno(t *testing.T, edit func(*server.Options)) (*host, *serverLog, *ytdlp.Updater, *atomic.Int32) {
+	t.Helper()
+	var runs atomic.Int32
+	var updater *ytdlp.Updater
+	h, log := newLoggedHost(t, func(o *server.Options) {
+		updater = ytdlp.NewUpdater(ytdlp.Options{
+			Dir:   filepath.Join(t.TempDir(), "yt-dlp"),
+			Env:   imageWithoutDeno{runs: &runs},
+			Store: o.Store.(ytdlp.Store),
+			Log:   slog.New(slog.DiscardHandler),
+		})
+		updater.CheckSolver(t.Context())
+		o.YtDlp = updater
+		edit(o)
+	})
+	return h, log, updater, &runs
+}
+
+const cantSolve = `"yt-dlp can't solve YouTube's JS challenges, as it has no JS runtime, so some YouTube links fail with HTTP 403." problem=ytdlp-cannot-solve-challenges`
+
+func TestAYtDlpThatCantSolveYouTubesChallengesIsAHostProblem(t *testing.T) {
+	h, log, updater, _ := newHostWithoutDeno(t, func(*server.Options) {})
+	if got := log.warnings(); len(got) != 1 || got[0] != cantSolve {
+		t.Errorf("at startup, warned %q, want once %q", got, cantSolve)
+	}
+	want := problemBody{
+		Kind:    "ytdlp-cannot-solve-challenges",
+		Message: "yt-dlp can't solve YouTube's JS challenges, as it has no JS runtime, so some YouTube links fail with HTTP 403.",
+		Card:    "ytdlp",
+	}
+	if got := h.owner.problems(); len(got) != 1 || got[0] != want {
+		t.Errorf("problems = %+v, want [%+v]", got, want)
+	}
+	if got := log.warnings(); len(got) != 1 {
+		t.Errorf("while it lasts, warned %q, want only the first", got)
+	}
+
+	if r := updater.Update(t.Context()); r.Outcome != ytdlp.Updated {
+		t.Fatalf("update = %+v, want updated", r)
+	}
+	if got := h.owner.problems(); len(got) != 0 {
+		t.Errorf("after an update to a yt-dlp with Deno: problems = %+v, want none", got)
+	}
+}
+
+func TestTheChallengeProblemCountsOnlyWhileAYtDlpFeatureIsOn(t *testing.T) {
+	h, log, _, _ := newHostWithoutDeno(t, func(*server.Options) {})
+	h.owner.setFeature("streaming", false)
+	if got := h.owner.problems(); len(got) != 1 {
+		t.Errorf("with downloading on: problems = %+v, want the challenge one", got)
+	}
+	h.owner.setFeature("downloads", false)
+	if got := h.owner.problems(); len(got) != 0 {
+		t.Errorf("with both off: problems = %+v, want none", got)
+	}
+	h.owner.setFeature("streaming", true)
+	if got := h.owner.problems(); len(got) != 1 {
+		t.Errorf("with streaming on: problems = %+v, want the challenge one", got)
+	}
+	if got := log.warnings(); len(got) != 2 || got[1] != cantSolve {
+		t.Errorf("warned %q, want it again once it counted again", got)
+	}
+
+	// Off when the Host starts, it isn't warned of.
+	_, log, _, _ = newHostWithoutDeno(t, func(o *server.Options) {
+		o.Features[feature.Streaming] = feature.ForcedOff
+		o.Features[feature.Downloads] = feature.ForcedOff
+	})
+	if got := log.warnings(); len(got) != 0 {
+		t.Errorf("with both forced off, warned %q, want nothing", got)
+	}
+}
+
+func TestTheHealthCardDoesntRunYtDlp(t *testing.T) {
+	h, _, _, runs := newHostWithoutDeno(t, func(*server.Options) {})
+	before := runs.Load()
+	h.owner.problems()
+	h.owner.problems()
+	if got := runs.Load() - before; got != 0 {
+		t.Errorf("yt-dlp ran %d times for the Health card, want none", got)
 	}
 }

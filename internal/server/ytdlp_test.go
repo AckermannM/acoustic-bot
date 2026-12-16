@@ -39,6 +39,11 @@ func (fakePyPI) Extract(context.Context, string, string) (ytdlp.Extraction, erro
 	return ytdlp.Extraction{Title: "Me at the zoo"}, nil
 }
 
+// Solver says every yt-dlp has Deno and the solver scripts it pins.
+func (fakePyPI) Solver(context.Context, string) (ytdlp.Solver, error) {
+	return ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.9.0", Wants: "0.9.0"}, nil
+}
+
 // newYtDlp is the Host's yt-dlp Updater on db, with fakePyPI; features
 // tells whether the Egress Feature switch is on.
 func newYtDlp(t *testing.T, db server.Store, hub *egress.Hub, features feature.Check) *ytdlp.Updater {

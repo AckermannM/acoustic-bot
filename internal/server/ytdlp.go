@@ -17,6 +17,10 @@ type YtDlp interface {
 	// AfterUpdate has f run after each update, which may start or end
 	// a Host problem.
 	AfterUpdate(f func(ctx context.Context))
+	// SolverMissing says what the yt-dlp in use lacked to solve
+	// YouTube's JS challenges when last checked, as the Host started or
+	// after an update, "" if nothing. It doesn't run yt-dlp.
+	SolverMissing() string
 }
 
 // ytdlpInfo is what Owners see of yt-dlp updates.

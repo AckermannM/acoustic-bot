@@ -84,6 +84,8 @@ Each switch has a variable, `ACOUSTIC_BOT_<FEATURE>_ENABLED`, that forces it ove
 
 A switch only allows a feature: one that is on still needs its setup, and the Features card says what is missing. A switch forced on without its setup is a **Host problem**: the server log warns once when it starts (at startup, or when an Owner clears a setting it needs), and the **Health** card, first under Host settings, lists it with a link to the card that fixes it until it is fixed.
 
+A yt-dlp in use that can't solve YouTube's JavaScript challenges, as it has no JavaScript runtime or no challenge solver scripts matching its version, is a Host problem too, while *Streaming links* or *Downloading links* is on; it links to the yt-dlp card. The Host looks when it starts and after each yt-dlp update. See [yt-dlp updates](#yt-dlp-updates).
+
 | Switch | Variable | Off means |
 |---|---|---|
 | Password reset by email | `ACOUSTIC_BOT_PASSWORD_RESET_ENABLED` | The sign-in form offers no reset by email, and reset links already sent by email wait until it is back on. Reset links a User manager issues, `!reset` in chat and invites keep working. |
@@ -203,6 +205,8 @@ yt-dlp traffic leaves through an Egress on a home network, which dials in over t
 The image pins a yt-dlp version, but YouTube changes faster than images are rebuilt. Once a day (first a few minutes after start) the Host installs the latest yt-dlp from PyPI into a new venv in `yt-dlp/` on the data volume, checks it with a short extraction and only then switches to it; if the check fails, the previous version stays in use. The version in use and the one before are kept; until the first update, the image's yt-dlp is in use.
 
 YouTube makes yt-dlp solve JavaScript challenges before it hands out the media; without solving them, some downloads fail with `HTTP Error 403: Forbidden`. So the image has Deno, which yt-dlp finds on the `PATH` and runs YouTube's code in, sandboxed, and yt-dlp's challenge solver scripts (`yt-dlp-ejs`) from PyPI. The scripts must match yt-dlp, so each update installs exactly the version the new yt-dlp names, and nothing else. The check fails, and the previous version stays in use, if the new yt-dlp finds no JavaScript runtime, has no solver scripts or can't solve a challenge; the update's message says which. Deno is updated only with the image: if a new yt-dlp needs a newer one, its updates fail the check until the image is updated.
+
+If the yt-dlp in use has no JavaScript runtime or no solver scripts matching its version, such as one a Host updated to before updates installed the scripts, the next update reinstalls it even when no newer version is out, and switches to it once it passes the check. Until then the Health card lists it as a Host problem.
 
 Owners set it under *Administration → Host settings → yt-dlp updates*, which also shows the version in use and how the last update went:
 

@@ -101,6 +101,54 @@ func (Python) Extract(ctx context.Context, bin, proxy string) (Extraction, error
 	return x, nil
 }
 
+// Solver reads what bin found from the debug header yt-dlp -v prints, and
+// the version of the solver scripts it pins from the package metadata of
+// its venv: bin, links resolved, sits next to the venv's python. Without
+// a URL yt-dlp exits with an error after the header.
+func (Python) Solver(ctx context.Context, bin string) (Solver, error) {
+	cmd := exec.CommandContext(ctx, bin, "--ignore-config", "-v")
+	var errOut bytes.Buffer
+	cmd.Stderr = &errOut
+	_ = cmd.Run()
+	if ctx.Err() != nil {
+		return Solver{}, fmt.Errorf("%s took too long", filepath.Base(bin))
+	}
+	var s Solver
+	var libraries, runtimes bool
+	for line := range strings.Lines(errOut.String()) {
+		if list, ok := strings.CutPrefix(strings.TrimSpace(line), "[debug] Optional libraries: "); ok {
+			libraries = true
+			for lib := range strings.SplitSeq(list, ", ") {
+				if v, ok := strings.CutPrefix(lib, "yt_dlp_ejs-"); ok {
+					s.Scripts = v
+				}
+			}
+		}
+		if list, ok := strings.CutPrefix(strings.TrimSpace(line), "[debug] JS runtimes: "); ok {
+			runtimes = true
+			for rt := range strings.SplitSeq(list, ", ") {
+				// "none", "none (disabled)", "deno-1.40.0 (unsupported)"
+				// and "node (unknown)" are no runtime it can use.
+				if rt != "none" && !strings.Contains(rt, " ") {
+					s.Runtimes = append(s.Runtimes, rt)
+				}
+			}
+		}
+	}
+	if !libraries || !runtimes {
+		return Solver{}, fmt.Errorf("yt-dlp -v didn't say what it found: %s", lastLine(errOut.String()))
+	}
+	if path, err := exec.LookPath(bin); err == nil {
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			// A yt-dlp outside a venv has no pin to read.
+			if requires, _, err := output(ctx, filepath.Join(filepath.Dir(real), "python"), "-c", printRequires); err == nil {
+				s.Wants = solverPin(requires)
+			}
+		}
+	}
+	return s, nil
+}
+
 // run runs name and returns the last line it printed, or, if it fails,
 // an error with the last line of its error output.
 func run(ctx context.Context, name string, args ...string) (string, error) {

@@ -142,3 +142,87 @@ func TestPythonExtractsTheCheckVideoThroughTheProxy(t *testing.T) {
 		t.Errorf("failing: err = %v, want yt-dlp's error", err)
 	}
 }
+
+// fakeVenv writes a venv whose python prints requires, as yt-dlp lists
+// its requirements, and whose yt-dlp prints debug, as yt-dlp -v without
+// a URL does before it exits with an error. It returns its yt-dlp.
+func fakeVenv(t *testing.T, requires, debug string) string {
+	t.Helper()
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("needs /bin/sh")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{"requires": requires, "debug": debug} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(out+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scripts := map[string]string{
+		"python": "#!/bin/sh\ncat " + filepath.Join(dir, "requires") + "\n",
+		"yt-dlp": "#!/bin/sh\n[ \"$*\" = \"--ignore-config -v\" ] || exit 3\ncat " + filepath.Join(dir, "debug") +
+			" >&2\necho 'yt-dlp: error: You must provide at least one URL.' >&2\nexit 2\n",
+	}
+	for name, script := range scripts {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(bin, "yt-dlp")
+}
+
+// debugHeader is what yt-dlp -v prints first, with the optional libraries
+// and JS runtimes it found.
+func debugHeader(libraries, runtimes string) string {
+	return `[debug] Command-line config: ['-v']
+[debug] yt-dlp version stable@2026.12.06 from yt-dlp/yt-dlp [0a046790f] (pip)
+[debug] Optional libraries: ` + libraries + `
+[debug] JS runtimes: ` + runtimes + `
+[debug] Proxy map: {}`
+}
+
+func TestPythonTellsWhatAYtDlpSolvesChallengesWith(t *testing.T) {
+	for _, tc := range []struct {
+		name, libraries, runtimes string
+		want                      ytdlp.Solver
+	}{
+		{"both", "sqlite3-3.54.1, yt_dlp_ejs-0.9.0", "deno-2.7.4", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Scripts: "0.9.0", Wants: "0.9.0"}},
+		{"no scripts", "sqlite3-3.54.1", "deno-2.7.4", ytdlp.Solver{Runtimes: []string{"deno-2.7.4"}, Wants: "0.9.0"}},
+		{"other scripts", "yt_dlp_ejs-0.8.0", "deno-2.7.4, node-24.1.0", ytdlp.Solver{Runtimes: []string{"deno-2.7.4", "node-24.1.0"}, Scripts: "0.8.0", Wants: "0.9.0"}},
+		{"none", "none", "none", ytdlp.Solver{Wants: "0.9.0"}},
+		{"disabled", "yt_dlp_ejs-0.9.0", "none (disabled)", ytdlp.Solver{Scripts: "0.9.0", Wants: "0.9.0"}},
+		{"unusable", "yt_dlp_ejs-0.9.0", "deno-1.40.0 (unsupported), node (unknown)", ytdlp.Solver{Scripts: "0.9.0", Wants: "0.9.0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := fakeVenv(t, ytdlpRequires, debugHeader(tc.libraries, tc.runtimes))
+			got, err := ytdlp.Python{}.Solver(t.Context(), bin)
+			if err != nil || !slices.Equal(got.Runtimes, tc.want.Runtimes) || got.Scripts != tc.want.Scripts || got.Wants != tc.want.Wants {
+				t.Errorf("solver = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// The image's yt-dlp is a link on the PATH to its venv's.
+func TestPythonFindsTheVenvOfAYtDlpOnThePath(t *testing.T) {
+	bin := fakeVenv(t, ytdlpRequires, debugHeader("yt_dlp_ejs-0.9.0", "deno-2.7.4"))
+	path := t.TempDir()
+	if err := os.Symlink(bin, filepath.Join(path, "yt-dlp")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got, err := ytdlp.Python{}.Solver(t.Context(), "yt-dlp")
+	if err != nil || got.Wants != "0.9.0" || got.Scripts != "0.9.0" {
+		t.Errorf("solver = %+v, %v; want the pin from its venv", got, err)
+	}
+}
+
+func TestPythonFailsWhenAYtDlpDoesntTellWhatItHas(t *testing.T) {
+	bin := fakeVenv(t, ytdlpRequires, "Traceback (most recent call last):\nImportError: no yt_dlp")
+	if _, err := (ytdlp.Python{}).Solver(t.Context(), bin); err == nil {
+		t.Error("err = nil, want one")
+	}
+}
