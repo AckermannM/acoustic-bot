@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -99,13 +100,45 @@ type Status struct {
 // Env is what touches Python, pip and yt-dlp; Python in production.
 type Env interface {
 	// Install creates a venv at venv and installs the latest yt-dlp of
-	// ch into it, as venv/bin/yt-dlp.
+	// ch into it, as venv/bin/yt-dlp, with the challenge solver scripts
+	// that yt-dlp pins.
 	Install(ctx context.Context, venv string, ch Channel) error
 	// Version returns the version of the yt-dlp program bin.
 	Version(ctx context.Context, bin string) (string, error)
 	// Extract runs a short extraction with bin through proxy ("" for
-	// direct) and says what it found.
-	Extract(ctx context.Context, bin, proxy string) (string, error)
+	// direct) and says what it found and what yt-dlp warned about.
+	Extract(ctx context.Context, bin, proxy string) (Extraction, error)
+}
+
+// Extraction is what a short extraction found.
+type Extraction struct {
+	// Title is the video's title.
+	Title string
+	// Warnings are the warnings yt-dlp logged, one per line, as it
+	// printed them ("WARNING: ...").
+	Warnings []string
+}
+
+// challengeWarnings are the parts of yt-dlp's warnings that say it can't
+// solve YouTube's JS challenges (signature and n), and what each means.
+// Without a solution some formats are refused with HTTP 403.
+var challengeWarnings = []struct{ part, cause string }{
+	{"No supported JavaScript runtime could be found", "it found no JavaScript runtime"},
+	{"challenge solver script", "it has no challenge solver scripts"},
+	{"Signature solving failed", "it couldn't solve YouTube's signature challenge"},
+	{"n challenge solving failed", "it couldn't solve YouTube's n challenge"},
+}
+
+// challengeProblem says why yt-dlp couldn't solve YouTube's challenges,
+// as its warnings tell, or "" if nothing kept it from solving them.
+func challengeProblem(warnings []string) string {
+	var causes []string
+	for _, w := range challengeWarnings {
+		if slices.ContainsFunc(warnings, func(s string) bool { return strings.Contains(s, w.part) }) {
+			causes = append(causes, w.cause)
+		}
+	}
+	return strings.Join(causes, ", and ")
 }
 
 // Store is what an Updater needs from the database; *store.Store is one.
@@ -418,11 +451,14 @@ func (u *Updater) update(ctx context.Context) Result {
 	if err != nil {
 		return end(RolledBack, fmt.Sprintf("yt-dlp %s failed the check (%v), so %s stays in use.", r.To, err, r.From))
 	}
+	if why := challengeProblem(found.Warnings); why != "" {
+		return end(RolledBack, fmt.Sprintf("yt-dlp %s failed the check (%s), so %s stays in use.", r.To, why, r.From))
+	}
 	if err := u.use(venv); err != nil {
 		return end(Failed, "Couldn't switch to the new yt-dlp: "+err.Error())
 	}
 	keep = true
-	return end(Updated, fmt.Sprintf("yt-dlp %s passed the check (it extracted %q) and is now in use.", r.To, found))
+	return end(Updated, fmt.Sprintf("yt-dlp %s passed the check (it extracted %q) and is now in use.", r.To, found.Title))
 }
 
 // use makes the yt-dlp in venv the one in use, and removes all but it and

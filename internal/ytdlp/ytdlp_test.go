@@ -24,12 +24,14 @@ import (
 
 // pypi stands in for Python, pip and yt-dlp. The image's yt-dlp is
 // "yt-dlp" on the PATH; an install writes a "yt-dlp" whose contents are
-// its version into the venv; the check fails for the versions in broken.
+// its version into the venv; the check fails for the versions in broken,
+// and logs warns's warnings for the versions there.
 type pypi struct {
 	mu      sync.Mutex
 	image   string
 	latest  map[ytdlp.Channel]string
 	broken  map[string]string
+	warns   map[string][]string
 	down    bool
 	checked []check
 }
@@ -41,6 +43,7 @@ func newPyPI(image string) *pypi {
 		image:  image,
 		latest: map[ytdlp.Channel]string{ytdlp.Stable: image, ytdlp.Nightly: image},
 		broken: map[string]string{},
+		warns:  map[string][]string{},
 	}
 }
 
@@ -72,18 +75,18 @@ func (p *pypi) Version(_ context.Context, bin string) (string, error) {
 	return string(b), err
 }
 
-func (p *pypi) Extract(ctx context.Context, bin, proxy string) (string, error) {
+func (p *pypi) Extract(ctx context.Context, bin, proxy string) (ytdlp.Extraction, error) {
 	v, err := p.Version(ctx, bin)
 	if err != nil {
-		return "", err
+		return ytdlp.Extraction{}, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.checked = append(p.checked, check{v, proxy})
 	if msg, ok := p.broken[v]; ok {
-		return "", errors.New(msg)
+		return ytdlp.Extraction{}, errors.New(msg)
 	}
-	return "Me at the zoo", nil
+	return ytdlp.Extraction{Title: "Me at the zoo", Warnings: p.warns[v]}, nil
 }
 
 func (p *pypi) setDown(down bool) {
@@ -373,6 +376,57 @@ func TestAnUpdateThatFailsTheCheckIsRolledBack(t *testing.T) {
 	}
 	if got := h.status().Version; got != "2026.12.7" {
 		t.Errorf("version = %q, want the previous 2026.12.7", got)
+	}
+}
+
+// yt-dlp's warnings when it can't solve YouTube's JS challenges, as
+// yt-dlp 2026.12.6 logs them.
+const (
+	noJSRuntime     = "WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one"
+	solverSkipped   = "WARNING: [youtube] [jsc] Remote components challenge solver script (deno) and NPM package (deno) were skipped. These may be required to solve JS challenges. You can enable these downloads with  --remote-components ejs:github  (recommended) or  --remote-components ejs:npm , respectively. For more information and alternatives, refer to  https://github.com/yt-dlp/yt-dlp/wiki/EJS"
+	signatureFailed = "WARNING: [youtube] jNQXAC9IVRw: Signature solving failed: Some formats may be missing. Ensure you have a supported JavaScript runtime and challenge solver script distribution installed. Review any warnings presented before this message. For more details, refer to  https://github.com/yt-dlp/yt-dlp/wiki/EJS"
+	nFailed         = "WARNING: [youtube] jNQXAC9IVRw: n challenge solving failed: Some formats may be missing. Ensure you have a supported JavaScript runtime and challenge solver script distribution installed. Review any warnings presented before this message. For more details, refer to  https://github.com/yt-dlp/yt-dlp/wiki/EJS"
+)
+
+func TestAnUpdateThatCantSolveYouTubesChallengesIsRolledBack(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		warnings []string
+		cause    string
+	}{
+		{"no JS runtime", []string{noJSRuntime}, "found no JavaScript runtime"},
+		{"no solver scripts", []string{solverSkipped, nFailed}, "has no challenge solver scripts"},
+		{"signature", []string{signatureFailed}, "couldn't solve YouTube's signature challenge"},
+		{"n", []string{nFailed}, "couldn't solve YouTube's n challenge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHost(t)
+			h.pypi.release(ytdlp.Stable, "2026.12.7")
+			h.update()
+			h.pypi.release(ytdlp.Stable, "2026.12.9")
+			h.pypi.warns["2026.12.9"] = tc.warnings
+
+			r := h.update()
+			if r.Outcome != ytdlp.RolledBack || r.From != "2026.12.7" || r.To != "2026.12.9" {
+				t.Errorf("result = %+v, want rolled back from 2026.12.9 to 2026.12.7", r)
+			}
+			if !strings.Contains(r.Message, tc.cause) {
+				t.Errorf("message = %q, want it to say it %s", r.Message, tc.cause)
+			}
+			if got := h.inUse(); got != "2026.12.7" {
+				t.Errorf("in use = %q, want the previous 2026.12.7", got)
+			}
+		})
+	}
+}
+
+func TestOtherWarningsDontFailTheCheck(t *testing.T) {
+	h := newHost(t)
+	h.pypi.release(ytdlp.Stable, "2026.12.7")
+	h.pypi.warns["2026.12.7"] = []string{"WARNING: [youtube] jNQXAC9IVRw: Some web client https formats have been skipped as they are missing a URL."}
+
+	if r := h.update(); r.Outcome != ytdlp.Updated {
+		t.Errorf("result = %+v, want updated", r)
 	}
 }
 

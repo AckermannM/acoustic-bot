@@ -35,8 +35,8 @@ func (fakePyPI) Version(_ context.Context, bin string) (string, error) {
 	return string(b), err
 }
 
-func (fakePyPI) Extract(context.Context, string, string) (string, error) {
-	return "Me at the zoo", nil
+func (fakePyPI) Extract(context.Context, string, string) (ytdlp.Extraction, error) {
+	return ytdlp.Extraction{Title: "Me at the zoo"}, nil
 }
 
 // newYtDlp is the Host's yt-dlp Updater on db, with fakePyPI; features

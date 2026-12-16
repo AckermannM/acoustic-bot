@@ -1,6 +1,6 @@
 # Deploying acoustic-bot
 
-acoustic-bot ships as one Docker image, `ghcr.io/ackermannm/acoustic-bot`, for linux/amd64 and linux/arm64. It contains the Host with its web UI, an LGPL build of FFmpeg and yt-dlp from PyPI. The notices for all three are in `/usr/share/doc/acoustic-bot/` inside the image.
+acoustic-bot ships as one Docker image, `ghcr.io/ackermannm/acoustic-bot`, for linux/amd64 and linux/arm64. It contains the Host with its web UI, an LGPL build of FFmpeg, and yt-dlp from PyPI with its challenge solver scripts (`yt-dlp-ejs`) and Deno to run them. The notices are in `/usr/share/doc/acoustic-bot/` inside the image.
 
 ## With Compose behind Traefik
 
@@ -201,6 +201,8 @@ yt-dlp traffic leaves through an Egress on a home network, which dials in over t
 ## yt-dlp updates
 
 The image pins a yt-dlp version, but YouTube changes faster than images are rebuilt. Once a day (first a few minutes after start) the Host installs the latest yt-dlp from PyPI into a new venv in `yt-dlp/` on the data volume, checks it with a short extraction and only then switches to it; if the check fails, the previous version stays in use. The version in use and the one before are kept; until the first update, the image's yt-dlp is in use.
+
+YouTube makes yt-dlp solve JavaScript challenges before it hands out the media; without solving them, some downloads fail with `HTTP Error 403: Forbidden`. So the image has Deno, which yt-dlp finds on the `PATH` and runs YouTube's code in, sandboxed, and yt-dlp's challenge solver scripts (`yt-dlp-ejs`) from PyPI. The scripts must match yt-dlp, so each update installs exactly the version the new yt-dlp names, and nothing else. The check fails, and the previous version stays in use, if the new yt-dlp finds no JavaScript runtime, has no solver scripts or can't solve a challenge; the update's message says which. Deno is updated only with the image: if a new yt-dlp needs a newer one, its updates fail the check until the image is updated.
 
 Owners set it under *Administration → Host settings → yt-dlp updates*, which also shows the version in use and how the last update went:
 
