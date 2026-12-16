@@ -47,11 +47,13 @@ func TestAConfirmedPlaylistSaveAnswersAtOnceAndQueuesItsItemsAsPending(t *testin
 		t.Errorf("answer = %+v, want job %d", got, o.Job)
 	}
 
+	// Item 0 plays, then buffers once its download reports progress: wait
+	// for both.
 	var st pendingStatus
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		st = decodeAs[pendingStatus](t, h.owner.do(http.MethodGet, base, ""))
-		if st.Status.Playing != nil || time.Now().After(deadline) {
+		if (st.Status.Playing != nil && st.Status.Buffering != nil) || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)

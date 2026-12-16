@@ -1,7 +1,6 @@
 package server_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -156,29 +155,21 @@ func youAreHere(t *testing.T, res *httptest.ResponseRecorder) bool {
 	}](t, res).YouAreHere
 }
 
-// nextHere reads up to the next "instance" event for the Instance id and
-// returns whether it says the User is in its channel.
-func (s *eventStream) nextHere(id int64) bool {
+// untilHere reads up to the "instance" event in which the Instance id
+// says whether the User is in its channel as here wants; what names the
+// change waited for.
+func (s *eventStream) untilHere(what string, id int64, here bool) {
 	s.t.Helper()
-	for {
-		_, data, err := s.conn.Read(s.ctx)
-		if err != nil {
-			s.t.Fatal(err)
-		}
-		var e struct {
-			Type     string `json:"type"`
-			Instance *struct {
-				ID         int64 `json:"id"`
-				YouAreHere bool  `json:"youAreHere"`
-			} `json:"instance"`
-		}
-		if err := json.Unmarshal(data, &e); err != nil {
-			s.t.Fatal(err)
-		}
-		if e.Type == "instance" && e.Instance != nil && e.Instance.ID == id {
-			return e.Instance.YouAreHere
-		}
+	type instanceEvent struct {
+		Type     string `json:"type"`
+		Instance *struct {
+			ID         int64 `json:"id"`
+			YouAreHere bool  `json:"youAreHere"`
+		} `json:"instance"`
 	}
+	until(s, fmt.Sprintf("%s: no event with youAreHere %v", what, here), func(e instanceEvent) bool {
+		return e.Type == "instance" && e.Instance != nil && e.Instance.ID == id && e.Instance.YouAreHere == here
+	})
 }
 
 func TestAnInstanceTellsEachUserWhetherTheyAreInItsChannel(t *testing.T) {
@@ -193,9 +184,7 @@ func TestAnInstanceTellsEachUserWhetherTheyAreInItsChannel(t *testing.T) {
 
 	ev := h.events(pat)
 	client := h.joinAs(pat, music)
-	if !ev.nextHere(music.ID) {
-		t.Error("event after joining: not youAreHere, want it")
-	}
+	ev.untilHere("after joining", music.ID, true)
 	if !youAreHere(t, pat.do(http.MethodGet, path, "")) {
 		t.Error("after joining: not youAreHere, want it")
 	}
@@ -204,9 +193,7 @@ func TestAnInstanceTellsEachUserWhetherTheyAreInItsChannel(t *testing.T) {
 	}
 
 	h.platform.MoveClient(client, "3")
-	if ev.nextHere(music.ID) {
-		t.Error("event after leaving: youAreHere, want not")
-	}
+	ev.untilHere("after leaving", music.ID, false)
 }
 
 func TestLinkingAndUnlinkingAVoiceIdentityTellsTheUserAtOnce(t *testing.T) {
@@ -235,12 +222,8 @@ func TestLinkingAndUnlinkingAVoiceIdentityTellsTheUserAtOnce(t *testing.T) {
 	if _, err := h.db.RedeemLinkCode(t.Context(), decodeAs[linkCodeBody](t, res).Code, "uid-pat", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if !patEvents.nextHere(music.ID) {
-		t.Error("pat, after !link: not youAreHere, want it")
-	}
-	if samEvents.nextHere(music.ID) {
-		t.Error("sam, after losing the identity: youAreHere, want not")
-	}
+	patEvents.untilHere("pat, after !link", music.ID, true)
+	samEvents.untilHere("sam, after losing the identity", music.ID, false)
 
 	ids := pat.voiceIdentities()
 	if len(ids) != 1 {
@@ -249,14 +232,10 @@ func TestLinkingAndUnlinkingAVoiceIdentityTellsTheUserAtOnce(t *testing.T) {
 	if res := pat.do(http.MethodDelete, fmt.Sprintf("/api/v1/session/voice-identities/%d", ids[0].ID), ""); res.Code != http.StatusNoContent {
 		t.Fatalf("unlink: status = %d", res.Code)
 	}
-	if patEvents.nextHere(music.ID) {
-		t.Error("pat, after unlinking: youAreHere, want not")
-	}
+	patEvents.untilHere("pat, after unlinking", music.ID, false)
 
 	if res := h.owner.do(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/voice-identities", pu.ID), `{"uid":"uid-pat"}`); res.Code != http.StatusCreated {
 		t.Fatalf("link by hand: status = %d, body %s", res.Code, res.Body)
 	}
-	if !patEvents.nextHere(music.ID) {
-		t.Error("pat, after a link by hand: not youAreHere, want it")
-	}
+	patEvents.untilHere("pat, after a link by hand", music.ID, true)
 }
