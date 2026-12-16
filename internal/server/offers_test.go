@@ -17,6 +17,7 @@ type offerBody struct {
 		Playlist string `json:"playlist"`
 		Items    int    `json:"items"`
 		Count    int    `json:"count"`
+		Skipped  int    `json:"skipped"`
 	} `json:"offer"`
 }
 

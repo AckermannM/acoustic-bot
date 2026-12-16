@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/streams"
+	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
 // Why Cancel and Confirm refuse. Their texts are fit to show the caller.
@@ -40,6 +42,9 @@ var (
 	ErrNotYourOffer = errors.New("only whoever started a link job may confirm it")
 	// ErrNotOffered refuses to confirm a job that runs.
 	ErrNotOffered = errors.New("that link job isn't waiting for a confirmation")
+	// ErrNothingElse fails a playlist Stream whose only item was skipped
+	// (Playlists.Skip).
+	ErrNothingElse = errors.New("that playlist has nothing in it but the video that played already")
 )
 
 // Hold is how long an offered job holds the playlist it read: confirmed
@@ -120,15 +125,34 @@ const (
 )
 
 // Playlists says what a job does once it has read a playlist.
-type Playlists int
+type Playlists struct {
+	// Offer stops at a playlist and offers it, to be confirmed
+	// (Jobs.Confirm) or cancelled; else the job carries on at once.
+	Offer bool
+	// Skip is a link to a video handled already, such as the one a link
+	// named besides its playlist, that played: the playlist's item of
+	// that video (ytdlp.SameVideo) isn't queued, nor counted in the
+	// offer. A save still adds it to the Library Playlist. "" skips none.
+	Skip string
+}
 
-const (
+var (
 	// TakePlaylists carries on with a playlist at once, as chat does.
-	TakePlaylists Playlists = iota
-	// OfferPlaylists stops at a playlist and offers it, to be confirmed
-	// (Jobs.Confirm) or cancelled, as the web does.
-	OfferPlaylists
+	TakePlaylists = Playlists{}
+	// OfferPlaylists stops at a playlist and offers it, as the web does.
+	OfferPlaylists = Playlists{Offer: true}
 )
+
+// Skipping is p, skipping the playlist's item of the video link names.
+func (p Playlists) Skipping(link string) Playlists {
+	p.Skip = link
+	return p
+}
+
+// skips reports whether p skips the item from link.
+func (p Playlists) skips(link string) bool {
+	return p.Skip != "" && ytdlp.SameVideo(p.Skip, link)
+}
 
 // look is a job's work on the job's context. One that finds a playlist
 // gives an Outcome with its Offer, and carry: the rest of the work, from
@@ -196,11 +220,17 @@ func (j *Jobs) Stream(ctx context.Context, link string, user int64, p Playlists)
 		if err != nil || l == nil {
 			return Outcome{Tracks: found.Tracks, List: found.List}, nil, err
 		}
+		rest := *l
+		rest.Tracks = slices.DeleteFunc(slices.Clone(l.Tracks), func(t instance.Track) bool { return p.skips(t.URL) })
+		skipped := len(l.Tracks) - len(rest.Tracks)
+		if len(rest.Tracks) == 0 {
+			return Outcome{}, nil, ErrNothingElse
+		}
 		carry := func(ctx context.Context, _ *Job, _ Place) (Outcome, error) {
-			tracks, err := j.o.Streams.Start(ctx, l)
+			tracks, err := j.o.Streams.Start(ctx, &rest)
 			return Outcome{Tracks: tracks}, err
 		}
-		return Outcome{Offer: &progress.Playlist{Name: l.Name, Items: l.Items, Count: len(l.Tracks)}}, carry, nil
+		return Outcome{Offer: &progress.Playlist{Name: l.Name, Items: l.Items, Count: len(rest.Tracks), Skipped: skipped}}, carry, nil
 	})
 }
 
@@ -219,10 +249,17 @@ func (j *Jobs) Save(ctx context.Context, link string, user int64, perms access.S
 		if err != nil || l == nil {
 			return Outcome{Saved: res, List: res.List}, nil, err
 		}
-		carry := func(ctx context.Context, job *Job, place Place) (Outcome, error) {
-			return j.savePlaylist(ctx, job, l, user, place)
+		offer := l.Playlist
+		for _, e := range l.Entries {
+			if p.skips(e.Link) {
+				offer.Count--
+				offer.Skipped++
+			}
 		}
-		return Outcome{Offer: &l.Playlist}, carry, nil
+		carry := func(ctx context.Context, job *Job, place Place) (Outcome, error) {
+			return j.savePlaylist(ctx, job, l, user, p, place)
+		}
+		return Outcome{Offer: &offer}, carry, nil
 	})
 }
 
@@ -332,7 +369,7 @@ func (j *Jobs) run(ctx context.Context, job *Job, p Playlists, place Place, run 
 		defer cancel()
 		out, carry, err := run(ctx)
 		if err == nil && carry != nil {
-			if p == OfferPlaylists && j.offer(job, run, carry) {
+			if p.Offer && j.offer(job, run, carry) {
 				job.offered(*out.Offer)
 				return
 			}

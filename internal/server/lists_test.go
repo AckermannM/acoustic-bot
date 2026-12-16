@@ -2,7 +2,9 @@ package server_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -64,5 +66,63 @@ func TestAVideoFromAPlaylistSavedAloneNamesThePlaylist(t *testing.T) {
 	}
 	if got := decodeAs[inPlaylist](t, res); got.PlaylistLink != wholePlaylist {
 		t.Errorf("playlistLink = %q, want the playlist's own link", got.PlaylistLink)
+	}
+}
+
+// skipOffer asks c to queue the playlist link through route, skipping the
+// video skip, and returns the offer.
+func (h *host) skipOffer(c *client, base, route, link, skip string) offerBody {
+	h.t.Helper()
+	res := c.do(http.MethodPost, base+route, fmt.Sprintf(`{"url":%q,"queue":true,"skip":%q}`, link, skip))
+	got := decodeAs[offerBody](h.t, res)
+	if res.Code != http.StatusOK || got.Offer == nil {
+		h.t.Fatalf("look up %s: status = %d, body %s; want an offer", link, res.Code, res.Body)
+	}
+	return got
+}
+
+func TestQueueingThePlaylistOfAVideoThatPlayedSkipsTheVideo(t *testing.T) {
+	h, _, base := newLinkHost(t)
+	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/1"}`)
+	o := h.skipOffer(h.owner, base, "/streams", "https://x/playlist", "https://x/1").Offer
+	if o.Items != 3 || o.Count != 2 || o.Skipped != 1 {
+		t.Errorf("offer = %+v, want 3 items, 2 to queue, 1 skipped", o)
+	}
+	res := h.owner.do(http.MethodPost, fmt.Sprintf("%s/streams/%d/confirm", base, o.Job), `{"queue":true}`)
+	if res.Code != http.StatusOK {
+		t.Fatalf("confirm: status = %d, body %s", res.Code, res.Body)
+	}
+	st := decodeAs[streamedBody](t, res).Status
+	var queued []string
+	for _, q := range st.Queue {
+		queued = append(queued, q.Track.Title)
+	}
+	if st.Playing == nil || st.Playing.Title != "1" || !slices.Equal(queued, []string{"Item 0", "Item 2"}) {
+		t.Errorf("playing %+v, queue %q; want 1 playing, the playlist but it queued", st.Playing, queued)
+	}
+}
+
+func TestSavingThePlaylistOfAVideoThatWasSavedQueuesTheRest(t *testing.T) {
+	h, _, base := newSaveHost(t)
+	h.mustDo(http.MethodPost, base+"/downloads", `{"url":"https://x/list/0"}`)
+	events := h.events(h.owner)
+	o := h.skipOffer(h.owner, base, "/downloads", "https://x/list", "https://x/list/0").Offer
+	if o.Items != 2 || o.Count != 1 || o.Skipped != 1 {
+		t.Errorf("offer = %+v, want 2 items, 1 to save and queue, 1 skipped", o)
+	}
+	res := h.owner.do(http.MethodPost, fmt.Sprintf("%s/downloads/%d/confirm", base, o.Job), `{"queue":true}`)
+	if res.Code != http.StatusAccepted {
+		t.Fatalf("confirm: status = %d, body %s", res.Code, res.Body)
+	}
+	jobs := events.untilJobEnds()
+	if last := jobs[len(jobs)-1]; last.Phase != "done" || last.Saved != 2 {
+		t.Errorf("the save ended %+v, want done, both items in the Playlist", last)
+	}
+	st := decodeAs[pendingStatus](t, h.owner.do(http.MethodGet, base, "")).Status
+	if p := st.Playing; p == nil || p.Title != "list/0" {
+		t.Errorf("playing %+v, want the video saved first", p)
+	}
+	if q := st.Queue; len(q) != 1 || q[0].Track.Title != "Item 1" {
+		t.Errorf("Queue = %+v, want only Item 1", q)
 	}
 }

@@ -61,11 +61,14 @@ type Report struct {
 
 // Playlist is a playlist a job read: its name and how many items it
 // has, and how many of them the job would play or save, the Host's cap
-// and unplayable items left out.
+// and unplayable items left out. Skipped is how many of its items the
+// job was asked to leave out, as handled already (the video a link named
+// besides it); Count leaves them out too.
 type Playlist struct {
-	Name  string
-	Items int
-	Count int
+	Name    string
+	Items   int
+	Count   int
+	Skipped int
 }
 
 // Tally counts a playlist save's items: Saved of Total are saved, Failed

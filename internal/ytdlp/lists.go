@@ -97,6 +97,18 @@ func playlistOf(link string) string {
 	return ""
 }
 
+// SameVideo reports whether links a and b name the same video: by its ID
+// for YouTube links, whatever their form (watch, youtu.be, shorts, with a
+// list or not), else by the link itself.
+func SameVideo(a, b string) bool {
+	ya, okA := readYouTube(a)
+	yb, okB := readYouTube(b)
+	if okA && okB && ya.video != "" {
+		return ya.video == yb.video
+	}
+	return strings.TrimSpace(a) == strings.TrimSpace(b)
+}
+
 // isMix reports whether info is a Mix that yt-dlp expanded, whatever link
 // led to it.
 func (i Info) isMix() bool {

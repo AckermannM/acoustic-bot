@@ -98,7 +98,7 @@ func (a *api) downloadLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	// The job ends with the request: closing the page cancels it.
-	a.playSaved(w, r, c, in, req.Queue, a.o.Jobs.Save(r.Context(), req.URL, c.user.ID, c.perms, linkjobs.OfferPlaylists, nil))
+	a.playSaved(w, r, c, in, req.Queue, a.o.Jobs.Save(r.Context(), req.URL, c.user.ID, c.perms, req.playlists(), nil))
 }
 
 // confirmedSave answers the confirmation of a playlist save: the job, as

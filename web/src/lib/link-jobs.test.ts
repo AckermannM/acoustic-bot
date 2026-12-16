@@ -94,21 +94,24 @@ describe("saveSummary", () => {
 });
 
 describe("wholePlaylist", () => {
-  const list = "https://www.youtube.com/playlist?list=PL1";
-
-  it("offers to queue the playlist after Play or Queue", () => {
-    expect(wholePlaylist("stream", false, list)).toEqual({
-      title: "It was part of a playlist",
-      description: `Only the video played. The playlist: ${list}`,
+  it("asks to queue the rest of the playlist after Play or Queue", () => {
+    expect(wholePlaylist("stream", "Song")).toEqual({
+      title: "Song is part of a playlist",
+      description: "Queue the rest of it?",
       action: "Queue playlist",
     });
-    expect(wholePlaylist("stream", true, list).description).toBe(`Only the video was queued. The playlist: ${list}`);
-    expect(wholePlaylist("stream", true, list).action).toBe("Queue playlist");
   });
 
-  it("offers to save the playlist after Play & save", () => {
-    expect(wholePlaylist("save", false, list).description).toBe(`Only the video was saved. The playlist: ${list}`);
-    expect(wholePlaylist("save", false, list).action).toBe("Save playlist");
+  it("asks to save the rest of the playlist after Play & save", () => {
+    expect(wholePlaylist("save", "Song")).toEqual({
+      title: "Song is part of a playlist",
+      description: "Save the rest of it?",
+      action: "Save playlist",
+    });
+  });
+
+  it("names no URL", () => {
+    expect(wholePlaylist("stream", "").title).toBe("This video is part of a playlist");
   });
 });
 
@@ -122,6 +125,18 @@ describe("offerText", () => {
   it("says only the first will be queued when there are more", () => {
     expect(offerText({ ...offer, items: 250, count: 100 })).toBe(
       "Chill has 250 items. The first 100 will be queued. This may take a few minutes.",
+    );
+  });
+
+  it("says the rest of a playlist will be queued when its video was left out", () => {
+    expect(offerText({ ...offer, items: 3, count: 2, skipped: 1 })).toBe(
+      "Chill has 3 items. The other 2 will be queued. This may take a few minutes.",
+    );
+    expect(offerText({ ...offer, items: 2, count: 1, skipped: 1 })).toBe(
+      "Chill has 2 items. The other one will be queued. This may take a few minutes.",
+    );
+    expect(offerText({ ...offer, items: 250, count: 100, skipped: 1 })).toBe(
+      "Chill has 250 items. The first 100 of the others will be queued. This may take a few minutes.",
     );
   });
 

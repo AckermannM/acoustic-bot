@@ -253,12 +253,12 @@ func (it *item) finish(t instance.Track, err error) {
 }
 
 // savePlaylist saves the playlist l for user as job, in the background
-// as Saving playlists says, and returns what it saved once it ended. It
+// as Saving playlists says, queueing none of the items p skips, and returns what it saved once it ended. It
 // fails only if the save couldn't begin, a SavingError if another save
 // of user's runs; a cancelled save gives what it saved, with
 // context.Canceled, and one stopped by downloading links going off what
 // it saved, with no error.
-func (j *Jobs) savePlaylist(ctx context.Context, job *Job, l *downloads.Listing, user int64, place Place) (Outcome, error) {
+func (j *Jobs) savePlaylist(ctx context.Context, job *Job, l *downloads.Listing, user int64, p Playlists, place Place) (Outcome, error) {
 	s := newSave(job, user, l)
 	j.mu.Lock()
 	if err := j.savingLocked(user); err != nil {
@@ -279,9 +279,11 @@ func (j *Jobs) savePlaylist(ctx context.Context, job *Job, l *downloads.Listing,
 	res := downloads.Result{Playlist: &playlist}
 	out := Outcome{}
 	if place != nil {
-		pending := make([]instance.Track, len(l.Entries))
-		for i, e := range l.Entries {
-			pending[i] = instance.Track{Pending: job.id, URL: e.Link, Title: e.Title, Artist: e.Artist, Duration: e.Duration, Requester: user}
+		pending := make([]instance.Track, 0, len(l.Entries))
+		for _, e := range l.Entries {
+			if !p.skips(e.Link) {
+				pending = append(pending, instance.Track{Pending: job.id, URL: e.Link, Title: e.Title, Artist: e.Artist, Duration: e.Duration, Requester: user})
+			}
 		}
 		if err := place(pending); err != nil {
 			j.o.Log.Warn("a playlist save's items weren't queued", "job", job.id, "err", err)

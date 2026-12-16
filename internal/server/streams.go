@@ -12,10 +12,21 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
-// streamRequest is a link to play as a Stream now, or to queue.
+// streamRequest is a link to play as a Stream now, or to queue. Skip,
+// if set, is a link to a video handled already, such as the one a link
+// named besides its playlist: if url is a playlist, its item of that
+// video is left out of the offer and of what is queued (a save still
+// adds it to the Library Playlist).
 type streamRequest struct {
 	URL   string `json:"url"`
 	Queue bool   `json:"queue"`
+	Skip  string `json:"skip"`
+}
+
+// playlists is how a web link request takes a playlist: offered first,
+// skipping the video it names.
+func (req streamRequest) playlists() linkjobs.Playlists {
+	return linkjobs.OfferPlaylists.Skipping(strings.TrimSpace(req.Skip))
 }
 
 // streamLink plays a link as the caller's Stream now, or adds it to the
@@ -45,7 +56,7 @@ func (a *api) streamLink(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	// The job ends with the request: closing the page cancels it.
-	a.playStreams(w, r, c, in, req.Queue, a.o.Jobs.Stream(r.Context(), req.URL, c.user.ID, linkjobs.OfferPlaylists))
+	a.playStreams(w, r, c, in, req.Queue, a.o.Jobs.Stream(r.Context(), req.URL, c.user.ID, req.playlists()))
 }
 
 // confirmStream carries on a Stream job that offered a playlist: it

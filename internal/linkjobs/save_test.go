@@ -228,6 +228,45 @@ func TestAConfirmedPlaylistSaveQueuesEveryItemAsPendingAndSavesThemInOrderInTheB
 	}
 }
 
+func TestAPlaylistSavedSkippingItsVideoAddsItToThePlaylistButQueuesTheRest(t *testing.T) {
+	f := newSaveFixture(t)
+	// Play & save saved item b, from a link that named it and the playlist.
+	f.tube.infos[track("b")] = ytdlp.Info{Type: "video", Title: "Item b", Uploader: "Band", Seconds: 60, WebpageURL: track("b")}
+	if _, err := f.ended(t, f.jobs.Save(t.Context(), track("b"), f.user.ID, creator, linkjobs.TakePlaylists, nil)); err != nil {
+		t.Fatal(err)
+	}
+	played := "https://www.youtube.com/watch?v=b&list=PLroad&index=2"
+	job := f.jobs.Save(t.Context(), road, f.user.ID, creator, linkjobs.OfferPlaylists.Skipping(played), nil)
+	out, err := job.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.Offer; o == nil || o.Items != 4 || o.Count != 3 || o.Skipped != 1 {
+		t.Fatalf("offer = %+v, want 4 items, 3 to save and queue, 1 skipped", o)
+	}
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), f.user.ID, linkjobs.Save, f.queue.place); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ended(t, job); err != nil {
+		t.Fatal(err)
+	}
+	f.queue.mu.Lock()
+	var placed []string
+	for _, p := range f.queue.placed {
+		placed = append(placed, name(p.URL))
+	}
+	f.queue.mu.Unlock()
+	if !slices.Equal(placed, []string{"a", "c", "d"}) {
+		t.Errorf("queued %q, want the playlist but b, in order", placed)
+	}
+	if p, err := f.db.PlaylistBySourceURL(t.Context(), road); err != nil || p.Length != 4 {
+		t.Errorf("Playlist = %+v, %v; want all 4 items, b too", p, err)
+	}
+	if got := f.tube.downloaded(); got != "bacd" {
+		t.Errorf("downloaded %q, want b once, then the rest", got)
+	}
+}
+
 func TestThePlaylistExistsBeforeTheFirstItemIsSaved(t *testing.T) {
 	f := newSaveFixture(t)
 	release := f.gate("a")

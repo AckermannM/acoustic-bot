@@ -13,6 +13,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/ytdlp"
 )
 
 // saver is a fake Downloader: the list link is the playlist "Road trip"
@@ -246,6 +247,44 @@ func TestAPlaylistSaveIsOfferedWithHowManyWillBeSaved(t *testing.T) {
 	}
 	if reads, saved := s.counts(); reads != 1 || !slices.Equal(saved, []string{"Road trip"}) || len(out.Saved.Tracks) != 1 {
 		t.Errorf("read %d times, saved %q, outcome %+v; want one read and the playlist saved", reads, saved, out)
+	}
+}
+
+func TestAPlaylistStreamedSkippingItsVideoLeavesItOutOfTheOfferAndTheQueue(t *testing.T) {
+	f := newFixture(t)
+	f.tube.hang = nil
+	// The video that played already, by another link of it.
+	played := "https://youtu.be/song?list=PL1"
+	job := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists.Skipping(played))
+	out, err := job.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.Offer; o == nil || o.Items != 3 || o.Count != 2 || o.Skipped != 1 {
+		t.Errorf("offer = %+v, want 3 items, 2 to queue, 1 skipped", o)
+	}
+	if _, err := f.jobs.Confirm(t.Context(), job.ID(), 3, linkjobs.Stream, nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err = job.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, tr := range out.Tracks {
+		titles = append(titles, tr.Title)
+	}
+	if !slices.Equal(titles, []string{"Slow", "Three"}) {
+		t.Errorf("Tracks = %q, want the playlist but Song, in order", titles)
+	}
+}
+
+func TestAPlaylistOfOnlyTheSkippedVideoHasNothingElseToStream(t *testing.T) {
+	f := newFixture(t)
+	f.tube.infos[list] = ytdlp.Info{Type: "playlist", Title: "Single", Entries: []ytdlp.Info{{URL: song, Title: "Song"}}}
+	out, err := f.jobs.Stream(t.Context(), list, 3, linkjobs.OfferPlaylists.Skipping(song)).Wait(t.Context())
+	if !errors.Is(err, linkjobs.ErrNothingElse) || out.Offer != nil {
+		t.Errorf("outcome = %+v, %v; want ErrNothingElse and no offer", out, err)
 	}
 }
 

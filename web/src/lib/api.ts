@@ -320,10 +320,11 @@ export const enqueueStation = (id: number, stationId: number, front = false) =>
 /**
  * Plays a link (YouTube, SoundCloud, …) as a Stream now, or adds it to the end of the Queue.
  * Answers once it can play, which may take a while. A playlist link it doesn't queue: it answers
- * with an offer, for confirmStream.
+ * with an offer, for confirmStream. skip, a link to a video that played already, leaves that
+ * video out of the playlist.
  */
-export const streamLink = (id: number, url: string, queue = false) =>
-  call<(Instance & InPlaylist) | Offered>("POST", `/instances/${id}/streams`, { url, queue });
+export const streamLink = (id: number, url: string, queue = false, skip?: string) =>
+  call<(Instance & InPlaylist) | Offered>("POST", `/instances/${id}/streams`, { url, queue, skip });
 
 /**
  * Confirms a playlist streamLink offered: its first item plays now and the others next, or all are
@@ -342,6 +343,8 @@ export type Offer = {
   playlist: string;
   items: number;
   count: number;
+  /** How many of its items were left out of count as the request's skip asked: the video handled already. */
+  skipped?: number;
 };
 
 /** A link request's answer when its link is a playlist. */
@@ -420,10 +423,11 @@ export type Saved = {
 /**
  * Play & save: downloads a link into the Library, then plays it now or adds it to the end of the
  * Queue. A link already in the Library isn't downloaded again. A new playlist link it doesn't
- * save: it answers with an offer, for confirmSave.
+ * save: it answers with an offer, for confirmSave. skip, a link to a video saved already, is
+ * still added to the playlist's Playlist but not queued again.
  */
-export const downloadLink = (id: number, url: string, queue = false) =>
-  call<Saved | Offered>("POST", `/instances/${id}/downloads`, { url, queue });
+export const downloadLink = (id: number, url: string, queue = false, skip?: string) =>
+  call<Saved | Offered>("POST", `/instances/${id}/downloads`, { url, queue, skip });
 
 /**
  * Confirms a playlist downloadLink offered, and answers at once: the save runs in the background.

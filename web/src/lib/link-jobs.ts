@@ -70,24 +70,32 @@ export function saveSummary(job: LinkJob): { tone: "success" | "error" | "info";
 /** What a playlist offer asks the User to confirm, in a few sentences. */
 export function offerText(o: Offer): string {
   const where = o.kind === "save" ? "saved to the Library and queued" : "queued";
-  const which = o.count === 1 ? "It" : o.count < o.items ? `The first ${o.count}` : `All ${o.count}`;
+  const skipped = o.skipped ?? 0;
+  const all = o.count + skipped >= o.items;
+  const which = skipped
+    ? all
+      ? o.count === 1
+        ? "The other one"
+        : `The other ${o.count}`
+      : `The first ${o.count} of the others`
+    : o.count === 1
+      ? "It"
+      : all
+        ? `All ${o.count}`
+        : `The first ${o.count}`;
   return `${o.playlist} has ${items(o.items)}. ${which} will be ${where}. This may take a few minutes.`;
 }
 
 /**
- * The toast after a link that named a video and its playlist played,
- * queued or saved only the video: where the playlist is, and the button
- * that queues all of it as its kind did (saving it too after Play & save).
+ * What the Link job dialog asks after a link that named a video and its
+ * playlist played, queued or saved only the video (titled title): whether
+ * to queue the rest of the playlist as its kind did, saving it too after
+ * Play & save.
  */
-export function wholePlaylist(
-  kind: LinkJob["kind"],
-  queue: boolean,
-  playlistLink: string,
-): { title: string; description: string; action: string } {
-  const done = kind === "save" ? "was saved" : queue ? "was queued" : "played";
+export function wholePlaylist(kind: LinkJob["kind"], title: string): { title: string; description: string; action: string } {
   return {
-    title: "It was part of a playlist",
-    description: `Only the video ${done}. The playlist: ${playlistLink}`,
+    title: `${title || "This video"} is part of a playlist`,
+    description: kind === "save" ? "Save the rest of it?" : "Queue the rest of it?",
     action: kind === "save" ? "Save playlist" : "Queue playlist",
   };
 }

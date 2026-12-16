@@ -10,8 +10,9 @@
   // there first, and nothing is queued until the User confirms it. A
   // confirmed Play & save of a playlist runs in the background: its items
   // are queued as pending items at once, and a toast follows the save. A
-  // link to a video in a playlist plays only the video; its toast's button
-  // queues the whole playlist the same way, offer first.
+  // link to a video in a playlist plays only the video; the dialog then
+  // asks whether to queue the rest of the playlist the same way, offer
+  // first.
   // What plays now is in the player bar, not here.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
@@ -34,7 +35,6 @@
     type Instance,
     type LinkJob,
     type Offer,
-    type InPlaylist,
     type PlayingTrack,
     type Saved,
   } from "$lib/api";
@@ -43,7 +43,6 @@
   import type { Instances } from "$lib/instances.svelte";
   import { isOn, type Features } from "$lib/features";
   import { toast } from "svelte-sonner";
-  import { onDestroy } from "svelte";
 
   let { instances, features, onCreateInstance }: {
     instances: Instances;
@@ -88,75 +87,103 @@
     i.permissions.includes("playback.control");
 
   // The link Play, Queue or Play & save looks up now, its Link job as
-  // heard of, and the playlist it offers while the User decides.
+  // heard of, and the playlist it offers or the question it asks while the
+  // User decides.
   let running = $state<{
     title: string;
     action: string;
+    /** The link shown in the dialog; "" for none. */
     link: string;
     job: LinkJob | null;
     cancelling: boolean;
     offer: Offer | null;
+    ask: Ask | null;
     decide?: (yes: boolean) => void;
   } | null>(null);
+  type Ask = ReturnType<typeof wholePlaylist>;
 
-  // Runs the link typed in, or else the one given, such as a playlist's
-  // own link from the toast after its video played.
-  async function runLink(i: Instance, kind: LinkJob["kind"], queue: boolean, given?: string) {
-    const url = given ?? link.trim();
+  // Runs the link typed in. If it named a video and its playlist, only the
+  // video plays (or is queued or saved); then the same dialog asks whether
+  // to queue the rest of the playlist, and if so carries on with it, offer
+  // first, leaving out the video that played.
+  async function runLink(i: Instance, kind: LinkJob["kind"], queue: boolean) {
+    const url = link.trim();
     if (!url || running) return;
-    const follower = new Follower(url, kind);
-    running = {
-      title: kind === "save" ? "Saving the link" : queue ? "Queueing the link" : "Playing the link",
-      action: kind === "save" ? "Play & save" : queue ? "Queue" : "Play",
-      link: url,
-      job: null,
-      cancelling: false,
-      offer: null,
-    };
-    const stop = onLinkJob((j) => {
-      if (!running || !follower.hear(j)) return;
-      const first = running.job === null;
-      running.job = j;
-      // Cancel was asked for before the job was heard of.
-      if (first && running.cancelling) cancelJob(j.id);
-    });
+    running = { title: "", action: "", link: url, job: null, cancelling: false, offer: null, ask: null };
     fetching = true;
     failed = null;
     try {
-      if (kind === "stream") {
-        let answer = await streamLink(i.id, url, queue);
-        if (isOffer(answer)) {
-          if (!(await decide(answer.offer, follower))) return;
-          answer = await confirmStream(i.id, answer.offer.job, queue);
-        }
-        const { playlistLink, ...played } = answer;
-        instances.replace(played);
-        tellWholePlaylist(i, kind, queue, { playlistLink });
-      } else {
-        const answer = await downloadLink(i.id, url, queue);
-        if (isOffer(answer)) {
-          if (!(await decide(answer.offer, follower))) return;
-          // The save runs in the background: the dialog closes, and a
-          // toast follows it.
-          const { job } = await confirmSave(i.id, answer.offer.job, queue);
-          followSave(follower.job?.id === job.id && follower.job.phase !== "offered" ? follower.job : job);
-          if (!given) link = "";
-          return;
-        }
-        instances.replace(answer.instance);
-        tellSaved(answer);
-        tellWholePlaylist(i, kind, queue, answer);
+      const result = await lookUp(i, kind, queue, url);
+      if (result === "declined") return;
+      link = "";
+      if (result && (await ask(wholePlaylist(kind, result.title)))) {
+        await lookUp(i, kind, true, result.playlist, url);
       }
-      if (!given) link = "";
     } catch (e) {
       if (!(e instanceof ApiError && e.code === "link-job-cancelled")) {
         failed = { instance: i.id, message: e instanceof Error ? e.message : String(e) };
       }
     } finally {
-      stop();
-      follower.stop();
       running = null;
       fetching = false;
+    }
+  }
+
+  // One request of runLink's, in its dialog: plays, queues or saves url,
+  // leaving out of a playlist the video skip names. It gives the playlist
+  // the link named besides its video, with the video's title; null if
+  // none; "declined" if the User cancelled the playlist's offer.
+  async function lookUp(
+    i: Instance,
+    kind: LinkJob["kind"],
+    queue: boolean,
+    url: string,
+    skip?: string,
+  ): Promise<{ playlist: string; title: string } | null | "declined"> {
+    const r = running;
+    if (!r) return "declined";
+    r.title = kind === "save" ? "Saving the link" : queue ? "Queueing the link" : "Playing the link";
+    r.action = kind === "save" ? "Play & save" : queue ? "Queue" : "Play";
+    // The playlist the User didn't type isn't written out.
+    r.link = skip ? "" : url;
+    r.job = null;
+    r.offer = null;
+    r.ask = null;
+    const follower = new Follower(url, kind);
+    const stop = onLinkJob((j) => {
+      if (running !== r || !follower.hear(j)) return;
+      const first = r.job === null;
+      r.job = j;
+      // Cancel was asked for before the job was heard of.
+      if (first && r.cancelling) cancelJob(j.id);
+    });
+    try {
+      if (kind === "stream") {
+        let answer = await streamLink(i.id, url, queue, skip);
+        if (isOffer(answer)) {
+          if (!(await decide(answer.offer, follower))) return "declined";
+          answer = await confirmStream(i.id, answer.offer.job, queue);
+        }
+        const { playlistLink, ...played } = answer;
+        instances.replace(played);
+        const video = (queue && played.status.queue.at(-1)?.track) || played.status.playing;
+        return playlistLink ? { playlist: playlistLink, title: video?.title ?? "" } : null;
+      }
+      const answer = await downloadLink(i.id, url, queue, skip);
+      if (isOffer(answer)) {
+        if (!(await decide(answer.offer, follower))) return "declined";
+        // The save runs in the background: the dialog closes, and a
+        // toast follows it.
+        const { job } = await confirmSave(i.id, answer.offer.job, queue);
+        followSave(follower.job?.id === job.id && follower.job.phase !== "offered" ? follower.job : job);
+        return null;
+      }
+      instances.replace(answer.instance);
+      tellSaved(answer);
+      return answer.playlistLink ? { playlist: answer.playlistLink, title: answer.tracks[0]?.title ?? "" } : null;
+    } finally {
+      stop();
+      follower.stop();
     }
   }
 
@@ -177,6 +204,22 @@
         r.offer = null;
         r.decide = undefined;
         if (!yes) cancelJob(offer.job);
+        resolve(yes);
+      };
+    });
+  }
+
+  // Asks the User q in the dialog and waits: true for its action, false
+  // for No.
+  function ask(q: Ask): Promise<boolean> {
+    const r = running;
+    if (!r || r.cancelling) return Promise.resolve(false);
+    r.job = null;
+    r.ask = q;
+    return new Promise((resolve) => {
+      r.decide = (yes) => {
+        r.ask = null;
+        r.decide = undefined;
         resolve(yes);
       };
     });
@@ -207,30 +250,6 @@
     else if (saved.added > 0 || saved.playlist) toast.success(`Saved ${what} to the Library${failures}`);
     else toast.info(`${what} is in the Library already`);
   }
-  // A link that named a video and its playlist played or saved only the
-  // video: say so, with a button that queues (or saves) the whole
-  // playlist as if its own link were pasted and queued, offer and all.
-  function tellWholePlaylist(i: Instance, kind: LinkJob["kind"], queue: boolean, { playlistLink }: InPlaylist) {
-    if (!playlistLink) return;
-    const t = wholePlaylist(kind, queue, playlistLink);
-    toast.info(t.title, {
-      id: wholePlaylistToast,
-      description: t.description,
-      duration: 15000,
-      action: {
-        label: t.action,
-        onClick: (e) => {
-          // While another link is read, the toast stays for later.
-          if (running) e.preventDefault();
-          else runLink(i, kind, true, playlistLink);
-        },
-      },
-    });
-  }
-  // One such toast at a time; its button needs this page's dialog for the
-  // offer, so it goes with the page.
-  const wholePlaylistToast = "whole-playlist";
-  onDestroy(() => toast.dismiss(wholePlaylistToast));
   const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
   async function clearAll(i: Instance) {
@@ -383,6 +402,7 @@
   job={running?.job ?? null}
   cancelling={running?.cancelling ?? false}
   offer={running?.offer ?? null}
+  ask={running?.ask ?? null}
   action={running?.action}
   oncancel={cancelRunning}
   onconfirm={() => running?.decide?.(true)}

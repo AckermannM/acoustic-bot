@@ -81,14 +81,16 @@ type offerInfo struct {
 	Kind linkjobs.Kind `json:"kind"`
 	Link string        `json:"link"`
 	// Playlist and Items are its name and item count; Count is how many
-	// of them would be queued (the Host's cap).
+	// of them would be queued (the Host's cap), Skipped not counted:
+	// how many were left out as the request's skip asked.
 	Playlist string `json:"playlist"`
 	Items    int    `json:"items"`
 	Count    int    `json:"count"`
+	Skipped  int    `json:"skipped"`
 }
 
 func newOffered(job *linkjobs.Job, p progress.Playlist) offered {
-	return offered{offerInfo{Job: job.ID(), Kind: job.Kind(), Link: job.Link(), Playlist: p.Name, Items: p.Items, Count: p.Count}}
+	return offered{offerInfo{Job: job.ID(), Kind: job.Kind(), Link: job.Link(), Playlist: p.Name, Items: p.Items, Count: p.Count, Skipped: p.Skipped}}
 }
 
 // confirmRequest confirms a Link job's offer.
