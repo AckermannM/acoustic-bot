@@ -44,10 +44,10 @@ var serving = map[feature.ID]serves{
 			a.o.Instances.ForgetStreams()
 		}
 	}},
-	// Playlist saves stop as if cancelled, the item they download
-	// included (story 31 of #119, over ADR-0004's "work already started
-	// finishes"): yt-dlp stops and its Route is released, their pending
-	// items leave the Queues, and each requester is told why.
+	// Playlist saves can be cancelled, so they stop as if cancelled, the
+	// item they download included (ADR-0004): yt-dlp stops and its Route
+	// is released, their pending items leave the Queues, and each
+	// requester is told why.
 	feature.Downloads: {setup: ytdlpRuns, drop: func(a *api) { a.o.Jobs.StopSaves() }},
 	// Apps waiting to pair have to ask again once Companion Apps are back.
 	feature.CompanionApps: {drop: func(a *api) { a.pairings.drop() }},
