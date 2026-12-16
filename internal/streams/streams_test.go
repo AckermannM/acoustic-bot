@@ -16,6 +16,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/streams"
 	"github.com/AckermannM/acoustic-bot/internal/weblink"
@@ -29,6 +30,11 @@ type router struct {
 	jobs []egress.Job
 	open int
 	err  error
+	// offline, if set, is the Egress each Route waits for, as the Router
+	// tells it, until online closes.
+	offline string
+	online  chan struct{}
+	waits   int
 }
 
 type route struct {
@@ -47,7 +53,21 @@ func (r *route) Done(context.Context) {
 	})
 }
 
-func (r *router) Route(_ context.Context, j egress.Job) (egress.Exit, error) {
+func (r *router) Route(ctx context.Context, j egress.Job) (egress.Exit, error) {
+	r.mu.Lock()
+	offline, online := r.offline, r.online
+	if offline != "" {
+		r.waits++
+	}
+	r.mu.Unlock()
+	if offline != "" {
+		progress.Tell(ctx, progress.Report{Phase: progress.WaitingForEgress, Egress: offline, Wait: 10 * time.Minute})
+		select {
+		case <-online:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
@@ -56,6 +76,13 @@ func (r *router) Route(_ context.Context, j egress.Job) (egress.Exit, error) {
 	r.jobs = append(r.jobs, j)
 	r.open++
 	return &route{r: r, proxy: fmt.Sprintf("socks5://egress-%d", j.User)}, nil
+}
+
+// waiting is how many Routes waited for an Egress so far.
+func (r *router) waiting() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.waits
 }
 
 // stillOpen is how many Routes weren't Done.
@@ -125,13 +152,16 @@ type fixture struct {
 	tube   *tube
 	cache  string
 	closed bool
+	// playlistMax is the Host's playlist link setting; 0 leaves it
+	// unset.
+	playlistMax int
 }
 
 const (
-	song     = "https://www.youtube.com/watch?v=song"
-	shortURL = "https://youtu.be/song"
-	live     = "https://www.youtube.com/watch?v=live"
-	mix      = "https://www.youtube.com/playlist?list=mix"
+	song         = "https://www.youtube.com/watch?v=song"
+	shortURL     = "https://youtu.be/song"
+	live         = "https://www.youtube.com/watch?v=live"
+	playlistLink = "https://www.youtube.com/playlist?list=playlistLink"
 )
 
 func newFixture(t *testing.T) *fixture {
@@ -145,7 +175,7 @@ func newFixture(t *testing.T) *fixture {
 		shortURL:                               {Type: "video", Title: "Song", ArtistName: "Band", Seconds: 200, WebpageURL: song},
 		song:                                   {Type: "video", Title: "Song", ArtistName: "Band", Seconds: 200, WebpageURL: song},
 		live:                                   {Type: "video", Title: "Live", Uploader: "Channel", IsLive: true, WebpageURL: live},
-		mix:                                    {Type: "playlist", Title: "Mix", Entries: entries},
+		playlistLink:                           {Type: "playlist", Title: "Road trip", Entries: entries},
 		"https://www.youtube.com/watch?v=soon": {Type: "video", Title: "Soon", LiveStatus: "is_upcoming"},
 		"https://www.youtube.com/playlist?list=empty": {Type: "playlist", Title: "Empty", Entries: []ytdlp.Info{}},
 	}}}
@@ -158,6 +188,12 @@ func newFixture(t *testing.T) *fixture {
 		Router: f.router,
 		YTDLP:  f.tube,
 		Cache:  cache,
+		PlaylistMax: func(context.Context) (int, error) {
+			if f.playlistMax == 0 {
+				return store.DefaultLinkPlaylistMax, nil
+			}
+			return f.playlistMax, nil
+		},
 		Decode: func(path string, from time.Duration) (io.ReadCloser, error) {
 			b, err := os.ReadFile(path)
 			if err != nil {
@@ -209,7 +245,7 @@ func TestALinkResolvesToAStreamFetchedThroughTheRequestersEgress(t *testing.T) {
 		t.Errorf("Cached = %q, %v; want the audio in the Stream cache", path, ok)
 	}
 
-	src, err := f.s.Open(got[0], 30*time.Second)
+	src, err := f.s.Open(t.Context(), got[0], 30*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +331,7 @@ func TestALiveStreamPlaysAsItComesAndIsNeverCached(t *testing.T) {
 	if len(got) != 1 || !got[0].Stream || !got[0].Live || got[0].Duration != 0 || got[0].Artist != "Channel" {
 		t.Fatalf("Resolve = %+v, want one live Stream", got)
 	}
-	src, err := f.s.Open(got[0], 0)
+	src, err := f.s.Open(t.Context(), got[0], 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,9 +366,21 @@ func TestALiveStreamYetToStartIsRefused(t *testing.T) {
 	}
 }
 
+func TestAPlaylistLinkGivesAsManyItemsAsTheHostsCapAllows(t *testing.T) {
+	f := newFixture(t)
+	f.playlistMax = 5
+	got, err := f.s.Resolve(t.Context(), playlistLink, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 5 || got[4].Title != "Item 4" {
+		t.Errorf("Resolve gave %d Streams, want the Host's cap of 5", len(got))
+	}
+}
+
 func TestAPlaylistLinkGivesItsFirst100ItemsAsStreams(t *testing.T) {
 	f := newFixture(t)
-	got, err := f.s.Resolve(t.Context(), mix, 3)
+	got, err := f.s.Resolve(t.Context(), playlistLink, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,12 +406,12 @@ func TestAPlaylistLinkGivesItsFirst100ItemsAsStreams(t *testing.T) {
 
 func TestAStreamNotFetchedYetIsFetchedWhenItIsRead(t *testing.T) {
 	f := newFixture(t)
-	got, err := f.s.Resolve(t.Context(), mix, 3)
+	got, err := f.s.Resolve(t.Context(), playlistLink, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	third := got[2]
-	src, err := f.s.Open(third, 0)
+	src, err := f.s.Open(t.Context(), third, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,14 +431,14 @@ func TestAStreamNotFetchedYetIsFetchedWhenItIsRead(t *testing.T) {
 
 func TestAStreamThatComesUpNextIsFetchedAheadOnce(t *testing.T) {
 	f := newFixture(t)
-	got, err := f.s.Resolve(t.Context(), mix, 3)
+	got, err := f.s.Resolve(t.Context(), playlistLink, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	third := got[2]
 	f.s.Upcoming(third)
 	f.s.Upcoming(got[1]) // live: nothing to fetch
-	src, err := f.s.Open(third, 0)
+	src, err := f.s.Open(t.Context(), third, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +463,7 @@ func TestAFailedFetchFailsTheRead(t *testing.T) {
 	if _, err := f.s.Resolve(t.Context(), song, 3); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("Resolve = %v, want the download's failure", err)
 	}
-	src, err := f.s.Open(instance.Track{Stream: true, URL: song, Requester: 3}, 0)
+	src, err := f.s.Open(t.Context(), instance.Track{Stream: true, URL: song, Requester: 3}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,6 +471,93 @@ func TestAFailedFetchFailsTheRead(t *testing.T) {
 		t.Errorf("read = %v, want the download's failure", err)
 	}
 	src.Close()
+}
+
+// heard collects the Reports told to a context, in order.
+type heard struct {
+	mu      sync.Mutex
+	reports []progress.Report
+}
+
+func (h *heard) ctx(t *testing.T) context.Context {
+	return progress.With(t.Context(), func(r progress.Report) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.reports = append(h.reports, r)
+	})
+}
+
+// phases are the phases told so far, each with what names it.
+func (h *heard) phases() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for _, r := range h.reports {
+		out = append(out, string(r.Phase)+" "+r.Item+r.Egress)
+	}
+	return out
+}
+
+func TestOpeningAStreamNotFetchedYetSaysItIsFetching(t *testing.T) {
+	f := newFixture(t)
+	var h heard
+	a := instance.Track{Stream: true, Title: "Song", URL: song, Requester: 3}
+	src, err := f.s.Open(h.ctx(t), a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := h.phases(); len(p) != 0 {
+		t.Errorf("told %q before the first read", p)
+	}
+	readAll(t, src)
+	if p := h.phases(); !slices.Equal(p, []string{"fetching Song"}) {
+		t.Errorf("told %q, want fetching", p)
+	}
+
+	// Cached now: nothing to wait for, nothing to say.
+	var again heard
+	src, err = f.s.Open(again.ctx(t), a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readAll(t, src)
+	if p := again.phases(); len(p) != 0 {
+		t.Errorf("told %q for a cached Stream, want nothing", p)
+	}
+}
+
+func TestAStreamFetchedAheadThatWaitsForAnEgressSaysWhichOne(t *testing.T) {
+	f := newFixture(t)
+	f.router.offline, f.router.online = "Home PC", make(chan struct{})
+	a := instance.Track{Stream: true, Title: "Song", URL: song, Requester: 3}
+	f.s.Upcoming(a)
+	// The fetch ahead waits for the Egress before the Stream is read.
+	for f.router.waiting() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	var h heard
+	src, err := f.s.Open(h.ctx(t), a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(src)
+		read <- string(b)
+	}()
+	want := []string{"fetching Song", "waiting-for-egress Home PC"}
+	for !slices.Equal(h.phases(), want) {
+		time.Sleep(time.Millisecond)
+	}
+	close(f.router.online)
+	if s := <-read; s != "audio of "+song+" from 0s" {
+		t.Errorf("played %q", s)
+	}
+	src.Close()
+	want = append(want, "fetching Song")
+	if p := h.phases(); !slices.Equal(p, want) {
+		t.Errorf("told %q, want %q", p, want)
+	}
 }
 
 func TestTheCacheIsPrunedToTheHostsLimitsAfterADownload(t *testing.T) {
@@ -440,7 +575,7 @@ func TestTheCacheIsPrunedToTheHostsLimitsAfterADownload(t *testing.T) {
 	if _, err := s.Resolve(t.Context(), song, 3); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Resolve(t.Context(), "https://www.youtube.com/playlist?list=mix", 3); err != nil {
+	if _, err := s.Resolve(t.Context(), "https://www.youtube.com/playlist?list=playlistLink", 3); err != nil {
 		t.Fatal(err)
 	}
 	if n := countFiles(t, f.cache); n != 1 {

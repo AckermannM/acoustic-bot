@@ -4,6 +4,7 @@
   // playing over the music shows with a Stop for those who may play one.
   import AudioLinesIcon from "@lucide/svelte/icons/audio-lines";
   import ListMusicIcon from "@lucide/svelte/icons/list-music";
+  import Loader2Icon from "@lucide/svelte/icons/loader-2";
   import LibraryIcon from "@lucide/svelte/icons/library-big";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
@@ -33,6 +34,7 @@
     type Instance,
     type RepeatMode,
   } from "$lib/api";
+  import { bufferingText } from "$lib/buffering";
   import type { Instances } from "$lib/instances.svelte";
   import { isOn, type Features } from "$lib/features";
   import { toast } from "svelte-sonner";
@@ -94,6 +96,12 @@
               ? " · paused while reconnecting"
               : ""}
         </p>
+        {#if st.buffering}
+          <p class="flex items-center gap-1 text-xs text-muted-foreground" role="status">
+            <Loader2Icon class="size-3 shrink-0 animate-spin" aria-hidden="true" />
+            <span class="truncate">{bufferingText(st.buffering, st.playing.title)}</span>
+          </p>
+        {/if}
         {#if st.playing.stream && isOn(features, "downloads") && i.permissions.includes("links.download")}
           <Button size="sm" variant="outline" class="mt-1" disabled={saving} onclick={() => save(i)}>
             <LibraryIcon aria-hidden="true" />

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/audio"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
@@ -44,6 +45,9 @@ type Status struct {
 	// Playing is the Track the Instance plays, paused while it
 	// reconnects.
 	Playing *Track `json:"playing"`
+	// Buffering is set while Playing has no audio yet, and says why; the
+	// position holds still meanwhile.
+	Buffering *Buffering `json:"buffering"`
 	// Queue is what plays next, in order.
 	Queue []QueueItem `json:"queue"`
 	// Position is how far into Playing the Instance was at PositionAt,
@@ -79,6 +83,12 @@ type Track struct {
 	// Stream is set for a Stream: audio from the link URL that isn't in
 	// the Library. Its ID is 0, and Options.OpenStream opens its audio.
 	Stream bool `json:"stream"`
+	// Pending is set for a pending item: one item of a playlist save, the
+	// Link job of this ID, that isn't saved yet. It has the title, artist
+	// and duration from the playlist's listing, URL is its link, and its
+	// ID is 0. Options.AwaitPending waits for its audio; once saved, it
+	// becomes its Library Track (Manager.Saved).
+	Pending int64 `json:"pending,omitempty"`
 	// Path is the file the Track's audio is in.
 	Path string `json:"-"`
 	// URL is the link a Station's or a Stream's audio comes from.
@@ -152,12 +162,23 @@ type Options struct {
 	// OpenStream starts decoding a Stream's audio to PCM from the
 	// position from on; nil means the Instances play no Streams. It must
 	// return at once: what takes a while, such as a download, waits for
-	// the first read.
-	OpenStream func(t Track, from time.Duration) (io.ReadCloser, error)
-	// Upcoming, if set, is told each Stream that comes up next in an
-	// Instance's Queue, so that its audio can be fetched ahead. It must
-	// return at once.
+	// the first read. Meanwhile it tells ctx's listener (package
+	// progress) why the audio isn't there yet, Fetching or
+	// WaitingForEgress, and the Instance shows the Stream as buffering.
+	OpenStream func(ctx context.Context, t Track, from time.Duration) (io.ReadCloser, error)
+	// Upcoming, if set, is told each Stream or pending item that comes
+	// up next in an Instance's Queue, as it is queued, the Queue is
+	// reordered or what was before it leaves, so that its audio can be
+	// fetched or saved ahead. It must return at once.
 	Upcoming func(t Track)
+	// AwaitPending waits until the pending item t (Track.Pending) is
+	// saved, and returns the Library Track it became; nil means the
+	// Instances play no pending items. Meanwhile it tells ctx's listener
+	// (package progress) why the audio isn't there yet, Fetching for the
+	// download or WaitingForEgress, and the Instance shows the item as
+	// buffering. It is called when the item comes up to play, which is
+	// when it matters most that it is saved soon.
+	AwaitPending func(ctx context.Context, t Track) (Track, error)
 	// Chat, if set, answers the chat messages an Instance receives, one
 	// at a time; the Instance sends back what it returns, unless "".
 	Chat func(ctx context.Context, id int64, m voice.Message) string
@@ -270,6 +291,9 @@ var (
 	ErrNotSeekable = errors.New("can't seek in live audio")
 	// errNoStreams fails a Stream on Instances that can't open one.
 	errNoStreams = errors.New("this Host plays no Streams")
+	// errNoPending fails a pending item on Instances that can't wait for
+	// one.
+	errNoPending = errors.New("this Host saves no playlists")
 )
 
 // NewManager returns a Manager with no Instance running.
@@ -839,7 +863,7 @@ func (m *Manager) ForgetStreams() {
 
 // isTrack reports whether t is a Track from the Library, not a Station or
 // a Stream.
-func (t Track) isTrack() bool { return !t.Station && !t.Stream }
+func (t Track) isTrack() bool { return !t.Station && !t.Stream && t.Pending == 0 }
 
 func (m *Manager) forgetAll(gone func(Track) bool) {
 	for _, r := range m.allRuns() {
@@ -857,6 +881,7 @@ func (r *run) forget(gone func(Track) bool) bool {
 	n := len(r.queue) + len(r.history)
 	r.queue = slices.DeleteFunc(slices.Clone(r.queue), func(it QueueItem) bool { return gone(it.Track) })
 	r.history = slices.DeleteFunc(slices.Clone(r.history), func(p playing) bool { return gone(p.Track) })
+	r.upcomingLocked()
 	if r.player != nil {
 		r.player.Retag(func(tag any) any {
 			p, ok := tag.(playing)
@@ -1164,7 +1189,7 @@ type run struct {
 }
 
 // upcomingLocked tells Options.Upcoming about the first Queue item, if it
-// is a Stream not told about yet. r.mu is held.
+// is a Stream or pending item not told about yet. r.mu is held.
 func (r *run) upcomingLocked() {
 	f := r.m.o.Upcoming
 	if f == nil || len(r.queue) == 0 || r.queue[0].ID == r.upcoming {
@@ -1172,7 +1197,7 @@ func (r *run) upcomingLocked() {
 	}
 	it := r.queue[0]
 	r.upcoming = it.ID
-	if it.Track.Stream {
+	if it.Track.Stream || it.Track.Pending != 0 {
 		f(it.Track)
 	}
 }
@@ -1204,6 +1229,9 @@ type playing struct {
 	// heard is set, for audio a seek started, once some of it was read;
 	// it is nil for audio that didn't start with a seek.
 	heard *atomic.Bool
+	// buffer follows whether the audio is there yet, for audio that may
+	// not be (a Stream's); nil for other audio.
+	buffer *buffer
 }
 
 // renamed returns p with rename applied to its Track and to the Queue item
@@ -1413,13 +1441,23 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 	}
 	var src io.ReadCloser
 	var err error
+	var buf *buffer
 	switch {
 	case p.Station:
 		src, err = r.m.o.Stream(p.URL)
+	case p.Pending != 0 && r.m.o.AwaitPending == nil:
+		err = errNoPending
+	case p.Pending != 0:
+		buf = r.newBuffer(BufferDownloading)
+		src = buf.source(r.pendingSource(progress.With(context.Background(), buf.tell), p.Track, from))
 	case p.Stream && r.m.o.OpenStream == nil:
 		err = errNoStreams
 	case p.Stream:
-		src, err = r.m.o.OpenStream(p.Track, from)
+		buf = r.newBuffer(BufferFetching)
+		src, err = r.m.o.OpenStream(progress.With(context.Background(), buf.tell), p.Track, from)
+		if err == nil {
+			src = buf.source(src)
+		}
 	default:
 		src, err = r.m.o.Decode(p.Path, from)
 	}
@@ -1427,7 +1465,7 @@ func (r *run) decodeLocked(p playing, from time.Duration) (io.ReadCloser, playin
 		return nil, p, fmt.Errorf("decode the Track: %w", err)
 	}
 	r.plays++
-	p.play, p.from, p.heard = r.plays, from, nil
+	p.play, p.from, p.heard, p.buffer = r.plays, from, nil, buf
 	return src, p, nil
 }
 
@@ -1479,6 +1517,9 @@ func (r *run) describeLocked() {
 		return
 	}
 	desc := "♪ " + p.Name()
+	if b := p.buffer.status(); b != nil {
+		desc = b.text(p.Track)
+	}
 	if r.player.Paused() {
 		desc = "⏸ " + p.Name()
 	}
@@ -1590,6 +1631,7 @@ func (r *run) getStatus() Status {
 			st.Position = (p.from + pos).Milliseconds()
 			st.Duration = t.Duration.Milliseconds()
 			st.Paused = r.player.Paused()
+			st.Buffering = p.buffer.status()
 		}
 		if s, ok := r.player.Sound().(Sound); ok {
 			st.Sound = &s

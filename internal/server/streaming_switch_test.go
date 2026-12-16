@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestWithStreamingOffNobodyPlaysALinkNotEvenAnOwner(t *testing.T) {
 func TestSwitchingStreamingOffEmptiesQueuedStreamsAndThePlayingOnePlaysOn(t *testing.T) {
 	h, _, base := newLinkHost(t)
 	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/song"}`)
-	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/mix","queue":true}`)
+	h.queuePlaylist(h.owner, base, "/streams", "https://x/playlist")
 
 	if r := h.owner.setFeature("streaming", false); r.code != http.StatusOK {
 		t.Fatalf("turn off: status = %d, body %s", r.code, r.msg)
@@ -48,12 +49,13 @@ func TestSwitchingStreamingOffEmptiesQueuedStreamsAndThePlayingOnePlaysOn(t *tes
 
 func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
 	h, l, base := newLinkHost(t)
-	l.resolving = func() {
+	l.resolving = func(context.Context) error {
 		if r := h.owner.setFeature("streaming", false); r.code != http.StatusOK {
 			t.Errorf("turn off: status = %d, body %s", r.code, r.msg)
 		}
+		return nil
 	}
-	res := h.owner.do(http.MethodPost, base+"/streams", `{"url":"https://x/mix","queue":true}`)
+	res := h.owner.do(http.MethodPost, base+"/streams", `{"url":"https://x/song","queue":true}`)
 	if res.Code != http.StatusConflict || decode(t, res)["error"] != streamingOff {
 		t.Errorf("queue a link: status = %d, body %s, want 409 %q", res.Code, res.Body, streamingOff)
 	}
@@ -65,7 +67,7 @@ func TestALinkLookedUpWhileStreamingIsSwitchedOffIsNotQueued(t *testing.T) {
 func TestAHostStartingWithStreamingOffEmptiesQueuedStreams(t *testing.T) {
 	h, _, base := newLinkHost(t)
 	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/song"}`)
-	h.mustDo(http.MethodPost, base+"/streams", `{"url":"https://x/mix","queue":true}`)
+	h.queuePlaylist(h.owner, base, "/streams", "https://x/playlist")
 
 	// The Instances run, their Queues restored, when the API starts with
 	// the switch forced off.

@@ -76,6 +76,9 @@ func TestARouteWithoutAScopeRefusesEveryToken(t *testing.T) {
 		{http.MethodGet, "/api/v1/apps", ""},
 		{http.MethodPost, "/api/v1/apps", `{"name":"More","scopes":["sounds:play"]}`},
 		{http.MethodGet, "/api/v1/session", ""},
+		{http.MethodPost, "/api/v1/link-jobs/1/cancel", ""},
+		{http.MethodPost, "/api/v1/instances/1/streams/1/confirm", "{}"},
+		{http.MethodPost, "/api/v1/instances/1/downloads/1/confirm", "{}"},
 	} {
 		if res := all.do(rt.method, rt.target, rt.body); res.Code != http.StatusForbidden {
 			t.Errorf("%s %s with a token: status = %d, want 403", rt.method, rt.target, res.Code)

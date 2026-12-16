@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -241,27 +240,20 @@ type soundEvent struct {
 	} `json:"instance"`
 }
 
-// nextSound reads up to the next "instance" event for the Instance and
-// returns the name of the Sound it plays, "" for none.
-func (s *eventStream) nextSound(id int64) string {
+// untilSound reads up to the "instance" event in which the Instance id
+// plays the Sound named name, "" for none; what names the change waited
+// for.
+func (s *eventStream) untilSound(what string, id int64, name string) {
 	s.t.Helper()
-	for {
-		_, data, err := s.conn.Read(s.ctx)
-		if err != nil {
-			s.t.Fatal(err)
-		}
-		var e soundEvent
-		if err := json.Unmarshal(data, &e); err != nil {
-			s.t.Fatal(err)
-		}
+	until(s, fmt.Sprintf("%s: no event with Sound %q", what, name), func(e soundEvent) bool {
 		if e.Type != "instance" || e.Instance == nil || e.Instance.ID != id {
-			continue
+			return false
 		}
 		if e.Instance.Status.Sound == nil {
-			return ""
+			return name == ""
 		}
-		return e.Instance.Status.Sound.Name
-	}
+		return e.Instance.Status.Sound.Name == name
+	})
 }
 
 func TestASoundStartingAndEndingAreInstanceChanges(t *testing.T) {
@@ -271,20 +263,14 @@ func TestASoundStartingAndEndingAreInstanceChanges(t *testing.T) {
 	ev := h.events(h.owner)
 
 	playSound(h.owner, h.rimshot, lounge.ID)
-	if got := ev.nextSound(lounge.ID); got != "Rimshot" {
-		t.Errorf("after play: Sound %q, want the Rimshot", got)
-	}
+	ev.untilSound("after play", lounge.ID, "Rimshot")
 	h.rim.endLatest()
-	if got := ev.nextSound(lounge.ID); got != "" {
-		t.Errorf("after its end: Sound %q, want none", got)
-	}
+	ev.untilSound("after its end", lounge.ID, "")
 	h.clock.add(time.Minute) // past the cooldown between Sounds
 	playSound(h.owner, h.rimshot, lounge.ID)
-	ev.nextSound(lounge.ID)
+	ev.untilSound("after playing again", lounge.ID, "Rimshot")
 	stopSound(h.owner, lounge.ID)
-	if got := ev.nextSound(lounge.ID); got != "" {
-		t.Errorf("after stop: Sound %q, want none", got)
-	}
+	ev.untilSound("after stop", lounge.ID, "")
 }
 
 func TestAnImportedSoundPlaysAtItsOwnVolume(t *testing.T) {

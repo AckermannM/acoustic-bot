@@ -14,6 +14,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -37,6 +38,10 @@ const eventWriteTimeout = 10 * time.Second
 //   - "sounds": a Sound was added, edited or deleted; sent only to Users
 //     who may list Sounds, while the soundboard is on. It carries no
 //     Sounds: clients showing them fetch GET /api/v1/sounds again.
+//   - "linkJob": a Link job the User started, from the web or from chat,
+//     entered a phase (job); sent only to that User, never to a Companion
+//     App. Every phase of every job is sent, in order, the last being
+//     done, failed or cancelled.
 //
 // Instances are shown as GET /api/v1/instances/{id} shows them, with what
 // the User may do on each. instances is omitzero, not omitempty, so that
@@ -47,6 +52,7 @@ type event struct {
 	Instance  *instanceInfo  `json:"instance,omitempty"`
 	ID        int64          `json:"id,omitempty"`
 	Folders   []*int64       `json:"folders,omitempty"`
+	Job       *linkJobInfo   `json:"job,omitempty"`
 }
 
 // eventsNeed admits a session, or a Companion App that may hear of
@@ -85,6 +91,12 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 	accessChanged, stop := a.accessChanged.listen()
 	defer stop()
 	byApp := c.app != nil
+	// A Companion App hears of no Link jobs: it can't start one.
+	var jobs *linkjobs.Watcher
+	if !byApp {
+		jobs = a.o.Jobs.Watch(c.user.ID)
+		defer jobs.Close()
+	}
 
 	all, err := a.o.Store.Instances(ctx)
 	if err != nil {
@@ -112,10 +124,19 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, c *caller) {
 		case <-watch.C():
 		case <-changes.C():
 		case <-accessChanged:
+		case <-jobs.C():
 		}
 		c, ok := a.eventsCaller(ctx, conn, r, byApp)
 		if !ok {
 			return
+		}
+		// A Link job's phases go before Instance changes, so that the
+		// Instance playing what a job fetched never overtakes its end.
+		for _, s := range jobs.States() {
+			info := a.newLinkJobInfo(s)
+			if send(ctx, conn, event{Type: "linkJob", Job: &info}) != nil {
+				return
+			}
 		}
 		// Library changes go first, whichever woke the loop, so an Instance
 		// change heard after one never overtakes it.

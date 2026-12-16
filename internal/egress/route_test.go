@@ -8,6 +8,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -246,6 +247,56 @@ func TestAJobWaitsForTheRequestersEgressToComeOnline(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the job kept waiting after bob's Egress came online")
+	}
+}
+
+func TestAJobThatWaitsSaysWhichEgressItWaitsFor(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.online(f.paired(alice, "Alice's"), "alice")
+	bobs := f.paired(bob, "Bob's")
+
+	reports := make(chan progress.Report, 10)
+	ctx := progress.With(t.Context(), func(r progress.Report) { reports <- r })
+	done := make(chan error, 1)
+	go func() {
+		r, err := f.router.Route(ctx, egress.Job{User: bob, URL: "https://youtu.be/x", Wait: time.Minute})
+		if err == nil {
+			r.Done(t.Context())
+		}
+		done <- err
+	}()
+	select {
+	case r := <-reports:
+		want := progress.Report{Phase: progress.WaitingForEgress, Egress: "Bob's", Wait: time.Minute}
+		if r != want {
+			t.Errorf("report = %+v, want %+v", r, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the job didn't say it waits")
+	}
+	f.online(bobs, "bob")
+	if err := <-done; err != nil {
+		t.Fatalf("bob's job: %v", err)
+	}
+	if len(reports) != 0 {
+		t.Errorf("more reports: %+v, want one while waiting", <-reports)
+	}
+}
+
+func TestAJobThatNeedNotWaitSaysNothing(t *testing.T) {
+	f := newFixture(t)
+	bob := f.user("bob")
+	f.online(f.paired(bob, "Bob's"), "bob")
+	var got []progress.Report
+	ctx := progress.With(t.Context(), func(r progress.Report) { got = append(got, r) })
+	r, err := f.router.Route(ctx, egress.Job{User: bob, URL: "https://youtu.be/x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Done(t.Context())
+	if len(got) != 0 {
+		t.Errorf("reports = %+v, want none", got)
 	}
 }
 

@@ -1,6 +1,7 @@
 package instance_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"slices"
@@ -24,7 +25,7 @@ type links struct {
 	upcoming []string
 }
 
-func (l *links) open(t instance.Track, from time.Duration) (io.ReadCloser, error) {
+func (l *links) open(_ context.Context, t instance.Track, from time.Duration) (io.ReadCloser, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.opened = append(l.opened, t.URL)
@@ -106,6 +107,21 @@ func TestTheStreamThatPlaysNextIsAnnouncedAhead(t *testing.T) {
 		synctest.Wait()
 		if _, _, up := l.got(); !slices.Equal(up, []string{"https://youtu.be/b", "https://youtu.be/c"}) {
 			t.Errorf("upcoming = %v, want C once B plays", up)
+		}
+	})
+}
+
+func TestTheStreamBehindAnItemThatLeftTheQueueIsFetchedAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, l := newLinkManager(t)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		mustEnqueue(t, m, 7, item(stream("https://youtu.be/a", "A"), 0), false)
+		mustEnqueue(t, m, 7, item(tr(1, "Song"), 0), false)
+		mustEnqueue(t, m, 7, item(stream("https://youtu.be/b", "B"), 0), false)
+		m.ForgetTrack(1)
+		if _, _, up := l.got(); !slices.Equal(up, []string{"https://youtu.be/b"}) {
+			t.Errorf("upcoming = %v, want B once it is next", up)
 		}
 	})
 }

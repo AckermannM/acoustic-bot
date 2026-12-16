@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,8 +62,8 @@ func TestInfoReadsAVideoThroughTheProxyWithoutDownloading(t *testing.T) {
 	if !hasPair(args, "--proxy", "socks5://u:p@127.0.0.1:1080") {
 		t.Errorf("args = %q, want the proxy", args)
 	}
-	for _, want := range []string{"--ignore-config", "-J", "--flat-playlist"} {
-		if !strings.Contains(strings.Join(args, " "), want) {
+	for _, want := range []string{"--ignore-config", "-J", "--flat-playlist", "--no-playlist"} {
+		if !slices.Contains(args, want) {
 			t.Errorf("args = %q, want %s", args, want)
 		}
 	}

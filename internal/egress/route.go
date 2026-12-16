@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/feature"
+	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 )
 
@@ -194,8 +195,9 @@ func (r *Route) Done(ctx context.Context) {
 }
 
 // Route picks how job's traffic leaves the Host, waiting for an Egress to
-// come online if need be, until ctx ends or the wait is over. It is the
-// one way into an Egress for a yt-dlp job.
+// come online if need be, until ctx ends or the wait is over. Before it
+// waits, it tells ctx's listener (package progress) which Egress it waits
+// for. It is the one way into an Egress for a yt-dlp job.
 func (rt *Router) Route(ctx context.Context, job Job) (*Route, error) {
 	paired, err := rt.inUse(ctx)
 	if err != nil {
@@ -223,13 +225,20 @@ func (rt *Router) Route(ctx context.Context, job Job) (*Route, error) {
 	}
 	timeout := time.NewTimer(wait)
 	defer timeout.Stop()
+	told := false
 	for {
 		// Taken before looking, so a connection while looking isn't
 		// missed.
 		changed := rt.o.Hub.Changed()
-		r, err := rt.try(ctx, user, job)
+		r, offline, err := rt.try(ctx, user, job)
 		if r != nil || err != nil {
 			return r, err
+		}
+		if !told {
+			// The wait is what makes a job slow: say which Egress it
+			// waits for, once.
+			progress.Tell(ctx, progress.Report{Phase: progress.WaitingForEgress, Egress: offline, Wait: wait})
+			told = true
 		}
 		select {
 		case <-ctx.Done():
@@ -253,18 +262,20 @@ func (rt *Router) inUse(ctx context.Context) (bool, error) {
 }
 
 // try leases the first connected, unpaused Egress user may use and has
-// quota left on. It returns neither a Route nor an error if there is
-// none yet.
-func (rt *Router) try(ctx context.Context, user int64, job Job) (*Route, error) {
+// quota left on. If there is none yet, it returns neither a Route nor an
+// error but the name of the first it would use once online: the User's
+// own before those shared with them.
+func (rt *Router) try(ctx context.Context, user int64, job Job) (*Route, string, error) {
 	now := time.Now()
 	usable, err := rt.o.Store.UsableEgresses(ctx, user, now.Add(-quotaWindow))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if len(usable) == 0 {
-		return nil, ErrNoEgress
+		return nil, "", ErrNoEgress
 	}
 	left, unpaused := 0, 0
+	offline := ""
 	for _, a := range usable {
 		if used(a) {
 			continue
@@ -276,17 +287,20 @@ func (rt *Router) try(ctx context.Context, user int64, job Job) (*Route, error) 
 		unpaused++
 		r, err := rt.lease(ctx, a.ID, use(user, job, now))
 		if errors.Is(err, ErrOffline) {
+			if offline == "" {
+				offline = a.Name
+			}
 			continue
 		}
-		return r, err
+		return r, "", err
 	}
 	switch {
 	case left == 0:
-		return nil, ErrQuotaUsed
+		return nil, "", ErrQuotaUsed
 	case unpaused == 0:
-		return nil, ErrPaused
+		return nil, "", ErrPaused
 	}
-	return nil, nil
+	return nil, offline, nil
 }
 
 // pinned leases the one Egress job names, if user may use it.

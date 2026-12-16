@@ -91,6 +91,30 @@ func (s *eventStream) next() libraryEvent {
 	return e
 }
 
+// until reads events, each decoded as T, up to the first that want
+// accepts, and returns it; what names the wait when none comes. The
+// events loop tells in one pass of every change since the last one, as
+// things stand when it sends: changes made in a row may come as one
+// event, and one change may be told twice. So a test that changes
+// something waits for the stream to show the state it expects, rather
+// than reading a set number of events.
+func until[T any](s *eventStream, what string, want func(T) bool) T {
+	s.t.Helper()
+	for {
+		_, data, err := s.conn.Read(s.ctx)
+		if err != nil {
+			s.t.Fatalf("%s: %v", what, err)
+		}
+		var e T
+		if err := json.Unmarshal(data, &e); err != nil {
+			s.t.Fatal(err)
+		}
+		if want(e) {
+			return e
+		}
+	}
+}
+
 // library reads up to the next library event and returns the folders it
 // names, 0 for the top of the Library, in order.
 func (s *eventStream) library() []int64 {
