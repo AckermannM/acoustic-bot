@@ -7,7 +7,7 @@ Decided in "Link jobs: video-plus-list links play the video, playlists confirm, 
 ## Rules
 
 - **The same everywhere.** Play, Queue and Play & save on the web, and `!ytstream`, `!qytstream`, `!yt` and `!qyt` in chat, follow one rule.
-- **A Mix is a YouTube list whose ID starts `RD`.** It is refused before yt-dlp runs when the link names no video, and refused too if yt-dlp ever expands one, so no Library Playlist is made from a Mix.
+- **A Mix is a YouTube list whose ID starts `RD`, except YouTube Music's curated playlists (`RDCLAK5uy_`).** Those are fixed lists and expand like any playlist. It is refused before yt-dlp runs when the link names no video, and refused too if yt-dlp ever expands one, so no Library Playlist is made from a Mix.
 - **One cap for playlist links.** Streams and saves take as many of a playlist's items as the Host's playlist link setting allows.
 
 ## Considered Options

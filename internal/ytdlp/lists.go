@@ -11,8 +11,18 @@ import (
 // saves whole (ADR-0005). Its text is fit to show whoever sent the link.
 var ErrMix = errors.New("that link is a YouTube Mix, which never plays whole: send the link of one of its videos instead")
 
-// mixPrefix starts the ID of every list YouTube generates as a Mix.
-const mixPrefix = "RD"
+// mixPrefix starts the ID of every list YouTube generates as a Mix, and
+// curatedPrefix the ID of a YouTube Music curated playlist, which starts
+// the same but is a fixed list, not a Mix (ADR-0005).
+const (
+	mixPrefix     = "RD"
+	curatedPrefix = "RDCLAK5uy_"
+)
+
+// isMixID reports whether a YouTube list ID is a Mix's.
+func isMixID(id string) bool {
+	return strings.HasPrefix(id, mixPrefix) && !strings.HasPrefix(id, curatedPrefix)
+}
 
 // youtubeLink is what a link to YouTube names: a video, a list, or both.
 type youtubeLink struct {
@@ -48,7 +58,7 @@ func readYouTube(link string) (y youtubeLink, ok bool) {
 }
 
 // mix reports whether the link names a Mix.
-func (y youtubeLink) mix() bool { return strings.HasPrefix(y.list, mixPrefix) }
+func (y youtubeLink) mix() bool { return isMixID(y.list) }
 
 // withoutList is the link without its list, so that only its video is
 // looked up.
@@ -90,5 +100,5 @@ func playlistOf(link string) string {
 // isMix reports whether info is a Mix that yt-dlp expanded, whatever link
 // led to it.
 func (i Info) isMix() bool {
-	return i.IsPlaylist() && strings.HasPrefix(i.ID, mixPrefix) && strings.HasPrefix(i.Extractor, "Youtube")
+	return i.IsPlaylist() && isMixID(i.ID) && strings.HasPrefix(i.Extractor, "Youtube")
 }
