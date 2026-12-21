@@ -5,6 +5,10 @@
   // sidebar, each plays there. With manage Sounds, Users upload, rename, set
   // the volume of and delete them. A Sound plays only where the User is:
   // Play waits, with a hint, until they are in the Instance's channel.
+  // Tab reaches the rows, ↑/↓ and Home/End move between them, and Enter or
+  // a double-click plays one just as its ▶ does, with the same hint,
+  // countdown and errors; they do nothing while ▶ is hidden or off, and not
+  // on Edit or Delete: see RowActivation.
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlayIcon from "@lucide/svelte/icons/play";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
@@ -17,6 +21,7 @@
   import { secondsLeft } from "$lib/retry-after";
   import { whyNoSoundHere } from "$lib/sound-play";
   import { onSoundsChange } from "$lib/sound-events";
+  import { RowActivation } from "$lib/row-activation.svelte";
   import { formatTime } from "$lib/utils";
 
   let {
@@ -70,6 +75,15 @@
       }
     }
   }
+
+  // Enter and double-click on a row do what its ▶ does, while ▶ is there and on.
+  const rows = new RowActivation({
+    count: () => sounds?.length ?? 0,
+    action: (i) => {
+      const s = sounds?.[i];
+      return s && target && !blocked ? () => play(s) : null;
+    },
+  });
 
   async function refresh() {
     try {
@@ -135,8 +149,11 @@
           </tr>
         </thead>
         <tbody>
-          {#each sounds as s (s.id)}
-            <tr class="border-t">
+          {#each sounds as s, i (s.id)}
+            <tr
+              class="border-t outline-none hover:bg-muted/50 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              {...rows.row(i)}
+            >
               {#if target}
                 <td class="py-1 pr-2">
                   <Button
