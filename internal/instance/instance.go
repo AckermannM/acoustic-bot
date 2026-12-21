@@ -660,6 +660,27 @@ func (m *Manager) seek(id int64, target func(now time.Duration) time.Duration) e
 // PlayPlaylist plays p on the Instance from its start, in place of what
 // plays now; the Queue stays and wins whenever a Track ends.
 func (m *Manager) PlayPlaylist(id int64, p Playlist) error {
+	return m.playPlaylist(id, p, func(shuffle bool) *activePlaylist {
+		return newActivePlaylist(p, shuffle)
+	})
+}
+
+// PlayPlaylistAt plays p on the Instance like PlayPlaylist, but starting
+// at its Track at index at (from 0): in order, the Tracks before it are
+// skipped; shuffled, every other Track follows it in a random order.
+// Repeat starts the Playlist over as a whole.
+func (m *Manager) PlayPlaylistAt(id int64, p Playlist, at int) error {
+	if len(p.Tracks) > 0 && (at < 0 || at >= len(p.Tracks)) {
+		return errNoSuchIndex
+	}
+	return m.playPlaylist(id, p, func(shuffle bool) *activePlaylist {
+		return newActivePlaylistAt(p, at, shuffle)
+	})
+}
+
+// playPlaylist plays p on the Instance in place of what plays now, in the
+// order start makes from the Instance's shuffle.
+func (m *Manager) playPlaylist(id int64, p Playlist, start func(shuffle bool) *activePlaylist) error {
 	if len(p.Tracks) == 0 {
 		return ErrEmptyPlaylist
 	}
@@ -672,8 +693,15 @@ func (m *Manager) PlayPlaylist(id int64, p Playlist) error {
 	if r.stopped {
 		return ErrNotConnected
 	}
+	return r.playPlaylistLocked(start(m.shuffle(id)))
+}
+
+// playPlaylistLocked plays a in place of what plays now, or keeps the
+// Playlist that played before when none of a's Tracks start. r.mu is
+// held.
+func (r *run) playPlaylistLocked(a *activePlaylist) error {
 	old := r.playlist
-	r.playlist = newActivePlaylist(p, m.shuffle(id))
+	r.playlist = a
 	if !r.playlistLocked() {
 		r.playlist = old
 		return errNothingStarts

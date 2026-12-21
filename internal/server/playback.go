@@ -29,20 +29,32 @@ func (a *api) library() instance.Library {
 	return instance.Library{Store: a.o.Store, TrackPath: a.o.Blobs.Path}
 }
 
-// playlistRequest names the Playlist to play.
+// playlistRequest names the Playlist to play and, optionally, the Track
+// to start at.
 type playlistRequest struct {
-	PlaylistID int64 `json:"playlistId"`
+	PlaylistID int64          `json:"playlistId"`
+	Start      *playlistStart `json:"start"`
 }
 
-// playPlaylist plays a Playlist on the Instance from its start, in place
-// of what plays; the Queue stays and wins whenever a Track ends.
+// playlistStart is the Track a Playlist starts at: its index in the
+// Playlist from 0, since a Playlist can hold a Track twice, and the ID of
+// the Track the client expects there, which catches a Playlist edited
+// since the client loaded it.
+type playlistStart struct {
+	Index   int   `json:"index"`
+	TrackID int64 `json:"trackId"`
+}
+
+// playPlaylist plays a Playlist on the Instance from its start, or from
+// the Track asked for, in place of what plays; the Queue stays and wins
+// whenever a Track ends.
 func (a *api) playPlaylist(w http.ResponseWriter, r *http.Request, c *caller) {
 	in, ok := a.loadInstance(w, r)
 	if !ok {
 		return
 	}
 	var req playlistRequest
-	if !readJSON(w, r, &req, "Send a JSON object with playlistId.") {
+	if !readJSON(w, r, &req, "Send a JSON object with playlistId and, optionally, start: {index, trackId}.") {
 		return
 	}
 	p, err := a.library().Playlist(r.Context(), req.PlaylistID)
@@ -54,7 +66,20 @@ func (a *api) playPlaylist(w http.ResponseWriter, r *http.Request, c *caller) {
 		internalError(w, r, "load Playlist", err)
 		return
 	}
-	err = a.o.Instances.PlayPlaylist(in.ID, p)
+	if req.Start == nil {
+		err = a.o.Instances.PlayPlaylist(in.ID, p)
+	} else {
+		at := req.Start.Index
+		if at < 0 {
+			writeError(w, http.StatusBadRequest, "The start index counts from 0.")
+			return
+		}
+		if at >= len(p.Tracks) || p.Tracks[at].ID != req.Start.TrackID {
+			writeError(w, http.StatusConflict, "The Playlist has changed. Reload it and try again.")
+			return
+		}
+		err = a.o.Instances.PlayPlaylistAt(in.ID, p, at)
+	}
 	switch {
 	case errors.Is(err, instance.ErrNotConnected):
 		notConnected(w)

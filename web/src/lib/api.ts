@@ -453,9 +453,19 @@ export const playFolderOnInstance = (id: number, folderId: number) =>
 export const enqueueFolder = (id: number, folderId: number, front = false) =>
   call<Instance>("POST", `/instances/${id}/queue${front ? "/front" : ""}`, { folderId });
 
-/** Plays a Playlist from its start; the Queue still wins whenever a Track ends. */
-export const playPlaylist = (id: number, playlistId: number) =>
-  call<Instance>("POST", `/instances/${id}/playlist`, { playlistId });
+/**
+ * Where a Playlist starts: the index of its Track (from 0, as a Playlist can
+ * hold a Track twice) and that Track's ID, which the Host checks to catch a
+ * Playlist edited since it was loaded.
+ */
+export type PlaylistStart = { index: number; trackId: number };
+
+/**
+ * Plays a Playlist from its start, or from start; the Queue still wins
+ * whenever a Track ends.
+ */
+export const playPlaylist = (id: number, playlistId: number, start?: PlaylistStart) =>
+  call<Instance>("POST", `/instances/${id}/playlist`, start ? { playlistId, start } : { playlistId });
 
 export const setRepeat = (id: number, mode: RepeatMode) =>
   call<Instance>("PUT", `/instances/${id}/repeat`, { mode });
