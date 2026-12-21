@@ -672,8 +672,38 @@ func (m *Manager) PlayPlaylist(id int64, p Playlist) error {
 	if r.stopped {
 		return ErrNotConnected
 	}
+	return r.playPlaylistLocked(newActivePlaylist(p, m.shuffle(id)))
+}
+
+// PlayPlaylistAt plays p on the Instance like PlayPlaylist, but starting
+// at its Track at index at (from 0): in order, the Tracks before it are
+// skipped; shuffled, every other Track follows it in a random order.
+// Repeat starts the Playlist over as a whole.
+func (m *Manager) PlayPlaylistAt(id int64, p Playlist, at int) error {
+	if len(p.Tracks) == 0 {
+		return ErrEmptyPlaylist
+	}
+	if at < 0 || at >= len(p.Tracks) {
+		return errNoSuchIndex
+	}
+	r := m.running(id)
+	if r == nil {
+		return ErrNotConnected
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return ErrNotConnected
+	}
+	return r.playPlaylistLocked(newActivePlaylistAt(p, at, m.shuffle(id)))
+}
+
+// playPlaylistLocked plays a in place of what plays now, or keeps the
+// Playlist that played before when none of a's Tracks start. r.mu is
+// held.
+func (r *run) playPlaylistLocked(a *activePlaylist) error {
 	old := r.playlist
-	r.playlist = newActivePlaylist(p, m.shuffle(id))
+	r.playlist = a
 	if !r.playlistLocked() {
 		r.playlist = old
 		return errNothingStarts

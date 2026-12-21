@@ -3,6 +3,7 @@ package instance
 import (
 	"errors"
 	"math/rand/v2"
+	"slices"
 )
 
 // Playlist is a Playlist as an Instance plays it: its Tracks as they were
@@ -39,6 +40,9 @@ var ErrEmptyPlaylist = errors.New("the Playlist has no Tracks")
 // errNothingStarts is returned when none of a Playlist's Tracks start.
 var errNothingStarts = errors.New("none of the Playlist's Tracks start")
 
+// errNoSuchIndex is returned for a start outside the Playlist.
+var errNoSuchIndex = errors.New("the Playlist has no Track at that index")
+
 // activePlaylist is the Playlist a run plays and where it stands.
 type activePlaylist struct {
 	p Playlist
@@ -52,6 +56,20 @@ type activePlaylist struct {
 func newActivePlaylist(p Playlist, shuffle bool) *activePlaylist {
 	a := &activePlaylist{p: p, at: -1}
 	a.order = a.fresh(shuffle)
+	return a
+}
+
+// newActivePlaylistAt starts p at its Track at index at. In order, the
+// Tracks before it are skipped; shuffled, every other Track follows in a
+// random order. Repeat starts over with a whole new round either way.
+func newActivePlaylistAt(p Playlist, at int, shuffle bool) *activePlaylist {
+	a := &activePlaylist{p: p, at: -1}
+	if !shuffle {
+		a.order = a.fresh(false)[at:]
+		return a
+	}
+	rest := slices.DeleteFunc(a.fresh(true), func(i int) bool { return i == at })
+	a.order = append([]int{at}, rest...)
 	return a
 }
 

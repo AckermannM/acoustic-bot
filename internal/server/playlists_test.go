@@ -240,6 +240,49 @@ func TestAPlaylistPlaysOnAnInstanceWithRepeatAndShuffleKeptAcrossRestarts(t *tes
 	}
 }
 
+func TestAPlaylistStartsAtTheTrackAskedFor(t *testing.T) {
+	h := newHost(t)
+	id, base, tr := h.connectedWithTracks("A", "B", "C")
+	p := h.owner.playlist(map[string]any{"name": "Evening", "trackIds": []int64{tr["A"], tr["B"], tr["C"], tr["B"]}})
+
+	// A bad start is refused and the Instance is left alone.
+	for _, bad := range []struct {
+		start map[string]any
+		code  int
+	}{
+		{map[string]any{"index": -1, "trackId": tr["A"]}, http.StatusBadRequest},
+		{map[string]any{"index": 4, "trackId": tr["B"]}, http.StatusConflict},
+		{map[string]any{"index": 1, "trackId": tr["C"]}, http.StatusConflict},
+	} {
+		res := h.owner.do(http.MethodPost, base+"/playlist", mustJSON(map[string]any{"playlistId": p.ID, "start": bad.start}))
+		if res.Code != bad.code {
+			t.Errorf("start %v: status = %d, want %d", bad.start, res.Code, bad.code)
+		}
+		if msg := decodeAs[map[string]any](t, res)["error"]; msg == "" || msg == nil {
+			t.Errorf("start %v: no message", bad.start)
+		}
+		if st := h.playback(id).Status; st.Playing != nil || st.Playlist != nil {
+			t.Errorf("after start %v: status = %+v, want nothing playing", bad.start, st)
+		}
+	}
+
+	// The second B, at index 3.
+	res := h.owner.do(http.MethodPost, base+"/playlist", mustJSON(map[string]any{"playlistId": p.ID, "start": map[string]any{"index": 3, "trackId": tr["B"]}}))
+	if res.Code != http.StatusOK {
+		t.Fatalf("start at 3: status = %d, body %s", res.Code, res.Body)
+	}
+	st := decodeAs[playbackBody](t, res).Status
+	if st.Playing == nil || st.Playing.Title != "B" || st.Playlist == nil || st.Playlist.Position != 4 {
+		t.Errorf("status = %+v, want B playing at 4 of Evening", st)
+	}
+
+	// Without a start, it plays from the first Track.
+	res = h.owner.do(http.MethodPost, base+"/playlist", mustJSON(map[string]any{"playlistId": p.ID}))
+	if st := decodeAs[playbackBody](t, res).Status; res.Code != http.StatusOK || st.Playing == nil || st.Playing.Title != "A" || st.Playlist.Position != 1 {
+		t.Errorf("without a start: status %d, %+v; want A at 1", res.Code, st)
+	}
+}
+
 func TestIdleAndStartupSourcesAreInstanceSettings(t *testing.T) {
 	h := newHost(t)
 	tr := h.libraryTracks("A", "B")

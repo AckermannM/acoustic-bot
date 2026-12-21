@@ -1,7 +1,11 @@
 <script lang="ts">
   // The Playlists: creating them, putting their Tracks in order, and
   // starting one on the Instance picked in the sidebar. Tracks join a
-  // Playlist from the Library's menus.
+  // Playlist from the Library's menus. In the open Playlist, Tab reaches
+  // the Track rows, ↑/↓ and Home/End move between them, and Enter or a
+  // double-click starts the Playlist at that Track, in place of what plays,
+  // whenever "Play on" could (not on the move and remove buttons): see
+  // RowActivation.
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import ListMusicIcon from "@lucide/svelte/icons/list-music";
@@ -27,10 +31,12 @@
     refreshPlaylist,
     type Playlist,
     type PlaylistDetail,
+    type PlaylistStart,
     type Track,
   } from "$lib/api";
   import type { Instances } from "$lib/instances.svelte";
   import { follow } from "$lib/navigation.svelte";
+  import { RowActivation } from "$lib/row-activation.svelte";
 
   let {
     permissions,
@@ -170,16 +176,26 @@
     target?.permissions.includes("playback.control") && target.status.state === "connected",
   );
 
-  async function play(p: Playlist) {
+  async function play(p: Playlist, start?: PlaylistStart) {
     const i = target;
     if (!i) return;
     try {
-      instances.replace(await playPlaylist(i.id, p.id));
+      instances.replace(await playPlaylist(i.id, p.id, start));
       toast.success(`Playing on ${i.name}`, { description: p.name });
     } catch (e) {
       toast.error(message(e));
     }
   }
+
+  /** The open Playlist's Track rows: choosing one starts the Playlist there. */
+  const rows = new RowActivation({
+    count: () => open?.tracks.length ?? 0,
+    action: (n) => {
+      const p = open;
+      const t = p?.tracks[n];
+      return p && t && mayPlay ? () => play(p, { index: n, trackId: t.id }) : null;
+    },
+  });
 
   const trackName = (t: Track) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
   const count = (n: number) => (n === 1 ? "1 Track" : `${n} Tracks`);
@@ -279,7 +295,10 @@
           {:else}
             <ol class="grid gap-0.5" aria-label="Tracks of {p.name}">
               {#each p.tracks as t, n (n)}
-                <li class="group flex items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/50">
+                <li
+                  class="group flex items-center gap-2 rounded-md px-2 py-1 text-sm outline-none hover:bg-muted/50 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  {...rows.row(n)}
+                >
                   <span class="w-6 text-right text-xs text-muted-foreground tabular-nums">{n + 1}</span>
                   <span class="min-w-0 flex-1 truncate">{trackName(t)}</span>
                   <span class="text-xs text-muted-foreground tabular-nums">

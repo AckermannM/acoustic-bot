@@ -269,3 +269,145 @@ func TestTheStartupSourcePlaysWhenTheInstanceConnectsButNotAfterADrop(t *testing
 		}
 	})
 }
+
+func TestAPlaylistStartedAtATrackPlaysFromThereToTheEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, rec := newPlaylistManager(t, nil)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		if err := m.PlayPlaylistAt(7, playlist(5, "Evening", "a", "b", "c", "d"), 2); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st := m.Status(7); st.Playlist == nil || st.Playlist.Position != 3 {
+			t.Fatalf("status playlist = %+v, want at 3", st.Playlist)
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if got, want := rec.list(), paths("c", "d"); !slices.Equal(got, want) {
+			t.Errorf("played %v, want %v", got, want)
+		}
+	})
+}
+
+func TestWithRepeatAPlaylistStartedAtATrackStartsOverAtItsFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, rec := newPlaylistManager(t, nil)
+		m.SetRepeat(7, store.RepeatPlaylist)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		if err := m.PlayPlaylistAt(7, playlist(5, "Loop", "a", "b", "c"), 1); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(4500 * time.Millisecond)
+		synctest.Wait()
+		if got, want := rec.list(), paths("b", "c", "a", "b", "c"); !slices.Equal(got, want) {
+			t.Errorf("played %v, want %v", got, want)
+		}
+	})
+}
+
+func TestShuffledAPlaylistStartedAtATrackPlaysItFirstThenEveryOtherOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, rec := newPlaylistManager(t, nil)
+		m.SetShuffle(7, true)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		titles := []string{"a", "b", "c", "d", "e", "f", "a"}
+		if err := m.PlayPlaylistAt(7, playlist(5, "Mix", titles...), 3); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st := m.Status(7); st.Playlist == nil || st.Playlist.Position != 4 {
+			t.Fatalf("status playlist = %+v, want at 4", st.Playlist)
+		}
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		got := rec.list()
+		if len(got) == 0 || got[0] != "/blobs/d" {
+			t.Fatalf("played %v, want d first", got)
+		}
+		slices.Sort(got)
+		want := paths(titles...)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("played %v, want each Track once, %v", got, want)
+		}
+	})
+}
+
+func TestShuffledWithRepeatAPlaylistStartedAtATrackStartsOverWithAWholeShuffle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, rec := newPlaylistManager(t, nil)
+		m.SetShuffle(7, true)
+		m.SetRepeat(7, store.RepeatPlaylist)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		titles := []string{"a", "b", "c", "d", "e"}
+		if err := m.PlayPlaylistAt(7, playlist(5, "Mix", titles...), 2); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(9500 * time.Millisecond)
+		synctest.Wait()
+		got := rec.list()
+		if len(got) != 10 || got[0] != "/blobs/c" {
+			t.Fatalf("played %v, want two rounds of 5, c first", got)
+		}
+		for round, r := range [][]string{got[:5], got[5:]} {
+			r = slices.Clone(r)
+			slices.Sort(r)
+			if !slices.Equal(r, paths(titles...)) {
+				t.Errorf("round %d played %v, want every Track once", round+1, r)
+			}
+		}
+	})
+}
+
+func TestAPlaylistStartedAtATrackThatDoesNotStartGoesOnWithTheNext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rec := &played{}
+		m := instance.NewManager(instance.Options{
+			Platform:   &voicetest.Platform{Channels: channels},
+			Backoff:    backoff,
+			NewEncoder: audiotest.NewEncoderFunc(),
+			Decode: func(path string, at time.Duration) (io.ReadCloser, error) {
+				if path == "/blobs/broken" {
+					return nil, errors.New("no such file")
+				}
+				return rec.decode(path, at)
+			},
+		})
+		t.Cleanup(func() { m.Shutdown(t.Context()) })
+		m.Connect(7, cfg)
+		synctest.Wait()
+		if err := m.PlayPlaylistAt(7, playlist(5, "Evening", "a", "broken", "c"), 1); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if st := m.Status(7); st.Playlist == nil || st.Playlist.Position != 3 {
+			t.Fatalf("status playlist = %+v, want at 3", st.Playlist)
+		}
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		if got, want := rec.list(), paths("c"); !slices.Equal(got, want) {
+			t.Errorf("played %v, want %v", got, want)
+		}
+	})
+}
+
+func TestAPlaylistStartedOutsideItsTracksIsRefusedAndNothingChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _, rec := newPlaylistManager(t, nil)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		for _, at := range []int{-1, 2} {
+			if err := m.PlayPlaylistAt(7, playlist(5, "Evening", "a", "b"), at); err == nil {
+				t.Errorf("PlayPlaylistAt(%d) = nil, want an error", at)
+			}
+		}
+		synctest.Wait()
+		if got := rec.list(); len(got) != 0 || m.Status(7).Playlist != nil {
+			t.Errorf("played %v, playlist %+v; want nothing", got, m.Status(7).Playlist)
+		}
+	})
+}
