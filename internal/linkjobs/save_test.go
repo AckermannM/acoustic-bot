@@ -290,6 +290,9 @@ func TestAPendingItemThatComesUpWaitsForItsDownloadAndSaysItDownloads(t *testing
 	release := f.gate("a")
 	job := f.confirmed(t)
 	until(t, job, progress.Saving)
+	// The save reports Saving before it takes a off the line; until a is
+	// downloading, b coming up would rightly go first.
+	f.downloading(t, "a")
 
 	var mu sync.Mutex
 	var heard []progress.Phase
