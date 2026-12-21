@@ -7,7 +7,8 @@
 //   next Tab. ↑/↓ move to the row above or below, Home/End to the first and
 //   last row. Keys with Alt, Ctrl, ⌘ or Shift are left alone.
 // - Enter or a double-click runs the row's action. A held Enter doesn't
-//   repeat it.
+//   repeat it. Double-clicks with Alt, Ctrl, ⌘ or Shift held are left
+//   alone too: on a link row, Ctrl/⌘-clicks open it in a new tab.
 // - Enter, arrows and double-clicks that land on a button, link or form
 //   field inside the row are left to that control. The row element itself
 //   may be a link: Enter then runs its action in place of following it,
@@ -16,8 +17,9 @@
 //   lacks the Permission): then Enter and double-click do nothing, and
 //   Enter keeps its usual meaning.
 //
-// A list makes one RowActivation and spreads row(i) onto each row element,
-// which must be siblings under one parent:
+// A list makes one RowActivation and spreads row(i) onto each row element.
+// The rows must be siblings under one parent, or each sit alone in sibling
+// items under one parent (a <ul>'s <li>s, so links stay a list):
 //
 //   const rows = new RowActivation({
 //     count: () => stations.length,
@@ -35,7 +37,7 @@ function onControl(e: Event) {
   return control != null && control !== row && row.contains(control);
 }
 
-const modified = (e: KeyboardEvent) => e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
+const modified = (e: KeyboardEvent | MouseEvent) => e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
 
 export class RowActivation {
   #count: () => number;
@@ -78,14 +80,19 @@ export class RowActivation {
         }
       },
       ondblclick: (e: MouseEvent) => {
-        if (!onControl(e)) this.#activate(e, i);
+        if (!onControl(e) && !modified(e)) this.#activate(e, i);
       },
     };
   }
 
   #focus(from: Element, i: number) {
     this.#active = i;
-    from.parentElement?.querySelector<HTMLElement>(`:scope > [data-row="${i}"]`)?.focus();
+    const row = `[data-row="${i}"]`;
+    const parent = from.parentElement;
+    (
+      parent?.querySelector<HTMLElement>(`:scope > ${row}`) ??
+      parent?.parentElement?.querySelector<HTMLElement>(`:scope > * > ${row}`)
+    )?.focus();
   }
 
   #activate(e: Event, i: number) {

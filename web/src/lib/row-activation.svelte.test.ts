@@ -9,8 +9,8 @@ function key(k: string, more: Record<string, unknown> = {}) {
   return { key: k, repeat: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target: row, currentTarget: row, preventDefault: vi.fn(), ...more } as unknown as KeyboardEvent;
 }
 
-function dblclick(target: unknown = row) {
-  return { target, currentTarget: row, preventDefault: vi.fn() } as unknown as MouseEvent;
+function dblclick(target: unknown = row, more: Record<string, unknown> = {}) {
+  return { target, currentTarget: row, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, preventDefault: vi.fn(), ...more } as unknown as MouseEvent;
 }
 
 describe("RowActivation", () => {
@@ -60,6 +60,17 @@ describe("RowActivation", () => {
     const rows = new RowActivation({ count: () => 3, action: (i) => () => played.push(i) });
     rows.row(2).ondblclick(dblclick());
     expect(played).toEqual([2]);
+  });
+
+  it("leaves a double-click with Alt, Ctrl, ⌘ or Shift held alone", () => {
+    const played: number[] = [];
+    const rows = new RowActivation({ count: () => 3, action: (i) => () => played.push(i) });
+    for (const k of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+      const e = dblclick(row, { [k]: true });
+      rows.row(1).ondblclick(e);
+      expect(e.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(played).toEqual([]);
   });
 
   it("leaves a double-click on a control inside the row to that control", () => {
@@ -120,6 +131,22 @@ describe("RowActivation", () => {
       press(3, "Home");
       expect(focused).toEqual([1, 0, 0, 3, 3, 0]);
       expect(tabbable(rows, 4)).toBe(0);
+    });
+
+    it("moves between rows that each sit in an item of a list", () => {
+      const focused: number[] = [];
+      const rows = new RowActivation({ count: () => 3, action: () => null });
+      const list = {
+        querySelector: (s: string) => {
+          const m = /^:scope > \* > \[data-row="(\d+)"\]$/.exec(s);
+          return m ? { focus: () => focused.push(Number(m[1])) } : null;
+        },
+      };
+      const item = { querySelector: () => null, parentElement: list };
+      const el = { closest: () => null, contains: () => true, parentElement: item };
+      rows.row(0).onkeydown(key("ArrowDown", { target: el, currentTarget: el }));
+      rows.row(1).onkeydown(key("End", { target: el, currentTarget: el }));
+      expect(focused).toEqual([1, 2]);
     });
 
     it("keeps the row last focused as the one Tab comes back to", () => {

@@ -180,9 +180,6 @@
   }
 
   const target = $derived(instances.selected);
-  const mayPlay = $derived(
-    target?.permissions.includes("playback.control") && target.status.state === "connected",
-  );
 
   async function play(p: Playlist, start?: PlaylistStart) {
     const i = target;
@@ -197,7 +194,7 @@
 
   // Enter or a double-click on a Playlist: the clicks of a double-click
   // have opened it already, and Enter opens it here in place of the link.
-  const rows = new RowActivation({
+  const playlistRows = new RowActivation({
     count: () => playlists?.length ?? 0,
     action: (i) => {
       const p = playlists?.[i];
@@ -248,23 +245,27 @@
     </p>
   {:else}
     <div class="grid gap-4 md:grid-cols-[minmax(12rem,1fr)_2fr]">
-      <nav class="grid content-start gap-1" aria-label="Playlists">
-        {#each playlists as p, i (p.id)}
-          <a
-            href={playlistHref(p.id)}
-            class={[
-              "flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
-              openId === p.id && "bg-muted",
-            ]}
-            aria-current={openId === p.id ? "page" : undefined}
-            onclick={(e) => follow(e, () => onOpen(p.id))}
-            {...rows.row(i)}
-          >
-            <ListMusicIcon class="size-4 shrink-0 text-muted-foreground" />
-            <span class="min-w-0 flex-1 truncate">{p.name}</span>
-            <span class="text-xs text-muted-foreground tabular-nums">{p.length}</span>
-          </a>
-        {/each}
+      <nav aria-label="Playlists">
+        <ul class="grid content-start gap-1">
+          {#each playlists as p, i (p.id)}
+            <li>
+              <a
+                href={playlistHref(p.id)}
+                class={[
+                  "flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
+                  openId === p.id && "bg-muted",
+                ]}
+                aria-current={openId === p.id ? "page" : undefined}
+                onclick={(e) => follow(e, () => onOpen(p.id))}
+                {...playlistRows.row(i)}
+              >
+                <ListMusicIcon class="size-4 shrink-0 text-muted-foreground" />
+                <span class="min-w-0 flex-1 truncate">{p.name}</span>
+                <span class="text-xs text-muted-foreground tabular-nums">{p.length}</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
       </nav>
 
       {#if open}
@@ -286,7 +287,7 @@
               {/if}
             </div>
             {#if target?.permissions.includes("playback.control")}
-              <Button size="sm" disabled={!mayPlay || p.length === 0} onclick={() => play(p)}>
+              <Button size="sm" disabled={!mayPlayPlaylist(target, p)} onclick={() => play(p)}>
                 <PlayIcon />
                 Play on {target.name}
               </Button>
