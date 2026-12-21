@@ -13,6 +13,7 @@ All notable changes to acoustic-bot: the Host, the Egress and the Stream Deck pl
 
 ### Changed
 
+- **Double-click or Enter plays a Playlist.** In the Playlists view, double-clicking a Playlist in the list, or pressing Enter on it, opens it and plays it from the start on the Instance picked in the sidebar, as its "Play on" button does; while that button can't play (no Control, Instance not connected, empty Playlist), they only open it. A single click still only opens it, and middle-click or Ctrl/⌘+click open it in a new tab. Tab reaches the list, and ↑/↓ and Home/End move between Playlists.
 - **Stations in the Library work from the keyboard.** Tab reaches the Station rows, ↑/↓ and Home/End move between them, and Enter plays the focused Station, as a double-click does, while the Instance is connected.
 - **Link commands in chat say why they are slow.** `!ytstream`, `!qytstream`, `!yt` and `!qyt` stay silent when they answer within 5 seconds. After that, instead of "Fetching ‹link› …", they post one message the first time they wait for one of the sender's Egresses to come online (naming it), read a playlist (with its name and item count) or fetch an item, and then the answer as before.
 - **Cancelling a link stops its download.** When a Stream link is no longer waited for (such as a closed Queue page), yt-dlp stops and the Egress is released, unless the Stream is also about to play.
