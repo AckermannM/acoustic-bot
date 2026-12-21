@@ -1,7 +1,9 @@
 <script lang="ts">
   // The open folder's Stations, below its folders and Tracks: each with its
   // name, its link and who added it, ▶ to play it now and a menu of the
-  // rest. Stations play live, so they have no length.
+  // rest. Stations play live, so they have no length. Tab reaches the rows,
+  // ↑/↓ and Home/End move between them, and Enter or a double-click plays
+  // one while the Instance is connected (not on ▶ or ⋯): see RowActivation.
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import PlayIcon from "@lucide/svelte/icons/play";
   import RadioIcon from "@lucide/svelte/icons/radio";
@@ -9,6 +11,7 @@
   import type { Station } from "$lib/api";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
+  import { RowActivation } from "$lib/row-activation.svelte";
 
   let {
     stations,
@@ -24,6 +27,11 @@
     /** A Station's menu items, or null when there is nothing to do. */
     menu: Snippet<[Station, typeof DropdownMenu.Item, typeof DropdownMenu.Separator]> | null;
   } = $props();
+
+  const rows = new RowActivation({
+    count: () => stations.length,
+    action: (i) => (connected && onPlay ? () => onPlay(stations[i]) : null),
+  });
 </script>
 
 <div class="relative overflow-x-auto">
@@ -44,8 +52,11 @@
       </tr>
     </thead>
     <tbody>
-      {#each stations as s (s.id)}
-        <tr class="group h-10 border-t hover:bg-muted/50" ondblclick={() => connected && onPlay?.(s)}>
+      {#each stations as s, i (s.id)}
+        <tr
+          class="group h-10 border-t outline-none hover:bg-muted/50 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          {...rows.row(i)}
+        >
           {#if onPlay}
             <td class="py-1 pr-2">
               <Button size="icon-xs" variant="ghost" disabled={!connected} aria-label={`Play ${s.name} now`} onclick={() => onPlay(s)}>
