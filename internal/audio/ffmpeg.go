@@ -48,7 +48,10 @@ func NewFFmpegEncoder(o FFmpegOptions) (Encoder, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
+	// The input is raw PCM of a known format: nothing to probe. FFmpeg would
+	// otherwise read up to 5 MB (26 s) of it before encoding any, far more than
+	// the Player ever has in flight.
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-probesize", "32"}
 	args = append(args, pcmArgs...)
 	args = append(args, "-i", "pipe:0",
 		"-c:a", "libopus", "-b:a", strconv.Itoa(bitrate), "-vbr", "off",
