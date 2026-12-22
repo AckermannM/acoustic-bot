@@ -39,15 +39,15 @@ The check from #101. It tells the plugin tickets (#109, #110) which Stream Deck 
 
 ## Manifest fields for OpenDeck
 
-- **`OS`** must list `linux` for OpenDeck to run the plugin natively with Node. If `windows` is listed but not `linux`, OpenDeck tries to run the plugin under Wine (`plugins/mod.rs`). Listing `windows`, `mac` and `linux` with one `CodePath: "bin/plugin.js"` works. `CodePathLin` and `CodePaths` exist if Linux ever needs its own entry point.
-- **`CodePath`** must end in `.js`, `.mjs` or `.cjs` for OpenDeck to start it with Node. The bundle can be ESM if a `package.json` with `"type": "module"` sits in the plugin folder.
+- **`OS`** lists `linux` for OpenDeck, but not in `manifest.json`: Elgato's schema allows only `windows` and `mac`, and Elgato's Stream Deck app (7.6, Windows) refuses to install a package whose manifest lists `linux` ("requires Stream Deck 0.0 or newer"). The entry goes in `manifest.linux.json` beside it. OpenDeck (2.14.3 and newer) on Linux reads `manifest.<os>.json` and merges it into the manifest as a JSON merge patch (RFC 7386, `read_manifest`). Arrays are replaced, not merged, so the file carries the whole `OS` array OpenDeck should see; `[{ "Platform": "linux", "MinimumVersion": "0" }]` is enough. One `CodePath: "bin/plugin.js"` then serves all three. `CodePathLin` and `CodePaths` exist if Linux ever needs its own entry point.
+- **`CodePath`** must end in `.js`, `.mjs` or `.cjs` for OpenDeck to start it with Node. Such a path is started with Node before the Wine case is checked (`plugins/mod.rs`), so this plugin would run with Node even without a `linux` entry; Wine applies only to code paths that aren't JS. `manifest.linux.json` is used anyway, so as not to rely on that ordering. The bundle can be ESM if a `package.json` with `"type": "module"` sits in the plugin folder.
 - **`Nodejs.Version` is ignored.** OpenDeck checks only that `node --version` is v20 or later, by comparing strings, and fails to start the plugin otherwise. `"Version": "20"` is fine for Elgato's app and harmless here. The README must say that OpenDeck users need Node 20+ installed and on `PATH`.
 - **`Software.MinimumVersion: "7.1"`**, which SDK v3 needs, is accepted: OpenDeck reports itself as 7.1.0.
 - Images may be given without an extension, as in Elgato's manifests. OpenDeck tries `.svg`, then `@2x.png`, then `.png`.
 
 ## Installing a local build in OpenDeck
 
-1. Build the bundle so that `<uuid>.sdPlugin/` holds `manifest.json`, the JS bundle, images and the inspector HTML, with no runtime `node_modules`.
+1. Build the bundle so that `<uuid>.sdPlugin/` holds `manifest.json`, `manifest.linux.json`, the JS bundle, images and the inspector HTML, with no runtime `node_modules`.
 2. Copy the `<uuid>.sdPlugin` folder into `~/.config/opendeck/plugins/`. The folder name becomes the plugin's ID in OpenDeck.
 3. Load it, by either:
    - restarting OpenDeck (tray menu → Restart, or quit and start it again); or
