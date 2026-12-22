@@ -53,7 +53,7 @@ If the Host revokes the token (you revoked it under My apps, or your User was de
 - A refusal is always shown in the title and the settings, besides the alert.
 - A key that appears twice, and settings events that echo the plugin's own reads, change nothing; in particular they don't open a second connection to the Host.
 - Pause/Resume shows its state through the key's two images, which OpenDeck honours, even with its window closed to the tray.
-- `manifest.json` lists only Windows and macOS, as Elgato's manifest schema allows, so one package installs in both apps and `pnpm run build` packs it with validation on. The `linux` entry is in `manifest.linux.json` beside it: OpenDeck on Linux merges that file into the manifest (as a JSON merge patch, which replaces the whole `OS` array) and runs the plugin with Node. Elgato's app ignores it.
+- `manifest.json` lists only Windows and macOS, as Elgato's manifest schema allows, so one package installs in both apps and `pnpm run build` packs it with validation on. The `linux` entry is in `manifest.linux.json` beside it, which OpenDeck on Linux merges into the manifest and Elgato's app ignores.
 
 ## Developing
 

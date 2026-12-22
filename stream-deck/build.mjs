@@ -1,6 +1,6 @@
 // Builds the plugin: bundles the code into the .sdPlugin folder, writes the
-// licence notices beside it, and packs it into dist/<uuid>.streamDeckPlugin,
-// which validates it against Elgato's manifest schema.
+// licence notices beside it and packs it into dist/<uuid>.streamDeckPlugin.
+// Packing validates the folder against Elgato's manifest schema.
 //
 // usage: [VERSION=X.Y.Z[-beta.N]] node build.mjs [--no-pack]
 //   --no-pack: only fill the folder, e.g. to copy it into OpenDeck's
@@ -75,13 +75,13 @@ if (pack) {
   const tmp = mkdtempSync(join(tmpdir(), "acoustic-bot-stream-deck-"));
   try {
     // Pack a copy, so the release version stays out of the checked-in manifest.
-    const staged = join(tmp, "pack", folder);
+    const staged = join(tmp, folder);
     cpSync(folder, staged, { recursive: true });
     if (version) writeManifest(staged, { ...readManifest(staged), Version: version });
 
     // The manifest passes Elgato's schema as it is: OpenDeck's "linux" entry
     // sits in manifest.linux.json, which OpenDeck merges in on Linux
-    // (docs/stream-deck/opendeck-findings.md). pack validates the folder.
+    // (docs/stream-deck/opendeck-findings.md).
     rmSync("dist", { recursive: true, force: true });
     streamdeck("pack", staged, "--output", "dist", "--no-file-list");
     console.log(`Packed version ${readManifest(staged).Version}.`);
