@@ -1,6 +1,6 @@
 // Builds the plugin: bundles the code into the .sdPlugin folder, writes the
-// licence notices beside it, validates the folder against Elgato's manifest
-// schema and packs it into dist/<uuid>.streamDeckPlugin.
+// licence notices beside it, and packs it into dist/<uuid>.streamDeckPlugin,
+// which validates it against Elgato's manifest schema.
 //
 // usage: [VERSION=X.Y.Z[-beta.N]] node build.mjs [--no-pack]
 //   --no-pack: only fill the folder, e.g. to copy it into OpenDeck's
@@ -79,19 +79,11 @@ if (pack) {
     cpSync(folder, staged, { recursive: true });
     if (version) writeManifest(staged, { ...readManifest(staged), Version: version });
 
-    // Elgato's schema knows only Windows and macOS; the "linux" entry is for
-    // OpenDeck (docs/stream-deck/opendeck-findings.md). Validate everything
-    // else on a copy without it, then pack the copy with it.
-    const copy = join(tmp, "validate", folder);
-    cpSync(staged, copy, { recursive: true });
-    const manifest = readManifest(copy);
-    manifest.OS = manifest.OS.filter((os) => os.Platform !== "linux");
-    writeManifest(copy, manifest);
-    streamdeck("validate", copy);
-
+    // The manifest passes Elgato's schema as it is: OpenDeck's "linux" entry
+    // sits in manifest.linux.json, which OpenDeck merges in on Linux
+    // (docs/stream-deck/opendeck-findings.md). pack validates the folder.
     rmSync("dist", { recursive: true, force: true });
-    console.log('\nPacking. The two errors about "OS" below are the linux entry, and expected:');
-    streamdeck("pack", staged, "--output", "dist", "--ignore-validation", "--no-file-list");
+    streamdeck("pack", staged, "--output", "dist", "--no-file-list");
     console.log(`Packed version ${readManifest(staged).Version}.`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
