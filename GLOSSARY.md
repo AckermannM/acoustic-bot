@@ -15,8 +15,8 @@ One bot identity connected to one **Voice server**, with its own nickname, chann
 _Avoid_: Bot, client, connection
 
 **Voice server**:
-The TeamSpeak (or, later, Discord) server an **Instance** connects to.
-_Avoid_: Server (alone), TS
+The one place on a **Voice platform** an **Instance** connects to, with its own channels and members: a TeamSpeak server or a Fluxer community. A Fluxer installation can hold several communities, each a Voice server of its own.
+_Avoid_: Server (alone), TS, guild, Fluxer voice server (Fluxer's own name for a media backend)
 
 **Egress**:
 A small service on a residential network, paired with a **Host** and owned by the **User** who paired it, that carries downloads out through its own IP address for the **Users** it is shared with.
@@ -31,7 +31,7 @@ A condition on a **Host** that keeps something it should do from working, such a
 _Avoid_: Alert, error, incident, warning
 
 **Voice platform**:
-The kind of voice service a **Voice server** belongs to: TeamSpeak 3, TeamSpeak 6 or Discord.
+The kind of voice service a **Voice server** belongs to: TeamSpeak 3, TeamSpeak 6, Fluxer or, possibly later, Discord.
 _Avoid_: Backend, protocol
 
 ### Media
@@ -106,7 +106,7 @@ The assignment of a **Role** to a **User**, a TeamSpeak server group or the **Gu
 _Avoid_: Binding, assignment
 
 **Voice identity**:
-A **User**'s identity on a **Voice platform** (e.g. a TeamSpeak UID) linked to their **User**, so the bot recognises them in voice-server chat and knows which channel they are in: a **Sound** plays only on an **Instance** whose channel holds one of them.
+A **User**'s identity on a **Voice platform** (a TeamSpeak UID, or an account on one Fluxer installation, which counts in all its communities) linked to their **User**, who may have several, so the bot recognises them in voice-server chat and knows which channel they are in: a **Sound** plays only on an **Instance** whose channel holds one of them.
 _Avoid_: UID binding, account link
 
 **Guest**:
