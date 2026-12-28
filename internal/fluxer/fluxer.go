@@ -11,11 +11,13 @@
 //   - account.go checks a bot account before an Instance uses it
 //   - community.go knows the community's channels
 //   - place.go joins, moves and leaves voice
-//   - room.go joins the LiveKit room that carries a channel's audio
+//   - room.go joins the LiveKit room that carries a channel's audio, and
+//     publishes the music there
 //   - session.go starts and ends all of it
+//   - audio.go hands the music to the room the bot is in
 //   - chat.go reads and answers what people write, markup.go keeps the
 //     answers plain
-//   - audio.go and presence.go are the rest of voice.Session
+//   - presence.go is the rest of voice.Session
 //   - errors.go says which failures are worth another attempt
 package fluxer
 
@@ -76,7 +78,7 @@ func (p Platform) joinRoom() JoinRoom {
 	if p.JoinRoom != nil {
 		return p.JoinRoom
 	}
-	return joinLiveKit
+	return joinLiveKit(cmp.Or(p.Log, slog.Default()))
 }
 
 // errNotConnected fails what needs a Session that hasn't ended.

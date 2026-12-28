@@ -121,6 +121,49 @@ func TestFFmpegPlaysAFileInSmallFramesOnTime(t *testing.T) {
 	}
 }
 
+// TestTheBitrateChangesWithoutLosingAFrame changes it while the encoder
+// runs, as when an Instance moves: every frame of audio still comes out, in
+// order, at the bitrate it was written at.
+func TestTheBitrateChangesWithoutLosingAFrame(t *testing.T) {
+	needFFmpeg(t)
+	enc, err := audio.NewFFmpegEncoder(audio.FFmpegOptions{Bitrate: 64_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = enc.Close() }()
+	// At constant bitrate, the size of a 20 ms frame in bytes is the bitrate
+	// divided by 400.
+	parts := []struct{ bitrate, frames, bytes int }{
+		{64_000, 50, 160}, {128_000, 50, 320}, {32_000, 1, 80}, {96_000, 50, 240}, {96_000, 50, 240},
+	}
+	go func() {
+		for _, p := range parts {
+			enc.SetBitrate(p.bitrate)
+			for range p.frames {
+				if err := enc.Write(make([]byte, audio.FrameBytes)); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}
+		// What the encoder still holds on to comes out with more input.
+		for range 20 {
+			_ = enc.Write(make([]byte, audio.FrameBytes))
+		}
+	}()
+	for i, p := range parts {
+		for j := range p.frames {
+			f, err := enc.ReadFrame()
+			if err != nil {
+				t.Fatalf("part %d, frame %d: %v", i, j, err)
+			}
+			if len(f) != p.bytes {
+				t.Fatalf("part %d, frame %d is %d bytes, want %d", i, j, len(f), p.bytes)
+			}
+		}
+	}
+}
+
 func TestDecodingStartsAtTheGivenPosition(t *testing.T) {
 	needFFmpeg(t)
 	path := clip(t, 3, "tone.flac")

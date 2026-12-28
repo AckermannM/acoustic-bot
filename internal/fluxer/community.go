@@ -10,6 +10,9 @@ import (
 	"github.com/invaliduser231/fluxer-go"
 )
 
+// defaultBitrate is that of a voice channel that has none set, in bit/s.
+const defaultBitrate = 64_000
+
 // community is what the gateway says about the Session's community.
 type community struct {
 	id string
@@ -204,7 +207,7 @@ func byPosition(a, b fluxer.Channel) int {
 // describe returns a voice channel as the voice seam has it. Its category, if
 // any, is part of the path but no channel one could join.
 func describe(communityID string, a *access, ch, category fluxer.Channel) voice.Channel {
-	out := voice.Channel{ID: ch.ID, Name: ch.Name, Path: ch.Name}
+	out := voice.Channel{ID: ch.ID, Name: ch.Name, Path: ch.Name, Bitrate: cmp.Or(ch.Bitrate, defaultBitrate)}
 	out.Unavailable, out.Silenced = a.limits(communityID, ch)
 	if category.Name != "" {
 		out.Path = category.Name + "/" + ch.Name

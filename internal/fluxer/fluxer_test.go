@@ -66,7 +66,7 @@ func waitEnded(t *testing.T, s voice.Session) error {
 func TestASessionSitsInItsChannelUntilItDisconnects(t *testing.T) {
 	s := newServer(t)
 	session := connect(t, s)
-	if got, want := session.Channel(), (voice.Channel{ID: "11", Name: "Loud", Path: "Music/Loud"}); got != want {
+	if got, want := session.Channel(), (voice.Channel{ID: "11", Name: "Loud", Path: "Music/Loud", Bitrate: 64_000}); got != want {
 		t.Errorf("channel = %+v, want %+v", got, want)
 	}
 	if got := s.Occupied(); !slices.Equal(got, []string{"11"}) {

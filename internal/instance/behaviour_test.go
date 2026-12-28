@@ -31,7 +31,7 @@ func newBehavingManager(t *testing.T, src func() *audiotest.Source) (*instance.M
 	m := instance.NewManager(instance.Options{
 		Platforms: voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:   backoff,
-		NewEncoder: func() (audio.Encoder, error) {
+		NewEncoder: func(int) (audio.Encoder, error) {
 			encoders.Add(1)
 			return audiotest.NewEncoder(), nil
 		},

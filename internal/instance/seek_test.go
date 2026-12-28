@@ -30,7 +30,7 @@ func (s *seekable) decode(_ string, from time.Duration) (io.ReadCloser, error) {
 	return audiotest.RampFrom(int(from/audio.FrameDuration), minute), nil
 }
 
-func (s *seekable) newEncoder() (audio.Encoder, error) {
+func (s *seekable) newEncoder(int) (audio.Encoder, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.encoders++
@@ -276,7 +276,7 @@ func TestTheTrackAfterASeekStartsAtZeroWithItsOwnDuration(t *testing.T) {
 		m := instance.NewManager(instance.Options{
 			Platforms:  voice.Platforms{voice.TeamSpeak3: &voicetest.Platform{Channels: channels}},
 			Backoff:    backoff,
-			NewEncoder: func() (audio.Encoder, error) { return audiotest.NewEncoder(), nil },
+			NewEncoder: func(int) (audio.Encoder, error) { return audiotest.NewEncoder(), nil },
 			Decode: func(_ string, from time.Duration) (io.ReadCloser, error) {
 				return audiotest.RampFrom(int(from/audio.FrameDuration), fiveMinutes), nil
 			},

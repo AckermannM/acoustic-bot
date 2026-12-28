@@ -95,6 +95,9 @@ type Channel struct {
 	Name     string `json:"name"`
 	// Path is the channel's name after its parents' names, separated by "/".
 	Path string `json:"path"`
+	// Bitrate is the bitrate its audio is meant to have, in bit/s; 0 on a
+	// platform whose channels don't say.
+	Bitrate int `json:"-"`
 	// Unavailable says why the Instance can't join the channel, "" if
 	// nothing is known to stop it. A password doesn't count.
 	Unavailable string `json:"unavailable,omitempty"`
@@ -137,10 +140,10 @@ type Session interface {
 	// channel: people, not the Session itself and not server queries.
 	Clients() []Client
 	// Changes has a value after something an Instance reacts to changed:
-	// the Session's own channel or whether it is heard there, which channel
-	// a client is in, a client
-	// joining or leaving, or who talks. Changes that come while nobody
-	// reads collapse into one. It is closed when the Session ends.
+	// the Session's own channel, its bitrate or whether the Session is heard
+	// there, which channel a client is in, a client joining or leaving, or
+	// who talks. Changes that come while nobody reads collapse into one. It
+	// is closed when the Session ends.
 	Changes() <-chan struct{}
 }
 

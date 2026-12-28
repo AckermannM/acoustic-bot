@@ -158,7 +158,7 @@ func (s *session) Channel() voice.Channel {
 	id := s.place.channel()
 	ch, ok := s.community.voiceChannel(id)
 	if !ok {
-		ch = voice.Channel{ID: id}
+		ch = voice.Channel{ID: id, Bitrate: defaultBitrate}
 	}
 	ch.Silenced = cmp.Or(s.place.silence(), ch.Silenced)
 	return ch

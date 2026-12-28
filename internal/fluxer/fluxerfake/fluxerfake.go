@@ -61,6 +61,7 @@ type Server struct {
 	rooms       []*Room
 	refuse      string
 	refuseRoom  error
+	holdRooms   chan struct{}
 	endpoint    string
 	next        int
 }
@@ -340,6 +341,15 @@ func (s *Server) RefuseRoom(err error) {
 	s.refuseRoom = err
 }
 
+// HoldRooms makes joining a room take until release is called.
+func (s *Server) HoldRooms() (release func()) {
+	hold := make(chan struct{})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdRooms = hold
+	return sync.OnceFunc(func() { close(hold) })
+}
+
 // SetVoiceEndpoint sets the address the gateway gives for rooms, for a test
 // that joins them with LiveKit's SDK instead of JoinRoom.
 func (s *Server) SetVoiceEndpoint(url string) {
@@ -420,10 +430,20 @@ type Room struct {
 	mu     sync.Mutex
 	left   bool
 	broken bool
+	audio  [][]byte
 }
 
 // JoinRoom is the adapter's way into a room.
 func (s *Server) JoinRoom(ctx context.Context, _, token string, events fluxer.RoomEvents) (fluxer.Room, error) {
+	s.mu.Lock()
+	hold := s.holdRooms
+	s.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -480,6 +500,25 @@ func (r *Room) Disconnect() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.left = true
+}
+
+// SendOpus records the frame; it fails once the room was left or lost.
+func (r *Room) SendOpus(frame []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.left || r.broken {
+		return errors.New("fluxerfake: not in the room")
+	}
+	r.audio = append(r.audio, slices.Clone(frame))
+	return nil
+}
+
+// Audio returns the frames sent to the room, an empty one for each end of the
+// audio.
+func (r *Room) Audio() [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.audio)
 }
 
 // Connected reports whether the room works.

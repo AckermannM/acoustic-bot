@@ -26,11 +26,11 @@ func TestCheckingAnAccountListsItsCommunitiesAndVoiceChannels(t *testing.T) {
 		Name:     "music",
 		Communities: []voice.Community{
 			{ID: "1", Name: "Friends", Channels: []voice.Channel{
-				{ID: "10", Name: "Lobby", Path: "Lobby"},
-				{ID: "11", Name: "Loud", Path: "Music/Loud"},
-				{ID: "12", Name: "Quiet", Path: "Music/Quiet"},
+				{ID: "10", Name: "Lobby", Path: "Lobby", Bitrate: 64_000},
+				{ID: "11", Name: "Loud", Path: "Music/Loud", Bitrate: 64_000},
+				{ID: "12", Name: "Quiet", Path: "Music/Quiet", Bitrate: 64_000},
 			}},
-			{ID: "2", Name: "Work", Channels: []voice.Channel{{ID: "40", Name: "Meeting", Path: "Meeting"}}},
+			{ID: "2", Name: "Work", Channels: []voice.Channel{{ID: "40", Name: "Meeting", Path: "Meeting", Bitrate: 64_000}}},
 		},
 	}
 	if !reflect.DeepEqual(got, want) {

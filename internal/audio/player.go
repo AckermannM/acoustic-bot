@@ -315,6 +315,9 @@ func (p *Player) SetVolume(v float64) {
 	p.volume = clampVolume(v)
 }
 
+// SetBitrate sets the Opus bitrate, in bit/s, of the audio mixed from now on.
+func (p *Player) SetBitrate(bitrate int) { p.enc.SetBitrate(bitrate) }
+
 // Attach makes s the Sink, in place of any other.
 func (p *Player) Attach(s Sink) {
 	p.mu.Lock()

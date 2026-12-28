@@ -135,6 +135,17 @@ func newPlace(community string, gateway *fluxer.Session, join JoinRoom, barred f
 	return p
 }
 
+// currentRoom returns the room the bot is in, or nil: outside voice, and from
+// the moment the gateway lets it into another room until it has joined it.
+func (p *place) currentRoom() Room {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.room == nil || p.leaving || p.connID == "" || p.room.token != p.token {
+		return nil
+	}
+	return p.room
+}
+
 // pass hands an event that place has seen to the voice module.
 func (p *place) pass(event string, data json.RawMessage) {
 	switch event {
