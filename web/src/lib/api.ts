@@ -108,11 +108,17 @@ export const signOut = () => call<void>("DELETE", "/session");
 /** A channel on a Voice server. */
 export type Channel = { id: string; parentId?: string; name: string; path: string };
 
+/** The Voice platform an Instance is on, fixed when it is created. */
+export type Platform = "teamspeak3" | "fluxer";
+
 export type InstanceState = "disconnected" | "connecting" | "connected" | "reconnecting";
 
-/** An Instance. Passwords and the identity's secret never leave the Host. */
+/** An Instance. Passwords and the identity's secret, such as a bot token, never leave the Host. */
 export type Instance = {
   id: number;
+  platform: Platform;
+  /** The ID of the community it belongs to, or "" on TeamSpeak. */
+  communityId: string;
   name: string;
   nickname: string;
   serverAddress: string;
@@ -122,7 +128,7 @@ export type Instance = {
   /** The channel's ID, or "" when it is given by path or not at all. */
   channelId: string;
   hasChannelPassword: boolean;
-  /** The public TeamSpeak UID. */
+  /** The public TeamSpeak UID, or the user ID of its bot account. */
   identity: string;
   /** Whether a User wants it connected. */
   connected: boolean;
@@ -232,6 +238,10 @@ export type QueueItem = {
 
 /** Settings to create or edit an Instance with. A field left out keeps its value; "" clears a password. */
 export type InstanceSettings = Partial<{
+  /** With token and communityId, only for a new Instance. */
+  platform: Platform;
+  token: string;
+  communityId: string;
   name: string;
   nickname: string;
   serverAddress: string;
@@ -259,6 +269,22 @@ export const listInstances = () => call<Instance[]>("GET", "/instances");
 
 export const createInstance = (s: InstanceSettings) => call<Instance>("POST", "/instances", s);
 
+/** A bot account on a Voice platform, and where an Instance could use it. */
+export type Account = {
+  /** The installation's address as an Instance stores it. */
+  serverAddress: string;
+  id: string;
+  name: string;
+  /** The communities it is in, each with its voice channels. */
+  communities: { id: string; name: string; channels: Channel[] }[];
+  /** Where to add it to a community; "" unless it is in none. */
+  inviteLink: string;
+};
+
+/** Checks an installation's address and a bot token, which the Host doesn't keep. */
+export const checkAccount = (platform: Platform, serverAddress: string, token: string) =>
+  call<Account>("POST", "/instances/check-account", { platform, serverAddress, token });
+
 export const editInstance = (id: number, s: InstanceSettings) =>
   call<Instance>("PATCH", `/instances/${id}`, s);
 
@@ -269,6 +295,7 @@ export const connectInstance = (id: number) => call<Instance>("POST", `/instance
 export const disconnectInstance = (id: number) =>
   call<Instance>("POST", `/instances/${id}/disconnect`);
 
+/** The channels of its Voice server; on Fluxer also while it isn't connected. */
 export const listChannels = (id: number) => call<Channel[]>("GET", `/instances/${id}/channels`);
 
 export const moveInstance = (id: number, channelId: string, channelPassword = "") =>

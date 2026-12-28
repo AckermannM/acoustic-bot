@@ -329,6 +329,7 @@ func Config(in store.Instance) voice.Config {
 		Platform:        in.Identity.Platform,
 		Identity:        in.Identity.Secret,
 		Address:         in.Settings.ServerAddress,
+		Community:       in.Identity.Community,
 		ServerPassword:  in.Settings.ServerPassword,
 		Nickname:        in.Settings.Nickname,
 		Channel:         in.Settings.Channel,
@@ -351,6 +352,20 @@ func (m *Manager) NewIdentity(ctx context.Context, platform voice.PlatformID) (v
 		return voice.Identity{}, err
 	}
 	return p.NewIdentity(ctx)
+}
+
+// CheckAccount signs in to the installation at address with a bot account's
+// token and returns what the account can reach. It doesn't keep the token.
+func (m *Manager) CheckAccount(ctx context.Context, platform voice.PlatformID, address, token string) (voice.Account, error) {
+	p, err := m.platform(platform)
+	if err != nil {
+		return voice.Account{}, err
+	}
+	checker, ok := p.(voice.AccountChecker)
+	if !ok {
+		return voice.Account{}, fmt.Errorf("no bot accounts on Voice platform %q", platform)
+	}
+	return checker.CheckAccount(ctx, address, token)
 }
 
 // platform returns the adapter of that Voice platform. Without one, trying
