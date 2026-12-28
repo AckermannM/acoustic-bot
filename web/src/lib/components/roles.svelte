@@ -240,7 +240,9 @@
   const scopeLabel = (id: number | null) =>
     id === null ? "Host-wide" : (instances.find((i) => i.id === id)?.name ?? `Instance ${id}`);
 
-  const voiceServers = $derived([...new Set(instances.map((i) => i.serverAddress))]);
+  // Only TeamSpeak has server groups.
+  const hasServerGroups = (i: Instance) => i.platform === "teamspeak3";
+  const voiceServers = $derived([...new Set(instances.filter(hasServerGroups).map((i) => i.serverAddress))]);
 
   let confirmDialog = $state<ConfirmDialog>();
 </script>
@@ -377,7 +379,7 @@
           To
           <select class="h-9 rounded-md border bg-background px-2" bind:value={grantKind}>
             <option value="user">a User</option>
-            <option value="serverGroup">a TS server group</option>
+            <option value="serverGroup">a TeamSpeak server group</option>
             <option value="guests">the Guests</option>
           </select>
         </label>
@@ -423,12 +425,16 @@
           <select class="h-9 rounded-md border bg-background px-2" bind:value={grantInstance}>
             <option value={null}>Host-wide</option>
             {#each instances as i (i.id)}
-              <option value={i.id}>on {i.name} (Instance-level only)</option>
+              <option value={i.id} disabled={grantKind === "serverGroup" && !hasServerGroups(i)}>on {i.name} (Instance-level only)</option>
             {/each}
           </select>
         </label>
         <Button type="submit" size="sm">Grant</Button>
       </form>
+      <p class="mt-2 text-xs text-muted-foreground">
+        Server groups exist only on TeamSpeak. For Fluxer, grant to a User or the Guests: Grants to Fluxer
+        roles aren't supported yet.
+      </p>
     </Card.Content>
   </Card.Root>
 
