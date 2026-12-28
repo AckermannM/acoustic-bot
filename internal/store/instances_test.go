@@ -47,6 +47,26 @@ func TestAnInstanceKeepsItsVoicePlatform(t *testing.T) {
 	}
 }
 
+func TestAFluxerInstanceKeepsItsCommunityAndToken(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	id := store.InstanceIdentity{Platform: voice.Fluxer, Community: "15868", Secret: "bot-token", Public: "9001"}
+	created, err := s.CreateInstance(ctx, lounge, id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateInstance(ctx, created.ID, lounge); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Instance(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Identity != id || got.Identity != id {
+		t.Errorf("identity = %+v, then %+v; want %+v", created.Identity, got.Identity, id)
+	}
+}
+
 func TestAMovedInstanceRemembersItsChannelByID(t *testing.T) {
 	ctx := t.Context()
 	s := openStore(t)

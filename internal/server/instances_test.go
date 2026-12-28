@@ -23,6 +23,7 @@ import (
 
 type instanceBody struct {
 	Platform           string `json:"platform"`
+	CommunityID        string `json:"communityId"`
 	ID                 int64  `json:"id"`
 	Name               string `json:"name"`
 	Nickname           string `json:"nickname"`

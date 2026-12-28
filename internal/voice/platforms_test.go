@@ -6,7 +6,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
-func TestAddressesCompareWithThePlatformsDefaultPort(t *testing.T) {
+func TestAddressesCompareHoweverTheyAreWritten(t *testing.T) {
 	for _, c := range []struct {
 		platform voice.PlatformID
 		addr     string
@@ -16,8 +16,12 @@ func TestAddressesCompareWithThePlatformsDefaultPort(t *testing.T) {
 		{voice.TeamSpeak3, "ts.example.org:9988", "ts.example.org:9988"},
 		{voice.TeamSpeak3, "[2001:DB8::1]", "[2001:db8::1]:9987"},
 		{voice.TeamSpeak3, "", ""},
-		{voice.Fluxer, "Fluxer.example.org", "fluxer.example.org"},
-		{voice.Fluxer, "https://Fluxer.example.org", "https://fluxer.example.org"},
+		{voice.Fluxer, "Fluxer.example.org", "https://fluxer.example.org"},
+		{voice.Fluxer, " HTTPS://Fluxer.example.org:443/ ", "https://fluxer.example.org"},
+		{voice.Fluxer, "fluxer.example.org:8443", "https://fluxer.example.org:8443"},
+		{voice.Fluxer, "http://fluxer.example.org:80", "http://fluxer.example.org"},
+		{voice.Fluxer, "https://[2001:db8::443]", "https://[2001:db8::443]"},
+		{voice.Fluxer, " ", ""},
 	} {
 		if got := c.platform.NormaliseAddress(c.addr); got != c.want {
 			t.Errorf("%s: %q = %q, want %q", c.platform, c.addr, got, c.want)

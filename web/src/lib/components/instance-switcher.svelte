@@ -8,6 +8,7 @@
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import { useSidebar } from "$lib/components/ui/sidebar/index.js";
   import { whereNow } from "$lib/connection";
+  import { platforms } from "$lib/instance-settings";
   import { stateDot, type Instances } from "$lib/instances.svelte";
 
   let {
@@ -69,6 +70,7 @@
               <span class="size-2 rounded-full {stateDot[i.status.state]}" aria-hidden="true"></span>
             </div>
             <span class="truncate">{i.name}</span>
+            <span class="ms-auto text-xs whitespace-nowrap text-muted-foreground">{platforms[i.platform].name}</span>
             {#if i.id === instances.selected?.id}
               <span class="sr-only">(shown)</span>
             {/if}

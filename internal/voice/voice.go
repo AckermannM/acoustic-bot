@@ -25,11 +25,45 @@ type Platform interface {
 
 // Identity is an Instance's identity on a Voice platform.
 type Identity struct {
-	// Secret is the exported identity, private key included. It is a secret:
-	// it never leaves the Host.
+	// Secret is the exported identity, private key included, or a bot
+	// account's token. It is a secret: it never leaves the Host.
 	Secret string
-	// Public is what the Voice server shows of it, such as a TeamSpeak UID.
+	// Public is what the Voice server shows of it, such as a TeamSpeak UID
+	// or a bot account's user ID.
 	Public string
+}
+
+// AccountChecker is the part of an adapter whose platform has
+// Properties.BotAccounts: it looks at a bot account before an Instance uses
+// it.
+type AccountChecker interface {
+	// CheckAccount signs in to the installation at address with a bot
+	// account's token and returns what the account can reach. It fails with
+	// ErrNoInstallation or ErrBadToken when that is what is wrong.
+	CheckAccount(ctx context.Context, address, token string) (Account, error)
+}
+
+// Account is a bot account on an installation of a Voice platform.
+type Account struct {
+	// Address is the installation's, normalised.
+	Address  string
+	Identity Identity
+	// Name is what the account is called.
+	Name string
+	// Communities are those the account is in.
+	Communities []Community
+	// InviteLink is where someone adds the account to a community. It is
+	// set only while the account is in none.
+	InviteLink string
+}
+
+// Community is a Voice server that shares its address with others: a Fluxer
+// community.
+type Community struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Channels are its voice channels, in the order it shows them.
+	Channels []Channel `json:"channels"`
 }
 
 // Config is what a Session connects with.
@@ -38,8 +72,11 @@ type Config struct {
 	// by it.
 	Platform PlatformID
 	// Identity is Identity.Secret.
-	Identity       string
-	Address        string
+	Identity string
+	Address  string
+	// Community is the ID of the community at Address to connect to, on a
+	// platform that has them.
+	Community      string
 	ServerPassword string
 	Nickname       string
 	// Channel is the path of the channel to join, its parents first,
@@ -150,6 +187,15 @@ var (
 // ErrNoNewIdentity is returned by NewIdentity on a platform whose identities
 // can't be generated.
 var ErrNoNewIdentity = errors.New("identities can't be generated on this Voice platform")
+
+var (
+	// ErrNoInstallation is returned by CheckAccount for an address without
+	// an installation of the platform, or one that can't be reached.
+	ErrNoInstallation = errors.New("no installation of this Voice platform at that address")
+	// ErrBadToken is returned by CheckAccount for a token the installation
+	// doesn't accept.
+	ErrBadToken = errors.New("the Voice platform doesn't accept this token")
+)
 
 // Permanent reports whether err is a failure that trying again won't fix.
 // Everything else, such as a timeout or a session the server hasn't reaped

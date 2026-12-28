@@ -343,6 +343,7 @@ func (a *api) routes() []route {
 
 		{"GET /api/v1/instances", signedIn.withScope(access.ScopePlaybackRead), a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
+		{"POST /api/v1/instances/check-account", requires(access.ManageInstances), a.checkAccount},
 		{"GET /api/v1/instances/where-i-am", whereIAmNeed, a.getWhereIAm},
 		{"GET /api/v1/instances/{id}", onInstance().withScope(access.ScopePlaybackRead), a.getInstance},
 		{"PATCH /api/v1/instances/{id}", onInstance(access.InstanceSettings), a.editInstance},

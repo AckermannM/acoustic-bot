@@ -18,7 +18,35 @@ func newFluxer() *voicetest.Platform {
 	return &voicetest.Platform{
 		Channels:      []voice.Channel{{ID: "20", Name: "Stage", Path: "Stage"}, {ID: "21", Name: "Quiet", Path: "Quiet"}},
 		NoNewIdentity: true,
+		Accounts: map[string]voice.Account{
+			"bot-token": {
+				Address: fluxerAddress, Identity: voice.Identity{Secret: "bot-token", Public: "9001"}, Name: "music",
+				Communities: []voice.Community{
+					{ID: "500", Name: "Friends", Channels: []voice.Channel{{ID: "20", Name: "Stage", Path: "Stage"}, {ID: "21", Name: "Quiet", Path: "Quiet"}}},
+					{ID: "501", Name: "Work", Channels: []voice.Channel{{ID: "30", Name: "Meeting", Path: "Meeting"}}},
+				},
+			},
+			"lonely-token": {
+				Address: fluxerAddress, Identity: voice.Identity{Secret: "lonely-token", Public: "9002"}, Name: "lonely",
+				InviteLink: fluxerAddress + "/oauth2/authorize?client_id=9002",
+			},
+		},
 	}
+}
+
+// fluxerAddress is where the fake Fluxer installation is.
+const fluxerAddress = "https://fluxer.example.org"
+
+// stageJSON creates an Instance on newFluxer.
+const stageJSON = `{"platform":"fluxer","name":"Stage","nickname":"Stage Bot","serverAddress":"Fluxer.example.org/",
+	"token":"bot-token","communityId":"500","channelId":"20"}`
+
+// newFluxerHost is a Host with TeamSpeak and newFluxer.
+func newFluxerHost(t *testing.T) (*host, *voicetest.Platform) {
+	t.Helper()
+	h := newHost(t)
+	fluxer := newFluxer()
+	return h.restartedWith(voice.Platforms{voice.TeamSpeak3: h.platform, voice.Fluxer: fluxer}), fluxer
 }
 
 // addFluxerInstance adds an Instance on Fluxer to the Host.
@@ -104,6 +132,7 @@ func TestWhatOnlyTeamSpeakHasIsRefusedOnFluxer(t *testing.T) {
 		"a Voice server's password": {http.MethodPatch, target, `{"serverPassword":"x"}`},
 		"a channel password":        {http.MethodPatch, target, `{"channelPassword":"x"}`},
 		"a move with a password":    {http.MethodPost, target + "/move", `{"channelId":"21","channelPassword":"x"}`},
+		"a bot token for TeamSpeak": {http.MethodPost, "/api/v1/instances", strings.Replace(loungeJSON, "{", `{"token":"x",`, 1)},
 		"a server-group Grant": {http.MethodPost, "/api/v1/grants", mustJSON(map[string]any{
 			"roleId": h.role("Curator").ID, "instanceId": stage.ID,
 			"subject": map[string]any{"kind": "serverGroup", "serverGroup": 7, "voiceServer": "ts.example.org"},

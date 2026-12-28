@@ -32,6 +32,10 @@ type Properties struct {
 	// Passwords is whether its Voice servers and channels can have
 	// passwords.
 	Passwords bool
+	// BotAccounts is whether an Instance uses a bot account made on the
+	// platform, with a token, and belongs to one community there. Its
+	// adapter is an AccountChecker.
+	BotAccounts bool
 	// MaxOpusFrame is the size in bytes of the largest Opus frame a Session
 	// can send; 0 means any size.
 	MaxOpusFrame int
@@ -39,8 +43,9 @@ type Properties struct {
 	// one Voice server host, across all Instances; 0 means none.
 	ConnectSpacing time.Duration
 
-	// defaultPort is the port of an address without one, or "".
-	defaultPort string
+	// normaliseAddress returns a trimmed address, not empty, in the form in
+	// which addresses compare equal; nil means in lower case.
+	normaliseAddress func(string) string
 	// plainLink takes the platform's chat markup off a link; nil means
 	// there is none.
 	plainLink func(string) string
@@ -57,10 +62,15 @@ var properties = map[PlatformID]Properties{
 		// together, or a User clicking connect and disconnect in a row,
 		// take turns instead.
 		ConnectSpacing: 5 * time.Second,
-		defaultPort:    "9987",
-		plainLink:      plainTeamSpeakLink,
+
+		normaliseAddress: teamSpeakAddress,
+		plainLink:        plainTeamSpeakLink,
 	},
-	Fluxer: {Name: "Fluxer"},
+	Fluxer: {
+		Name:             "Fluxer",
+		BotAccounts:      true,
+		normaliseAddress: fluxerOrigin,
+	},
 }
 
 // Properties returns what is known about the platform: nothing for an
@@ -68,20 +78,45 @@ var properties = map[PlatformID]Properties{
 func (p PlatformID) Properties() Properties { return properties[p] }
 
 // NormaliseAddress returns a Voice server's address in the form in which
-// addresses on the platform compare equal: in lower case and, if the
-// platform has a default port, as host:port. It returns "" for an empty
-// addr.
+// addresses on the platform compare equal: host:port in lower case on
+// TeamSpeak, the web address of the installation on Fluxer. It returns ""
+// for an empty addr.
 func (p PlatformID) NormaliseAddress(addr string) string {
-	addr = strings.ToLower(strings.TrimSpace(addr))
-	defaultPort := p.Properties().defaultPort
-	if addr == "" || defaultPort == "" {
-		return addr
+	addr = strings.TrimSpace(addr)
+	if normalise := p.Properties().normaliseAddress; addr != "" && normalise != nil {
+		return normalise(addr)
 	}
+	return strings.ToLower(addr)
+}
+
+// teamSpeakPort is the port of a TeamSpeak address without one.
+const teamSpeakPort = "9987"
+
+func teamSpeakAddress(addr string) string {
+	addr = strings.ToLower(addr)
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		host, port = strings.Trim(addr, "[]"), defaultPort
+		host, port = strings.Trim(addr, "[]"), teamSpeakPort
 	}
 	return net.JoinHostPort(host, port)
+}
+
+// fluxerOrigin returns the origin of a Fluxer installation, such as
+// https://fluxer.example.org: https unless addr says otherwise, and without
+// the scheme's own port. What isn't an origin comes back in lower case.
+func fluxerOrigin(addr string) string {
+	addr = strings.ToLower(addr)
+	if !strings.Contains(addr, "://") {
+		addr = "https://" + addr
+	}
+	addr = strings.TrimRight(addr, "/")
+	switch scheme, _, _ := strings.Cut(addr, "://"); scheme {
+	case "https":
+		return strings.TrimSuffix(addr, ":443")
+	case "http":
+		return strings.TrimSuffix(addr, ":80")
+	}
+	return addr
 }
 
 // PlainLink returns a link sent in chat on the platform without the

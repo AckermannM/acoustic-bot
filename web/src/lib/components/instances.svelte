@@ -19,6 +19,7 @@
 
   import { stateDot, type Instances } from "$lib/instances.svelte";
   import { stateLabel } from "$lib/connection";
+  import { platforms } from "$lib/instance-settings";
 
   let { instances, permissions }: { instances: Instances; permissions: string[] } = $props();
   // Host-wide Permissions, and those on one Instance, where Grants for that
@@ -68,7 +69,9 @@
   async function remove(i: Instance) {
     const yes = await confirmDialog?.ask({
       title: `Delete the Instance "${i.name}"?`,
-      description: "Its TeamSpeak identity is lost for good.",
+      description: platforms[i.platform].botAccounts
+        ? `Its bot account stays on ${platforms[i.platform].name}.`
+        : "Its TeamSpeak identity is lost for good.",
       action: "Delete",
     });
     if (!yes) return;
@@ -97,7 +100,6 @@
     <Card.Root>
       <Card.Header>
         <Card.Title>New Instance</Card.Title>
-        <Card.Description>It gets a fresh TeamSpeak identity of its own.</Card.Description>
       </Card.Header>
       <Card.Content>
         <InstanceForm
@@ -158,6 +160,8 @@
           />
         {:else}
           <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+            <dt class="text-muted-foreground">Voice platform</dt>
+            <dd>{platforms[i.platform].name}</dd>
             <dt class="text-muted-foreground">Nickname</dt>
             <dd>{i.nickname}</dd>
             <dt class="text-muted-foreground">Voice server</dt>
@@ -172,7 +176,7 @@
                 {i.channel || "the Voice server's default"}
               {/if}{i.hasChannelPassword ? " (password set)" : ""}
             </dd>
-            <dt class="text-muted-foreground">TeamSpeak UID</dt>
+            <dt class="text-muted-foreground">{platforms[i.platform].identity}</dt>
             <dd class="font-mono text-xs break-all">{i.identity}</dd>
           </dl>
         {/if}
@@ -196,15 +200,17 @@
                 {/each}
               </select>
             </label>
-            <label class="grid gap-1 text-sm">
-              Channel password
-              <input
-                class="h-9 rounded-md border bg-background px-2 text-sm"
-                type="password"
-                autocomplete="off"
-                bind:value={moving.password}
-              />
-            </label>
+            {#if !platforms[i.platform].botAccounts}
+              <label class="grid gap-1 text-sm">
+                Channel password
+                <input
+                  class="h-9 rounded-md border bg-background px-2 text-sm"
+                  type="password"
+                  autocomplete="off"
+                  bind:value={moving.password}
+                />
+              </label>
+            {/if}
             <Button type="submit" size="sm">Move</Button>
             <Button type="button" size="sm" variant="ghost" onclick={() => (moving = null)}>
               Cancel

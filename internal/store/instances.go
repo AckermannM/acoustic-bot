@@ -71,9 +71,14 @@ func (s Source) IsZero() bool { return s == Source{} }
 type InstanceIdentity struct {
 	// Platform is the Voice platform, fixed for good.
 	Platform voice.PlatformID
-	// Secret is the exported identity, private key included.
+	// Community is the ID of the community it belongs to, on a Voice
+	// platform that has them.
+	Community string
+	// Secret is the exported identity, private key included, or a bot
+	// account's token.
 	Secret string
-	// Public is what the Voice server shows of it, such as a TeamSpeak UID.
+	// Public is what the Voice server shows of it, such as a TeamSpeak UID
+	// or a bot account's user ID.
 	Public string
 }
 
@@ -92,7 +97,7 @@ type Instance struct {
 	CreatedAt time.Time
 }
 
-const instanceColumns = `id, voice_platform, name, nickname, server_address, server_password, channel,
+const instanceColumns = `id, voice_platform, community, name, nickname, server_address, server_password, channel,
 	channel_id, channel_password, command_prefix, identity_secret, identity_public, connected, volume, created_at,
 	now_playing_chat, now_playing_description, repeat, shuffle,
 	ifnull(idle_track_id, 0), ifnull(idle_playlist_id, 0), ifnull(startup_track_id, 0), ifnull(startup_playlist_id, 0),
@@ -105,13 +110,13 @@ func (s *Store) CreateInstance(ctx context.Context, set InstanceSettings, id Ins
 		id.Platform = voice.TeamSpeak3
 	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO instances (voice_platform, name, nickname, server_address, server_password, channel,
+		INSERT INTO instances (voice_platform, community, name, nickname, server_address, server_password, channel,
 			channel_id, channel_password, command_prefix, identity_secret, identity_public, created_at,
 			now_playing_chat, now_playing_description,
 			idle_track_id, idle_playlist_id, startup_track_id, startup_playlist_id,
 			talk_duck_volume, sound_duck_volume, alone_mode, follow_uid, remember_channel, return_after_kick)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id.Platform, set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id.Platform, id.Community, set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel,
 		set.ChannelID, set.ChannelPassword, set.CommandPrefix, id.Secret, id.Public, now.Unix(),
 		set.NowPlayingInChat, set.NowPlayingInDescription,
 		nullID(set.IdleSource.Track), nullID(set.IdleSource.Playlist),
@@ -274,7 +279,7 @@ func one(res sql.Result, err error) error {
 func scanInstance(row interface{ Scan(...any) error }) (Instance, error) {
 	var in Instance
 	var created int64
-	err := row.Scan(&in.ID, &in.Identity.Platform, &in.Settings.Name, &in.Settings.Nickname, &in.Settings.ServerAddress,
+	err := row.Scan(&in.ID, &in.Identity.Platform, &in.Identity.Community, &in.Settings.Name, &in.Settings.Nickname, &in.Settings.ServerAddress,
 		&in.Settings.ServerPassword, &in.Settings.Channel, &in.Settings.ChannelID, &in.Settings.ChannelPassword,
 		&in.Settings.CommandPrefix, &in.Identity.Secret, &in.Identity.Public, &in.Connected, &in.Volume, &created,
 		&in.Settings.NowPlayingInChat, &in.Settings.NowPlayingInDescription, &in.Repeat, &in.Shuffle,
