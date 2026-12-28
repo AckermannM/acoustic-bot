@@ -143,9 +143,9 @@ The Host must be able to reach:
 | What | Where | For |
 |---|---|---|
 | Fluxer's web address | the address you open Fluxer at, normally port 443 on TCP | Signing in, chat, and setting up voice. The Host asks the installation for the addresses of its API and gateway, so those must be reachable too if they are elsewhere. |
-| Fluxer's voice server | port 7882 on UDP, and 7881 on TCP | The sound itself, which goes past any reverse proxy or tunnel in front of Fluxer. |
+| Fluxer's media server (Fluxer calls it a voice server) | port 7882 on UDP, and 7881 on TCP | The sound itself, which goes past any reverse proxy or tunnel in front of Fluxer. |
 
-The voice ports are [Fluxer's defaults](https://docs.fluxer.com/operator/voice-servers/#ports-and-firewalls). An installation with more voice servers, or other settings, uses other ports and addresses; ask whoever runs it. The Host has to trust the installation's certificate. An installation without HTTPS works only if you type `http://` before its address.
+The voice ports are [Fluxer's defaults](https://docs.fluxer.com/operator/voice-servers/#ports-and-firewalls). An installation with more media servers, or other settings, uses other ports and addresses; ask whoever runs it. The Host has to trust the installation's certificate. An installation without HTTPS works only if you type `http://` before its address.
 
 **Not tested yet:**
 

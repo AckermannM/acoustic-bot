@@ -25,7 +25,7 @@ Leave **Require OAuth2 code grant** off, or the invite link below doesn't work. 
 
 1. In acoustic-bot, start a **New Instance** and pick **Fluxer** as the Voice platform. This can't be changed later.
 2. Give the Instance a name and a nickname.
-3. Enter the **Fluxer address**, the one you open Fluxer at, such as `fluxer.example.org`, and the **Bot token**. acoustic-bot checks both.
+3. Enter the **Fluxer address**, the one you open Fluxer at, such as `fluxer.example.org`, and the **Bot token**. acoustic-bot checks both. **Always use the same address for an installation**, [here and when linking accounts](#one-address-per-installation).
 4. The bot account is in no community yet, so the form shows a link, **Invite it to one**. Open it, sign in to Fluxer if asked, pick the community and approve. This also works on an installation that has only one community.
 5. Back in the form, press **Check** again. Pick the community (it is picked for you if there is only one) and the voice channel, and create the Instance.
 6. Press **Connect** on the Instance page. The bot appears in the voice channel.
@@ -66,6 +66,15 @@ A linked TeamSpeak identity stays linked; you can use both.
 
 **Linking by hand:** a User manager can also enter someone's Fluxer address and user ID on the **Users** page. acoustic-bot can't check whose ID that is. **With a wrong one, a stranger gets that User's Permissions** in chat, and can reset their password with `!reset`. So let people link themselves with a code where you can. If you do it by hand, have them send you the ID (**Copy user ID** in their own Fluxer account menu), and unlink a wrong one at once.
 
+## One address per installation
+
+An installation may be reachable at several addresses, such as a public one and one in your home network. acoustic-bot tells installations apart by their address, so **use the same one for every Instance and every link by hand**, best the public one. `https://` and capital letters make no difference. With a second address, acoustic-bot takes it for another installation:
+
+- Accounts linked at one address are strangers at the other: their Users are Guests there, their Sounds don't play, and "Where I am" doesn't find them, until they link again.
+- acoustic-bot no longer notices when two Instances use the same bot account. They then get in each other's way, so give each its own.
+
+An Instance's address can't be changed. To correct one, create the Instance again and delete the old one.
+
 ## Using it
 
 - **Chat commands** work as a direct message to the bot and in the text chat of the voice channel it is in. It ignores other text channels, and direct messages from people outside its community. `!help` lists what you may use. `!reset`, for a new password, works only as a direct message.
@@ -84,4 +93,4 @@ If the token got out, or you lost it, open the application in Fluxer and click *
 - **Grants to Fluxer roles.** A Role can go to a TeamSpeak server group, but not to a role on Fluxer yet. On Fluxer you give Permissions to linked Users or to the Guests. A Grant to the Guests on one Instance makes them differ between TeamSpeak and Fluxer.
 - Slash commands, and commands in ordinary text channels.
 - One bot account for several Instances, or one Instance in several communities.
-- **Fluxer's own new voice server.** Self-hosted Fluxer uses LiveKit for voice, and so does acoustic-bot. Fluxer is working on a voice server of its own, which refuses all bots as of December 2026. If your installation moves to it, Instances can't join there any more, and say why ([ADR 0006](adr/0006-fluxer-through-fluxer-go-and-livekit.md)).
+- **Fluxer's own new media server.** Self-hosted Fluxer uses LiveKit to carry the sound, and so does acoustic-bot. Fluxer is working on a media server of its own, which refuses all bots as of December 2026. If your installation moves to it, Instances can't join there any more, and say why ([ADR 0006](adr/0006-fluxer-through-fluxer-go-and-livekit.md)).
