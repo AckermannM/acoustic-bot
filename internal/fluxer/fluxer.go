@@ -17,6 +17,8 @@
 //   - audio.go hands the music to the room the bot is in
 //   - chat.go reads and answers what people write, markup.go keeps the
 //     answers plain
+//   - nowplaying.go announces what plays and shows it as the custom status
+//   - nickname.go sets the bot account's nickname in the community
 //   - presence.go is the rest of voice.Session
 //   - errors.go says which failures are worth another attempt
 package fluxer

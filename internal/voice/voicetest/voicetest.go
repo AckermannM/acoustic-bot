@@ -39,6 +39,9 @@ type Platform struct {
 	// all at the address in their Account.Address. Set it before the first
 	// CheckAccount.
 	Accounts map[string]voice.Account
+	// ChatDelay is how long saying something in the channel takes, as while a
+	// platform's rate limit is waited out. Set it before the first Connect.
+	ChatDelay time.Duration
 
 	mu       sync.Mutex
 	ids      int
@@ -153,7 +156,8 @@ func (p *Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{p: p, cfg: cfg, done: make(chan struct{}), messages: make(chan voice.Message, 16), changes: make(chan struct{}, 1)}
+	s := &Session{p: p, cfg: cfg, done: make(chan struct{}), messages: make(chan voice.Message, 16), changes: make(chan struct{}, 1),
+		nickname: cfg.Nickname}
 	if len(p.Channels) > 0 {
 		s.channel = p.Channels[0]
 	}
@@ -210,6 +214,8 @@ type Session struct {
 	replies     []Reply
 	said        []string
 	description string
+	nickname    string
+	misnamed    string
 }
 
 // Reply is an answer a Session sent.
@@ -240,7 +246,14 @@ func (s *Session) Reply(_ context.Context, m voice.Message, text string) error {
 	return nil
 }
 
-func (s *Session) SendChannelMessage(_ context.Context, text string) error {
+func (s *Session) SendChannelMessage(ctx context.Context, text string) error {
+	if s.p.ChatDelay > 0 {
+		select {
+		case <-time.After(s.p.ChatDelay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended {
@@ -272,6 +285,35 @@ func (s *Session) Description() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.description
+}
+
+// SetNickname gives the Session another nickname.
+func (s *Session) SetNickname(nickname string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nickname = nickname
+}
+
+// Nickname returns the nickname the Session was given last.
+func (s *Session) Nickname() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nickname
+}
+
+// Misname makes the Session go by another name than its nickname, for that
+// reason, or no longer for "".
+func (s *Session) Misname(reason string) {
+	s.mu.Lock()
+	s.misnamed = reason
+	s.mu.Unlock()
+	s.changed()
+}
+
+func (s *Session) NicknameProblem() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.misnamed
 }
 
 // Replies returns the answers the Session has sent.

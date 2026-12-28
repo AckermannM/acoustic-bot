@@ -88,6 +88,7 @@ func New(t testing.TB) *Server {
 		fluxertest.WriteJSON(w, fluxergo.Application{ID: "77", Name: "music", BotPublic: true})
 	})
 	s.serveDirectChannels()
+	s.serveOwnMember()
 	mux := http.NewServeMux()
 	front := httptest.NewServer(mux)
 	s.Address = front.URL
@@ -120,7 +121,8 @@ func (s *Server) AddCommunity(id, name string, channels ...fluxergo.Channel) {
 	}
 	s.API.AddGuild(fluxergo.Guild{ID: id, Name: name, Channels: channels, OwnerID: "1",
 		Roles: []fluxergo.Role{{ID: id, Name: "@everyone",
-			Permissions: fluxergo.PermViewChannel | fluxergo.PermConnect | fluxergo.PermSpeak | fluxergo.PermSendMessages}}})
+			Permissions: fluxergo.PermViewChannel | fluxergo.PermConnect | fluxergo.PermSpeak | fluxergo.PermSendMessages |
+				fluxergo.PermChangeNickname}}})
 	s.API.AddMember(id, fluxergo.Member{User: &fluxergo.User{ID: BotID, Username: "music", Bot: true}, Roles: []string{}})
 	s.mu.Lock()
 	defer s.mu.Unlock()
