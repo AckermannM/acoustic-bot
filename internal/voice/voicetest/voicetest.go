@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,10 @@ type Platform struct {
 	// NoNewIdentity makes NewIdentity fail with voice.ErrNoNewIdentity, as
 	// on a platform whose identities can't be generated.
 	NoNewIdentity bool
+	// Accounts are the bot accounts of a platform that has them, by token,
+	// all at the address in their Account.Address. Set it before the first
+	// CheckAccount.
+	Accounts map[string]voice.Account
 
 	mu       sync.Mutex
 	ids      int
@@ -103,6 +108,20 @@ func (p *Platform) NewIdentity(context.Context) (voice.Identity, error) {
 	defer p.mu.Unlock()
 	p.ids++
 	return voice.Identity{Secret: fmt.Sprintf("secret-%d", p.ids), Public: fmt.Sprintf("uid-%d", p.ids)}, nil
+}
+
+// CheckAccount returns the account in Accounts with that token, or what a
+// platform says about a wrong address or token.
+func (p *Platform) CheckAccount(_ context.Context, address, token string) (voice.Account, error) {
+	account, ok := p.Accounts[token]
+	at := func(a voice.Account) bool { return a.Address == voice.Fluxer.NormaliseAddress(address) }
+	switch {
+	case ok && at(account):
+		return account, nil
+	case slices.ContainsFunc(slices.Collect(maps.Values(p.Accounts)), at):
+		return voice.Account{}, voice.ErrBadToken
+	}
+	return voice.Account{}, voice.ErrNoInstallation
 }
 
 // Connect connects unless Refuse says no.
