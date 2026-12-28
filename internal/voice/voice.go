@@ -1,7 +1,8 @@
 // Package voice is the voice-platform seam: what an Instance needs from a
-// Voice platform, whatever that platform is. The TeamSpeak 3 adapter
-// (internal/ts3) is its only implementation in v1; TeamSpeak 6 and Discord
-// adapters plug in here later (PRD 3.6, ADR-0001).
+// Voice platform, whatever that platform is. Each platform has an
+// adapter that implements Platform, such as TeamSpeak 3's (internal/ts3);
+// the Host holds one per Voice platform (Platforms) and picks it by the
+// Instance's (PRD 3.6, ADR-0001, ADR-0006).
 package voice
 
 import (
@@ -11,7 +12,9 @@ import (
 
 // Platform connects Instances to the Voice servers of one Voice platform.
 type Platform interface {
-	// NewIdentity generates a fresh identity for a new Instance.
+	// NewIdentity generates a fresh identity for a new Instance, or returns
+	// ErrNoNewIdentity on a platform whose identities can't be generated,
+	// such as Fluxer's bot accounts.
 	NewIdentity(ctx context.Context) (Identity, error)
 	// Connect connects to a Voice server and returns once the server view
 	// is ready, with the Session in the channel cfg names if the server has
@@ -31,6 +34,9 @@ type Identity struct {
 
 // Config is what a Session connects with.
 type Config struct {
+	// Platform is the Instance's Voice platform. The Host picks the adapter
+	// by it.
+	Platform PlatformID
 	// Identity is Identity.Secret.
 	Identity       string
 	Address        string
@@ -70,8 +76,8 @@ type Session interface {
 	Disconnect(ctx context.Context) error
 	// SendOpus sends one 20 ms frame of stereo Opus music to the channel;
 	// an empty frame marks the end of the audio for now. A frame is at most
-	// 484 bytes: TeamSpeak drops a larger one without an error. It fails
-	// while the Session isn't connected.
+	// the platform's Properties.MaxOpusFrame bytes. It fails while the
+	// Session isn't connected.
 	SendOpus(frame []byte) error
 	// Messages delivers the chat messages sent to the Session privately or
 	// in its channel, not its own. It is closed when the Session ends.
@@ -140,6 +146,10 @@ var (
 	// password or an address that can't be one.
 	ErrRefused = errors.New("refused by the Voice server")
 )
+
+// ErrNoNewIdentity is returned by NewIdentity on a platform whose identities
+// can't be generated.
+var ErrNoNewIdentity = errors.New("identities can't be generated on this Voice platform")
 
 // Permanent reports whether err is a failure that trying again won't fix.
 // Everything else, such as a timeout or a session the server hasn't reaped

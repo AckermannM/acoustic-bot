@@ -12,6 +12,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -48,7 +49,7 @@ func newStreamingManager(t *testing.T) (*instance.Manager, *voicetest.Platform, 
 	p := &voicetest.Platform{Channels: channels}
 	o := &opened{}
 	m := instance.NewManager(instance.Options{
-		Platform:   p,
+		Platforms:  voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:    backoff,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     o.decode,

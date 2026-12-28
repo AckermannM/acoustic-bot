@@ -14,7 +14,7 @@ import (
 func TestALateAnswerGoesWhereTheMessageWasSent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &voicetest.Platform{Channels: channels}
-		m := instance.NewManager(instance.Options{Platform: p, Backoff: backoff})
+		m := instance.NewManager(instance.Options{Platforms: voice.Platforms{voice.TeamSpeak3: p}, Backoff: backoff})
 		t.Cleanup(func() { m.Shutdown(t.Context()) })
 		if err := m.Reply(t.Context(), 7, voice.Message{}, "too early"); !errors.Is(err, instance.ErrNotConnected) {
 			t.Errorf("Reply before connecting = %v, want ErrNotConnected", err)
@@ -38,8 +38,8 @@ func TestAChatMessageIsAnsweredWhereItWasSent(t *testing.T) {
 		p := &voicetest.Platform{Channels: channels}
 		var heardBy int64
 		m := instance.NewManager(instance.Options{
-			Platform: p,
-			Backoff:  backoff,
+			Platforms: voice.Platforms{voice.TeamSpeak3: p},
+			Backoff:   backoff,
 			Chat: func(_ context.Context, id int64, msg voice.Message) string {
 				heardBy = id
 				if msg.Text == "ignore me" {

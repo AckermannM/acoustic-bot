@@ -38,7 +38,7 @@ type ffmpegEncoder struct {
 }
 
 // NewFFmpegEncoder starts an FFmpeg process that encodes to constant-bitrate
-// Opus in 20 ms frames, which no frame can exceed MaxFrameSize at.
+// Opus in 20 ms frames: at 128 kbit/s, a frame is about 320 bytes.
 func NewFFmpegEncoder(o FFmpegOptions) (Encoder, error) {
 	bitrate := o.Bitrate
 	if bitrate == 0 {

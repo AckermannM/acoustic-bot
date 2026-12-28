@@ -9,6 +9,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -61,7 +62,7 @@ func newManagerWithLibrary(t *testing.T, l *library) (*instance.Manager, *voicet
 	t.Helper()
 	p := &voicetest.Platform{Channels: channels}
 	m := instance.NewManager(instance.Options{
-		Platform:   p,
+		Platforms:  voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:    backoff,
 		Store:      l.db,
 		NewEncoder: audiotest.NewEncoderFunc(),

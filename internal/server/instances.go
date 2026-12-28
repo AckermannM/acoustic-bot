@@ -28,18 +28,20 @@ const disconnectTimeout = 10 * time.Second
 // identity's secret never leave the Host: the API says only whether a
 // password is set, and shows the identity's public UID.
 type instanceInfo struct {
-	ID                 int64  `json:"id"`
-	Name               string `json:"name"`
-	Nickname           string `json:"nickname"`
-	ServerAddress      string `json:"serverAddress"`
-	HasServerPassword  bool   `json:"hasServerPassword"`
-	Channel            string `json:"channel"`
-	ChannelID          string `json:"channelId"`
-	HasChannelPassword bool   `json:"hasChannelPassword"`
-	Identity           string `json:"identity"`
-	Connected          bool   `json:"connected"`
-	Volume             int    `json:"volume"`
-	CommandPrefix      string `json:"commandPrefix"`
+	ID int64 `json:"id"`
+	// Platform is the Voice platform: "teamspeak3" or "fluxer".
+	Platform           voice.PlatformID `json:"platform"`
+	Name               string           `json:"name"`
+	Nickname           string           `json:"nickname"`
+	ServerAddress      string           `json:"serverAddress"`
+	HasServerPassword  bool             `json:"hasServerPassword"`
+	Channel            string           `json:"channel"`
+	ChannelID          string           `json:"channelId"`
+	HasChannelPassword bool             `json:"hasChannelPassword"`
+	Identity           string           `json:"identity"`
+	Connected          bool             `json:"connected"`
+	Volume             int              `json:"volume"`
+	CommandPrefix      string           `json:"commandPrefix"`
 	// NowPlayingInChat and NowPlayingInDescription say whether a Track
 	// that starts is announced in chat and shown in the Instance's
 	// description.
@@ -83,6 +85,7 @@ func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 	st.Repeat, st.Shuffle = in.Repeat, in.Shuffle
 	return instanceInfo{
 		ID:                      in.ID,
+		Platform:                in.Identity.Platform,
 		Name:                    in.Settings.Name,
 		Nickname:                in.Settings.Nickname,
 		ServerAddress:           in.Settings.ServerAddress,
@@ -115,6 +118,10 @@ func (a *api) instanceInfo(in store.Instance, c *caller) instanceInfo {
 // instanceEdit is a request body for creating or editing an Instance. A
 // field left out keeps its value; for a password, "" clears it.
 type instanceEdit struct {
+	// Platform is the Voice platform to create the Instance on, TeamSpeak 3
+	// if left out. It can't be changed afterwards.
+	Platform *voice.PlatformID `json:"platform"`
+
 	Name            *string `json:"name"`
 	Nickname        *string `json:"nickname"`
 	ServerAddress   *string `json:"serverAddress"`
@@ -211,9 +218,9 @@ const maxPrefixLen = 8
 
 var channelIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
-// validateInstance returns what is wrong with set, in words for the User,
-// or "".
-func validateInstance(set store.InstanceSettings) string {
+// validateInstance returns what is wrong with set for an Instance on
+// platform, in words for the User, or "".
+func validateInstance(platform voice.PlatformID, set store.InstanceSettings) string {
 	n := utf8.RuneCountInString
 	switch {
 	case set.Name == "" || n(set.Name) > 64:
@@ -230,6 +237,8 @@ func validateInstance(set store.InstanceSettings) string {
 		return fmt.Sprintf("A command prefix is 1 to %d characters, without spaces.", maxPrefixLen)
 	case len(set.Channel) > 255 || len(set.ServerPassword) > 255 || len(set.ChannelPassword) > 255:
 		return "A channel or password is at most 255 bytes."
+	case (set.ServerPassword != "" || set.ChannelPassword != "") && !platform.Properties().Passwords:
+		return noPasswordsMsg(platform)
 	case set.TalkDuckVolume < 0 || set.TalkDuckVolume > 100 || set.SoundDuckVolume < 0 || set.SoundDuckVolume > 100:
 		return "A duck volume is 0 to 100."
 	case !set.AloneMode.Valid():
@@ -238,6 +247,11 @@ func validateInstance(set store.InstanceSettings) string {
 		return "The Voice identity to follow is at most 255 bytes."
 	}
 	return ""
+}
+
+// noPasswordsMsg refuses a password on a platform that has none.
+func noPasswordsMsg(platform voice.PlatformID) string {
+	return platform.Properties().Name + " has no Voice server or channel passwords."
 }
 
 func readInstanceEdit(w http.ResponseWriter, r *http.Request) (instanceEdit, bool) {
@@ -442,26 +456,39 @@ func (a *api) getInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 }
 
-// createInstance adds an Instance with a freshly generated identity.
+// createInstance adds an Instance with a freshly generated identity, on
+// TeamSpeak 3 unless the request names another Voice platform.
 func (a *api) createInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	e, ok := readInstanceEdit(w, r)
 	if !ok {
 		return
 	}
+	platform := voice.TeamSpeak3
+	if e.Platform != nil {
+		platform = *e.Platform
+	}
+	if !a.o.Instances.Supports(platform) {
+		writeError(w, http.StatusBadRequest, "This Host has no such Voice platform.")
+		return
+	}
 	set := e.apply(newInstanceSettings)
-	if msg := validateInstance(set); msg != "" {
+	if msg := validateInstance(platform, set); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	if !a.sourcesExist(w, r, set) {
 		return
 	}
-	id, err := a.o.Instances.NewIdentity(r.Context())
+	id, err := a.o.Instances.NewIdentity(r.Context(), platform)
+	if errors.Is(err, voice.ErrNoNewIdentity) {
+		writeError(w, http.StatusBadRequest, "An Instance on "+platform.Properties().Name+" needs an existing bot account.")
+		return
+	}
 	if err != nil {
 		internalError(w, r, "generate identity", err)
 		return
 	}
-	in, err := a.o.Store.CreateInstance(r.Context(), set, store.InstanceIdentity{Secret: id.Secret, Public: id.Public}, time.Now())
+	in, err := a.o.Store.CreateInstance(r.Context(), set, store.InstanceIdentity{Platform: platform, Secret: id.Secret, Public: id.Public}, time.Now())
 	if err != nil {
 		internalError(w, r, "create Instance", err)
 		return
@@ -481,8 +508,12 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !ok {
 		return
 	}
+	if e.Platform != nil && *e.Platform != in.Identity.Platform {
+		writeError(w, http.StatusBadRequest, "An Instance's Voice platform can't be changed. Create a new Instance instead.")
+		return
+	}
 	set := e.apply(in.Settings)
-	if msg := validateInstance(set); msg != "" {
+	if msg := validateInstance(in.Identity.Platform, set); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -603,6 +634,10 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	var req moveRequest
 	if !readJSON(w, r, &req, "Send a JSON object with channelId.") {
+		return
+	}
+	if req.ChannelPassword != "" && !in.Identity.Platform.Properties().Passwords {
+		writeError(w, http.StatusBadRequest, noPasswordsMsg(in.Identity.Platform))
 		return
 	}
 	chs, err := a.o.Instances.Channels(in.ID)

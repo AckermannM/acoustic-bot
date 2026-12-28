@@ -120,10 +120,10 @@ func serve() error {
 	}
 	library := instance.Library{Store: db, TrackPath: blobs.Path}
 	instances := instance.NewManager(instance.Options{
-		Platform: ts3.Platform{Log: log},
-		Log:      log,
-		Store:    db,
-		Fallback: library.Fallback,
+		Platforms: voice.Platforms{voice.TeamSpeak3: ts3.Platform{Log: log}},
+		Log:       log,
+		Store:     db,
+		Fallback:  library.Fallback,
 		Chat: func(ctx context.Context, id int64, m voice.Message) string {
 			return commands.Handle(ctx, id, m)
 		},

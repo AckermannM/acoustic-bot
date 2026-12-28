@@ -176,7 +176,7 @@ func (c *caller) principal() access.Principal {
 // Instance its grant doesn't cover, and only what its Scopes admit on one
 // it does.
 func (c *caller) on(in store.Instance) access.Set {
-	s := c.policy.On(c.principal(), access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress})
+	s := c.policy.On(c.principal(), access.Instance{ID: in.ID, Platform: in.Identity.Platform, VoiceServer: in.Settings.ServerAddress})
 	return c.app.Cut(s, in.ID)
 }
 

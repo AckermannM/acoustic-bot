@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 var lounge = store.InstanceSettings{
@@ -23,6 +24,27 @@ var lounge = store.InstanceSettings{
 	FollowUID:               "uid-bob",
 	RememberChannel:         true,
 	ReturnAfterKick:         true,
+}
+
+func TestAnInstanceKeepsItsVoicePlatform(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	for given, want := range map[voice.PlatformID]voice.PlatformID{"": voice.TeamSpeak3, voice.Fluxer: voice.Fluxer} {
+		created, err := s.CreateInstance(ctx, lounge, store.InstanceIdentity{Platform: given, Secret: "x"}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateInstance(ctx, created.ID, lounge); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Instance(ctx, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created.Identity.Platform != want || got.Identity.Platform != want {
+			t.Errorf("created on %q: %q, then %q; want %q", given, created.Identity.Platform, got.Identity.Platform, want)
+		}
+	}
 }
 
 func TestAMovedInstanceRemembersItsChannelByID(t *testing.T) {

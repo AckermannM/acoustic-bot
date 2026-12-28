@@ -15,6 +15,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/activity"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // permissionInfo is one Permission of the catalogue.
@@ -243,7 +244,11 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c *caller) {
 				internalError(w, r, "look up Instance", err)
 				return
 			}
-			if !access.SameVoiceServer(g.Subject.VoiceServer, in.Settings.ServerAddress) {
+			if in.Identity.Platform != voice.TeamSpeak3 {
+				writeError(w, http.StatusBadRequest, "Server groups are TeamSpeak 3's: the Instance is on another Voice platform.")
+				return
+			}
+			if !access.SameVoiceServer(in.Identity.Platform, g.Subject.VoiceServer, in.Settings.ServerAddress) {
 				writeError(w, http.StatusBadRequest, "The Instance connects to another Voice server, "+in.Settings.ServerAddress+".")
 				return
 			}

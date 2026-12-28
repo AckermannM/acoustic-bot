@@ -1,0 +1,109 @@
+package voice
+
+import (
+	"net"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// PlatformID names a Voice platform: each Instance is stored with its own,
+// and the Host picks the adapter by it.
+type PlatformID string
+
+const (
+	// TeamSpeak3 is TeamSpeak 3, the platform of an Instance created
+	// without naming one.
+	TeamSpeak3 PlatformID = "teamspeak3"
+	// Fluxer is Fluxer.
+	Fluxer PlatformID = "fluxer"
+)
+
+// Platforms are a Host's adapters: the Voice platforms its Instances can
+// connect to.
+type Platforms map[PlatformID]Platform
+
+// Properties are what the code above the voice seam needs to know about a
+// Voice platform without asking its adapter. The zero value is a platform
+// without any of these limits and features.
+type Properties struct {
+	// Name is what people call the platform.
+	Name string
+	// Passwords is whether its Voice servers and channels can have
+	// passwords.
+	Passwords bool
+	// MaxOpusFrame is the size in bytes of the largest Opus frame a Session
+	// can send; 0 means any size.
+	MaxOpusFrame int
+	// ConnectSpacing is the least time between two attempts to connect to
+	// one Voice server host, across all Instances; 0 means none.
+	ConnectSpacing time.Duration
+
+	// defaultPort is the port of an address without one, or "".
+	defaultPort string
+	// plainLink takes the platform's chat markup off a link; nil means
+	// there is none.
+	plainLink func(string) string
+}
+
+var properties = map[PlatformID]Properties{
+	TeamSpeak3: {
+		Name:      "TeamSpeak 3",
+		Passwords: true,
+		// TeamSpeak drops a larger voice frame without an error.
+		MaxOpusFrame: 484,
+		// TeamSpeak bans an IP that connects several times in quick
+		// succession (error 3331, flood ban), so several Instances starting
+		// together, or a User clicking connect and disconnect in a row,
+		// take turns instead.
+		ConnectSpacing: 5 * time.Second,
+		defaultPort:    "9987",
+		plainLink:      plainTeamSpeakLink,
+	},
+	Fluxer: {Name: "Fluxer"},
+}
+
+// Properties returns what is known about the platform: nothing for an
+// unknown one.
+func (p PlatformID) Properties() Properties { return properties[p] }
+
+// NormaliseAddress returns a Voice server's address in the form in which
+// addresses on the platform compare equal: in lower case and, if the
+// platform has a default port, as host:port. It returns "" for an empty
+// addr.
+func (p PlatformID) NormaliseAddress(addr string) string {
+	addr = strings.ToLower(strings.TrimSpace(addr))
+	defaultPort := p.Properties().defaultPort
+	if addr == "" || defaultPort == "" {
+		return addr
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		host, port = strings.Trim(addr, "[]"), defaultPort
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// PlainLink returns a link sent in chat on the platform without the
+// platform's markup. Anything else comes back unchanged.
+func (p PlatformID) PlainLink(text string) string {
+	if plain := p.Properties().plainLink; plain != nil {
+		return plain(text)
+	}
+	return text
+}
+
+// teamSpeakLink is how TeamSpeak marks links in chat: [URL]link[/URL], or
+// [URL=link]text[/URL].
+var teamSpeakLink = regexp.MustCompile(`(?i)^\[url(?:=([^\]]+))?\](.*)\[/url\]$`)
+
+func plainTeamSpeakLink(text string) string {
+	m := teamSpeakLink.FindStringSubmatch(text)
+	switch {
+	case m == nil:
+		return text
+	case m[1] != "":
+		return strings.TrimSpace(m[1])
+	}
+	return strings.TrimSpace(m[2])
+}

@@ -18,11 +18,6 @@ const (
 	FrameBytes = FrameSamples * Channels * 2
 )
 
-// MaxFrameSize is the largest Opus frame a Sink takes: TeamSpeak drops a
-// larger voice frame without an error. The Player drops such a frame
-// instead of sending it.
-const MaxFrameSize = 484
-
 // Encoder turns frames of PCM into Opus frames: one Opus frame out for each
 // FrameBytes of PCM in, in order, though possibly a few frames later. It
 // runs for as long as the Instance plays, so that its state carries over

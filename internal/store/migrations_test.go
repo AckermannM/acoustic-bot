@@ -15,6 +15,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/access"
 	"github.com/AckermannM/acoustic-bot/internal/store"
 	"github.com/AckermannM/acoustic-bot/internal/store/migrate"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // openRaw opens the database in dir without migrating it, closing it when
@@ -118,5 +119,57 @@ func TestQueuePermissionsAreRemovedAndNeverBecomePlaybackControl(t *testing.T) {
 	}
 	if left != 0 {
 		t.Errorf("%d queue.* rows are left in role_permissions", left)
+	}
+}
+
+func TestInstancesAndServerGroupGrantsFromBeforeVoicePlatformsAreTeamSpeaks(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db := openRaw(t, dir)
+	migrateTo(t, db, 23)
+	for _, q := range []string{
+		`INSERT INTO instances (id, name, nickname, server_address, server_password, channel_id, identity_secret, identity_public, connected, created_at)
+		 VALUES (1, 'Lounge', 'Lounge Bot', 'ts.example.org', 'pw', '7', 'secret', 'uid=', 1, 0)`,
+		`INSERT INTO grants (role_id, voice_server, server_group, instance_id, created_at)
+		 SELECT id, 'ts.example.org:9987', 9, 1, 0 FROM roles WHERE shipped = 'curator'`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := openStoreIn(t, dir)
+	in, err := s.Instance(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (store.InstanceIdentity{Platform: voice.TeamSpeak3, Secret: "secret", Public: "uid="}); in.Identity != want {
+		t.Errorf("identity after the upgrade = %+v, want %+v", in.Identity, want)
+	}
+	if !in.Connected || in.Settings.ServerAddress != "ts.example.org" || in.Settings.ServerPassword != "pw" || in.Settings.ChannelID != "7" {
+		t.Errorf("Instance after the upgrade = %+v, want its settings kept", in)
+	}
+
+	grants, err := s.Grants(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Guests' Host-wide Guest Role, and the server group's.
+	if len(grants) != 2 || grants[0].Subject != (access.Subject{Kind: access.SubjectGuests}) ||
+		grants[1].Subject != (access.Subject{Kind: access.SubjectServerGroup, Platform: voice.TeamSpeak3, VoiceServer: "ts.example.org:9987", ServerGroup: 9}) {
+		t.Fatalf("Grants after the upgrade = %+v", grants)
+	}
+	policy, err := s.Policy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := access.Principal{ServerGroups: []int64{9}}
+	on := access.Instance{ID: in.ID, Platform: in.Identity.Platform, VoiceServer: in.Settings.ServerAddress}
+	if !policy.On(member, on).Has(access.PlaybackControl) {
+		t.Error("the server group lost its Role on its Instance")
+	}
+	on.Platform = voice.Fluxer
+	if policy.On(member, on).Has(access.PlaybackControl) {
+		t.Error("the server group's Role applies on another Voice platform")
 	}
 }
