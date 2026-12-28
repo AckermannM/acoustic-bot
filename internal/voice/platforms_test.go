@@ -51,3 +51,40 @@ func TestOnlyThePlatformsOwnLinkMarkupIsTakenOff(t *testing.T) {
 		}
 	}
 }
+
+func TestAVoiceIdentityIsKnownByItsPlatformAndInstallation(t *testing.T) {
+	fluxer := voice.IdentityKey{Platform: voice.Fluxer, Installation: "https://fluxer.example.org", UID: "501"}
+	for _, addr := range []string{"https://fluxer.example.org", " HTTPS://Fluxer.Example.org:443/ ", "fluxer.example.org"} {
+		if got := voice.Fluxer.IdentityKey(addr, "501"); got != fluxer || !got.Valid() {
+			t.Errorf("on Fluxer at %q = %+v (valid: %t), want %+v", addr, got, got.Valid(), fluxer)
+		}
+	}
+	// A TeamSpeak UID is the same person on every Voice server.
+	teamSpeak := voice.IdentityKey{Platform: voice.TeamSpeak3, UID: "501"}
+	for _, addr := range []string{"ts.example.org", "ts.example.com:9988", ""} {
+		if got := voice.TeamSpeak3.IdentityKey(addr, "501"); got != teamSpeak || !got.Valid() {
+			t.Errorf("on TeamSpeak at %q = %+v (valid: %t), want %+v", addr, got, got.Valid(), teamSpeak)
+		}
+	}
+}
+
+func TestAnIdentityKeyThatNamesNobodyIsInvalid(t *testing.T) {
+	for _, k := range []voice.IdentityKey{
+		{},
+		{UID: "501"},
+		{Platform: "mumble", UID: "501"},
+		{Platform: voice.TeamSpeak3},
+		{Platform: voice.TeamSpeak3, Installation: "https://fluxer.example.org", UID: "501"},
+		{Platform: voice.Fluxer, UID: "501"},
+		{Platform: voice.Fluxer, Installation: "https://fluxer.example.org"},
+		{Platform: voice.Fluxer, Installation: "https://Fluxer.example.org", UID: "501"},
+		voice.Fluxer.IdentityKey("https://fluxer.example.org/community", "501"),
+		voice.Fluxer.IdentityKey("https://me@fluxer.example.org", "501"),
+		voice.Fluxer.IdentityKey("ftp://fluxer.example.org", "501"),
+		voice.Fluxer.IdentityKey("https://", "501"),
+	} {
+		if k.Valid() {
+			t.Errorf("%+v is valid", k)
+		}
+	}
+}

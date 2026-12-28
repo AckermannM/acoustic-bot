@@ -11,6 +11,7 @@
     type LinkCode,
     type VoiceIdentity,
   } from "$lib/api";
+  import { whereItCounts } from "$lib/voice-identities";
 
   let identities = $state<VoiceIdentity[] | null>(null);
   let code = $state<LinkCode | null>(null);
@@ -38,7 +39,7 @@
 
   async function unlink(v: VoiceIdentity) {
     const yes = await confirmDialog?.ask({
-      title: `Unlink ${v.uid}?`,
+      title: `Unlink ${v.uid} on ${whereItCounts(v)}?`,
       description: "The bot stops recognising you from it.",
       action: "Unlink",
     });
@@ -90,8 +91,9 @@
     <Card.Header>
       <Card.Title>Voice identities</Card.Title>
       <Card.Description>
-        The bot recognises you in TeamSpeak chat by these identities and gives you your Permissions
-        there.
+        The bot recognises you by these identities in chat, where they give you your Permissions, and
+        in voice channels, where your Sounds play. A Fluxer account counts in every community of its
+        installation.
       </Card.Description>
     </Card.Header>
     <Card.Content class="grid gap-4">
@@ -99,8 +101,17 @@
         <ul class="grid gap-1 text-sm">
           {#each identities as v (v.id)}
             <li class="flex items-center justify-between gap-2">
-              <code class="break-all">{v.uid}</code>
-              <Button size="sm" variant="ghost" class="text-destructive" onclick={() => unlink(v)}>
+              <div class="grid">
+                <span>{whereItCounts(v)}</span>
+                <code class="break-all text-xs text-muted-foreground">{v.uid}</code>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                class="text-destructive"
+                aria-label="Unlink {v.uid} on {whereItCounts(v)}"
+                onclick={() => unlink(v)}
+              >
                 Unlink
               </Button>
             </li>
@@ -112,7 +123,10 @@
 
       {#if code}
         <div class="grid gap-1 rounded-md border p-3 text-sm">
-          <p>Send this to an Instance in TeamSpeak chat, best in a private message:</p>
+          <p>
+            Send this to an Instance on TeamSpeak or Fluxer in a private message, so that nobody else
+            can use it:
+          </p>
           <p><code class="text-base font-semibold select-all">!link {code.code}</code></p>
           <p class="text-muted-foreground">
             The code works once, until {expires(code)}. If the Instance uses another command prefix,

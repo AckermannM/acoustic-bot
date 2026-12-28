@@ -870,7 +870,14 @@ export type PermissionInfo = {
 export const listPermissions = () => call<PermissionInfo[]>("GET", "/permissions");
 
 /** A User's identity on a Voice platform, such as a TeamSpeak UID. */
-export type VoiceIdentity = { id: number; uid: string; createdAt: string };
+export type VoiceIdentity = {
+  id: number;
+  platform: Platform;
+  /** The address of the installation it is an account on; "" on TeamSpeak 3. */
+  installation: string;
+  uid: string;
+  createdAt: string;
+};
 
 /** A code the User sends to an Instance in chat to link the Voice identity they send it from. */
 export type LinkCode = { code: string; expiresAt: string };
@@ -933,9 +940,9 @@ export const approvePairing = (userCode: string, scopes: Scope[], instances: num
 export const denyPairing = (userCode: string) =>
   call<void>("POST", `/apps/device-codes/${encodeURIComponent(userCode)}/deny`);
 
-/** Links a Voice identity to a User by hand (manage Users). */
-export const linkVoiceIdentity = (userId: number, uid: string) =>
-  call<VoiceIdentity>("POST", `/users/${userId}/voice-identities`, { uid });
+/** Links a Voice identity to a User by hand (manage Users). installation is "" on TeamSpeak 3. */
+export const linkVoiceIdentity = (userId: number, v: Pick<VoiceIdentity, "platform" | "installation" | "uid">) =>
+  call<VoiceIdentity>("POST", `/users/${userId}/voice-identities`, v);
 
 export const unlinkVoiceIdentity = (userId: number, id: number) =>
   call<void>("DELETE", `/users/${userId}/voice-identities/${id}`);

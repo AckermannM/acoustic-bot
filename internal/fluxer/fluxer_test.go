@@ -261,18 +261,3 @@ func TestAConnectThatFailsForNowIsWorthAnotherAttempt(t *testing.T) {
 	}
 	connect(t, s)
 }
-
-// Voice identities are still known by their UID alone, so a Fluxer user must
-// not be shown with one: it could be linked to a User on another platform.
-func TestNobodyOnFluxerPassesForALinkedUser(t *testing.T) {
-	s := newServer(t)
-	session := connect(t, s)
-	s.API.Dispatch("VOICE_STATE_UPDATE", fluxergo.VoiceState{GuildID: "1", ChannelID: "11", UserID: "42", ConnectionID: "other"})
-	s.Drag("12")
-	eventually(t, "the Session is in 12", func() bool { return session.Channel().ID == "12" })
-	for _, c := range session.Clients() {
-		if c.UID != "" {
-			t.Errorf("a client has the Voice identity %q", c.UID)
-		}
-	}
-}

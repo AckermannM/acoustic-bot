@@ -25,25 +25,6 @@ func (b *bot) onFluxer(prefix string) (teamSpeak store.Instance) {
 	return teamSpeak
 }
 
-func TestSomeoneOnFluxerIsAGuestEvenWithALinkedUID(t *testing.T) {
-	b := newBot(t, "!")
-	b.link(aliceTS)
-	if got := b.say(aliceTS, "!stop"); got != "stopped" {
-		t.Fatalf("the linked Owner on TeamSpeak: !stop = %q, want stopped", got)
-	}
-	b.onFluxer("!")
-
-	// Someone else, whose Fluxer ID happens to be alice's UID.
-	got := b.say(aliceTS, "!stop")
-
-	if got == "stopped" {
-		t.Error("a Fluxer account passed for the User with the same UID")
-	}
-	if strings.Contains(got, "!link") {
-		t.Errorf("refusal = %q, want no pointer to !link, which doesn't work here", got)
-	}
-}
-
 func TestGuestGrantsApplyOnFluxer(t *testing.T) {
 	t.Run("Host-wide", func(t *testing.T) {
 		b := newBot(t, "!")
@@ -75,54 +56,144 @@ func TestGuestGrantsApplyOnFluxer(t *testing.T) {
 	})
 }
 
-func TestLinkingAndResettingDontWorkOnFluxerYet(t *testing.T) {
+// anna is someone on a Fluxer installation.
+var anna = voice.Speaker{ID: "501", UID: "501", Nickname: "Anna"}
+
+// moveTo makes b's Instance another one on Fluxer, at that address.
+func (b *bot) moveTo(address, community string) {
+	b.t.Helper()
+	in, err := b.db.CreateInstance(b.t.Context(), store.InstanceSettings{
+		Name: "At " + address, Nickname: "Bot", ServerAddress: address, CommandPrefix: "!",
+	}, store.InstanceIdentity{Platform: voice.Fluxer, Secret: "token " + address + community, Community: community}, now)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.in = in
+}
+
+// linkCode returns a code that links to the Owner alice.
+func (b *bot) linkCode() string {
+	b.t.Helper()
+	code, _, err := b.db.CreateLinkCode(b.t.Context(), b.owner.ID, now)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return code
+}
+
+func TestAFluxerAccountLinkedInOneCommunityCountsInAllOfItsInstallationAndNoOther(t *testing.T) {
+	b := newBot(t, "!")
+	teamSpeak := b.onFluxer("!")
+	if got := b.say(anna, "!stop"); got == "stopped" || !strings.Contains(got, "!link") {
+		t.Fatalf("before linking: !stop = %q, want a refusal that points to !link", got)
+	}
+
+	if got := b.say(anna, "!link "+b.linkCode()); !strings.Contains(got, "alice") {
+		t.Fatalf("!link = %q, want it to link to alice", got)
+	}
+
+	if got := b.say(anna, "!stop"); got != "stopped" {
+		t.Errorf("after linking: !stop = %q, want the Owner's Permissions", got)
+	}
+	// The same installation, however its address is written.
+	b.moveTo("Fluxer.example.org:443/", "2")
+	if got := b.say(anna, "!stop"); got != "stopped" {
+		t.Errorf("in another community of the installation: !stop = %q, want stopped", got)
+	}
+	// Whoever has the same user ID elsewhere is somebody else.
+	for _, address := range []string{"https://fluxer.example.com", "http://fluxer.example.org", "https://fluxer.example.org:8443"} {
+		b.moveTo(address, "1")
+		if got := b.say(anna, "!stop"); got == "stopped" {
+			t.Errorf("user 501 of %s passed for the one of https://fluxer.example.org", address)
+		}
+		if got := b.say(anna, "!reset"); strings.Contains(got, "alice") || !strings.Contains(got, "isn't linked") {
+			t.Errorf("!reset from user 501 of %s = %q, want it to say they aren't linked", address, got)
+		}
+	}
+	b.in = teamSpeak
+	if got := b.say(anna, "!stop"); got == "stopped" {
+		t.Error("UID 501 on TeamSpeak passed for the Fluxer account")
+	}
+}
+
+func TestATeamSpeakIdentityIsNobodysOnFluxer(t *testing.T) {
+	b := newBot(t, "!")
+	b.link(aliceTS)
+	teamSpeak := b.onFluxer("!")
+	if got := b.say(aliceTS, "!stop"); got == "stopped" {
+		t.Error("a Fluxer account passed for the User with the same UID on TeamSpeak")
+	}
+
+	// A User can have both.
+	if got := b.say(anna, "!link "+b.linkCode()); !strings.Contains(got, "alice") {
+		t.Fatalf("!link = %q, want it to link to alice", got)
+	}
+	if got := b.say(anna, "!stop"); got != "stopped" {
+		t.Errorf("on Fluxer: !stop = %q, want stopped", got)
+	}
+	b.in = teamSpeak
+	if got := b.say(aliceTS, "!stop"); got != "stopped" {
+		t.Errorf("on TeamSpeak: !stop = %q, want stopped", got)
+	}
+}
+
+func TestACodeSentInTheVoiceChannelOnFluxerIsUsedUpAtOnce(t *testing.T) {
+	b := newBot(t, "!")
+	b.onFluxer("!")
+	code := b.linkCode()
+
+	got := b.r.Handle(t.Context(), b.in.ID, voice.Message{Text: "!link " + code, From: anna, ChannelID: "11"})
+
+	if !strings.Contains(got, "alice") {
+		t.Errorf("!link in the channel = %q, want it to link as on TeamSpeak", got)
+	}
+	// Someone who read it there gets nothing.
+	other := voice.Speaker{ID: "502", UID: "502", Nickname: "Other"}
+	if got := b.say(other, "!link "+code); strings.Contains(got, "alice") {
+		t.Errorf("the same code from somebody else = %q, want it refused", got)
+	}
+	if got := b.say(other, "!stop"); got == "stopped" {
+		t.Error("somebody else was linked with a used code")
+	}
+}
+
+func TestResetOnFluxerWorksByDirectMessageOnly(t *testing.T) {
 	b := newBot(t, "!")
 	var w whispers
 	b.r = chat.New(chat.Options{Store: b.db, SourceURL: sourceURL, PublicURL: publicURL, Whisper: w.send,
 		Now: func() time.Time { return now }}, stop)
-	b.link(aliceTS)
-	teamSpeak := b.onFluxer(".")
-	code, _, err := b.db.CreateLinkCode(t.Context(), b.owner.ID, now)
-	if err != nil {
-		t.Fatal(err)
+	b.onFluxer("!")
+	b.say(anna, "!link "+b.linkCode())
+
+	got := b.r.Handle(t.Context(), b.in.ID, voice.Message{Text: "!reset", From: anna, ChannelID: "11"})
+	if strings.Contains(got, publicURL) || !strings.Contains(got, "in a private message") || len(w.to) != 0 {
+		t.Errorf("!reset in the channel = %q (and %q privately), want it to ask for a private message", got, w.text)
 	}
 
-	for _, text := range []string{".link " + code, ".link", ".reset"} {
-		for _, private := range []bool{true, false} {
-			got := b.r.Handle(t.Context(), b.in.ID, voice.Message{Text: text, From: aliceTS, Private: private})
-			if !strings.Contains(got, "Fluxer") || strings.Contains(got, publicURL) || strings.Contains(got, "alice") {
-				t.Errorf("%s (private: %t) = %q, want it to say that this doesn't work on Fluxer yet", text, private, got)
-			}
-		}
+	got = b.say(anna, "!reset")
+	_, token, ok := strings.Cut(got, publicURL+"/reset-password#")
+	if !ok {
+		t.Fatalf("!reset by direct message = %q, want a link", got)
 	}
-	if len(w.to) != 0 {
-		t.Errorf("private messages = %q, want none", w.text)
-	}
-	if help := b.say(stranger, ".help"); strings.Contains(help, ".link") || strings.Contains(help, ".reset") || !strings.Contains(help, ".source") {
-		t.Errorf("help = %q, want .source but neither .link nor .reset", help)
-	}
-
-	// The code wasn't used up.
-	b.in = teamSpeak
-	b.r = chat.New(chat.Options{Store: b.db, SourceURL: sourceURL, Now: func() time.Time { return now }}, stop)
-	if got := b.say(stranger, "!link "+code); !strings.Contains(got, "alice") {
-		t.Errorf("!link on TeamSpeak afterwards = %q, want it to link to alice", got)
+	if u, err := b.db.ResetPassword(t.Context(), token, "new-hash", now.Add(time.Minute)); err != nil || u.ID != b.owner.ID {
+		t.Errorf("reset with the link's token = %+v, %v; want alice", u, err)
 	}
 }
 
-func TestLinkCommandsOnFluxerDontAskToLinkFirst(t *testing.T) {
-	b, _, l, _ := newLinkBot(t, both...)
+func TestALinkedUserPlaysLinksOnFluxer(t *testing.T) {
+	b, p, l, _ := newLinkBot(t, both...)
 	b.onFluxer("!")
-	role, err := b.db.CreateRole(t.Context(), "Streamer", both, now)
-	if err != nil {
+	if got := b.say(anna, "!ytstream https://x/song"); !strings.Contains(got, "!link") || len(l.asked) != 0 {
+		t.Errorf("!ytstream from someone unlinked = %q, want a refusal", got)
+	}
+	k := voice.Fluxer.IdentityKey(b.in.Settings.ServerAddress, anna.UID)
+	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, k, now); err != nil {
 		t.Fatal(err)
 	}
-	b.controller = role
-	b.grant(access.Grant{Subject: access.Subject{Kind: access.SubjectGuests}})
 
-	got := b.say(aliceTS, "!ytstream https://x/song")
+	got := b.say(anna, "!ytstream <https://x/song>")
 
-	if !strings.Contains(got, "Fluxer") || strings.Contains(got, "!link") || len(l.asked) != 0 {
-		t.Errorf("!ytstream = %q, want a refusal that names Fluxer and doesn't point to !link", got)
+	if len(l.asked) != 1 || l.asked[0] != b.owner.ID || p.playing == nil || p.playing.URL != "https://x/song" {
+		t.Errorf("!ytstream = %q, asked for %v, playing %+v; want alice's Stream", got, l.asked, p.playing)
 	}
 }

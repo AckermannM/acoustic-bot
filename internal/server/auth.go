@@ -18,6 +18,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/feature"
 	"github.com/AckermannM/acoustic-bot/internal/password"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 const (
@@ -160,9 +161,9 @@ type caller struct {
 	// app is the grant of the Companion App whose token the request
 	// carries; nil for a session.
 	app *store.AppGrant
-	// voiceUIDs are the UIDs of the User's linked Voice identities: they
-	// tell where the User is on the Voice servers.
-	voiceUIDs []string
+	// voiceIdentities are the User's linked Voice identities: they tell
+	// where the User is on the Voice servers.
+	voiceIdentities []voice.IdentityKey
 }
 
 // principal is the caller as the Policy sees them. The web UI doesn't know
@@ -222,9 +223,9 @@ func (a *api) callerFor(ctx context.Context, u store.User) (*caller, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &caller{user: u, policy: p, voiceUIDs: make([]string, 0, len(vis))}
+	c := &caller{user: u, policy: p, voiceIdentities: make([]voice.IdentityKey, 0, len(vis))}
 	for _, v := range vis {
-		c.voiceUIDs = append(c.voiceUIDs, v.UID)
+		c.voiceIdentities = append(c.voiceIdentities, v.IdentityKey)
 	}
 	c.perms = p.Host(c.principal())
 	return c, nil

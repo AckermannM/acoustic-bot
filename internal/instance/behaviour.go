@@ -20,8 +20,10 @@ type Behaviour struct {
 	SoundDuck int
 	// Alone is what it does while alone in its channel.
 	Alone store.AloneMode
-	// Follow is the Voice identity of the client whose channel the
-	// Instance moves to whenever they move; "" follows nobody.
+	// Follow is the UID of the client whose channel the Instance moves to
+	// whenever they move; "" follows nobody. It is looked for only on the
+	// Instance's own Voice server, so it is one on that Voice platform and
+	// installation.
 	Follow string
 	// RememberChannel makes the channel the Instance is moved to, by
 	// anyone, its channel from then on.
@@ -85,16 +87,19 @@ func (m *Manager) Join(ctx context.Context, id int64, clientID string) error {
 
 // Where returns the IDs of the connected Instances whose channel holds a
 // client with one of those Voice identities, lowest first: "where I am".
-func (m *Manager) Where(uids []string) []int64 {
+func (m *Manager) Where(who []voice.IdentityKey) []int64 {
 	var ids []int64
 	for _, r := range m.allRuns() {
-		s := r.currentSession()
+		r.mu.Lock()
+		s, platform, address := r.session, r.cfg.Platform, r.cfg.Address
+		r.mu.Unlock()
 		if s == nil {
 			continue
 		}
 		here := s.Channel().ID
 		if slices.ContainsFunc(s.Clients(), func(c voice.Client) bool {
-			return c.ChannelID == here && slices.Contains(uids, c.UID)
+			k := platform.IdentityKey(address, c.UID)
+			return c.ChannelID == here && k.Valid() && slices.Contains(who, k)
 		}) {
 			ids = append(ids, r.id)
 		}

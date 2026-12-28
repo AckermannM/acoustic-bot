@@ -21,6 +21,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // Store is the database the API works on.
@@ -43,7 +44,7 @@ type Store interface {
 	CreateLinkCode(ctx context.Context, userID int64, now time.Time) (string, time.Time, error)
 	VoiceIdentities(ctx context.Context) ([]store.VoiceIdentity, error)
 	UserVoiceIdentities(ctx context.Context, userID int64) ([]store.VoiceIdentity, error)
-	LinkVoiceIdentity(ctx context.Context, userID int64, uid string, now time.Time) (store.VoiceIdentity, error)
+	LinkVoiceIdentity(ctx context.Context, userID int64, k voice.IdentityKey, now time.Time) (store.VoiceIdentity, error)
 	UnlinkVoiceIdentity(ctx context.Context, userID, id int64) error
 
 	CreateInvite(ctx context.Context, email string, by int64, now, expires time.Time) (store.Invite, string, error)

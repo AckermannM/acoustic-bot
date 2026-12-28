@@ -119,7 +119,7 @@ func newDownloadBot(t *testing.T, perms ...access.Permission) (*bot, *player, *d
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.db.LinkVoiceIdentity(ctx, bob.ID, bobTS.UID, now); err != nil {
+	if _, err := b.db.LinkVoiceIdentity(ctx, bob.ID, voice.TeamSpeak3.IdentityKey("", bobTS.UID), now); err != nil {
 		t.Fatal(err)
 	}
 	role, err := b.db.CreateRole(ctx, "Bob's", perms, now)
@@ -296,7 +296,7 @@ const downloadsOff = "An Owner turned off downloading links in Host settings."
 
 func TestWithDownloadingLinksOffYTRepliesWhyForOwnersToo(t *testing.T) {
 	b, p, d := newDownloadBot(t, downloadPerms...)
-	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, aliceTS.UID, now); err != nil {
+	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, voice.TeamSpeak3.IdentityKey("", aliceTS.UID), now); err != nil {
 		t.Fatal(err)
 	}
 	d.off.Store(true)

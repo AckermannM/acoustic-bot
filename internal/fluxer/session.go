@@ -23,6 +23,7 @@ type session struct {
 	events    *fluxer.Router
 	community *community
 	place     *place
+	presence  *presence
 
 	// stopGateway ends the gateway connection, gatewayDone is closed when it
 	// has ended.
@@ -50,6 +51,7 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 		gateway:     in.NewSession(cfg.Identity),
 		events:      fluxer.NewRouter(),
 		community:   newCommunity(cfg.Community),
+		presence:    newPresence(cfg.Community),
 		gatewayDone: make(chan struct{}),
 		done:        make(chan struct{}),
 		chat:        newChat(),
@@ -59,6 +61,7 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 		log.Error("couldn't handle an event from Fluxer", "event", event, "err", err)
 	}
 	s.community.listen(s.events, s.changed, s.lost)
+	s.presence.listen(s.events, s.changed)
 	s.place = newPlace(cfg.Community, s.gateway, join, s.community.barred, s.events, s.changed, s.lost)
 	s.listenToChat(s.events)
 	s.gateway.Logger = log.With("lib", "fluxer-go")

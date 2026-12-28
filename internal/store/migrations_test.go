@@ -3,6 +3,7 @@ package store_test
 import (
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -171,5 +172,48 @@ func TestInstancesAndServerGroupGrantsFromBeforeVoicePlatformsAreTeamSpeaks(t *t
 	on.Platform = voice.Fluxer
 	if policy.On(member, on).Has(access.PlaybackControl) {
 		t.Error("the server group's Role applies on another Voice platform")
+	}
+}
+
+func TestVoiceIdentitiesFromBeforeTheUpgradeAreTeamSpeaks(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db := openRaw(t, dir)
+	migrateTo(t, db, 25)
+	for _, q := range []string{
+		`INSERT INTO users (id, username, password_hash, owner, created_at) VALUES (1, 'alice', 'h', 1, 0), (2, 'bob', 'h', 0, 0)`,
+		`INSERT INTO voice_identities (id, user_id, uid, created_at) VALUES (3, 1, 'uid-alice=', 100), (7, 2, 'uid-bob=', 200), (8, 2, '501', 300)`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := openStoreIn(t, dir)
+	all, err := s.VoiceIdentities(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []store.VoiceIdentity{
+		{ID: 3, User: 1, IdentityKey: voice.IdentityKey{Platform: voice.TeamSpeak3, UID: "uid-alice="}, CreatedAt: time.Unix(100, 0)},
+		{ID: 7, User: 2, IdentityKey: voice.IdentityKey{Platform: voice.TeamSpeak3, UID: "uid-bob="}, CreatedAt: time.Unix(200, 0)},
+		{ID: 8, User: 2, IdentityKey: voice.IdentityKey{Platform: voice.TeamSpeak3, UID: "501"}, CreatedAt: time.Unix(300, 0)},
+	}
+	if !slices.Equal(all, want) {
+		t.Errorf("Voice identities after the upgrade = %+v, want %+v", all, want)
+	}
+	// They are recognised as before, on any TeamSpeak server and nowhere else.
+	if u, err := s.UserByVoiceIdentity(ctx, voice.TeamSpeak3.IdentityKey("ts.example.org", "501")); err != nil || u.Username != "bob" {
+		t.Errorf("501 on TeamSpeak = %+v, %v; want bob", u, err)
+	}
+	if u, err := s.UserByVoiceIdentity(ctx, voice.Fluxer.IdentityKey("https://fluxer.example.org", "501")); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("501 on Fluxer = %+v, %v; want nobody", u, err)
+	}
+	// They still go with their User.
+	if err := s.DeleteUser(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := s.VoiceIdentities(ctx); len(all) != 1 {
+		t.Errorf("after deleting bob: %+v, want alice's alone", all)
 	}
 }

@@ -219,7 +219,7 @@ func TestLinkingAndUnlinkingAVoiceIdentityTellsTheUserAtOnce(t *testing.T) {
 	if res.Code != http.StatusCreated {
 		t.Fatalf("link code: status = %d, body %s", res.Code, res.Body)
 	}
-	if _, err := h.db.RedeemLinkCode(t.Context(), decodeAs[linkCodeBody](t, res).Code, "uid-pat", time.Now()); err != nil {
+	if _, err := h.db.RedeemLinkCode(t.Context(), decodeAs[linkCodeBody](t, res).Code, voice.TeamSpeak3.IdentityKey("", "uid-pat"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	patEvents.untilHere("pat, after !link", music.ID, true)

@@ -20,7 +20,7 @@ func (b *bot) withPublicURL(u string) {
 // link links speaker to the Owner alice.
 func (b *bot) link(speaker voice.Speaker) {
 	b.t.Helper()
-	if _, err := b.db.LinkVoiceIdentity(b.t.Context(), b.owner.ID, speaker.UID, now); err != nil {
+	if _, err := b.db.LinkVoiceIdentity(b.t.Context(), b.owner.ID, voice.TeamSpeak3.IdentityKey("", speaker.UID), now); err != nil {
 		b.t.Fatal(err)
 	}
 }

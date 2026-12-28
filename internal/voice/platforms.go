@@ -40,6 +40,13 @@ type Properties struct {
 	// the platform. Without it everyone there is a Guest, whatever their
 	// UID.
 	VoiceIdentities bool
+	// Installations is whether the platform consists of installations that
+	// each hand out UIDs of their own: the same UID on two of them is two
+	// people. Without it a UID is the same person on every Voice server.
+	Installations bool
+	// KeepsChat is whether the chat of a channel is kept, for whoever may
+	// read it later.
+	KeepsChat bool
 	// MaxOpusFrame is the size in bytes of the largest Opus frame a Session
 	// can send; 0 means any size.
 	MaxOpusFrame int
@@ -72,12 +79,11 @@ var properties = map[PlatformID]Properties{
 		plainLink:        plainTeamSpeakLink,
 	},
 	Fluxer: {
-		Name:        "Fluxer",
-		BotAccounts: true,
-		// Voice identities are still known by their UID alone, and a user
-		// ID on one installation can equal a UID linked elsewhere: whoever
-		// that is would pass for the linked User (#162).
-		VoiceIdentities: false,
+		Name:            "Fluxer",
+		BotAccounts:     true,
+		VoiceIdentities: true,
+		Installations:   true,
+		KeepsChat:       true,
 
 		normaliseAddress: fluxerOrigin,
 		plainLink:        plainFluxerLink,
