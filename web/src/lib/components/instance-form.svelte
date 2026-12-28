@@ -112,8 +112,9 @@
 
   function changePlatform(p: Platform) {
     platform = p;
-    // An address or a channel means nothing on the other platform.
+    // An address, a channel or an account means nothing on the other platform.
     serverAddress = "";
+    followUid = "";
     token = "";
     forgetAccount();
   }
@@ -433,38 +434,39 @@
       <input type="checkbox" bind:checked={nowPlayingInDescription} /> Show it in {traits.nowPlayingIn}
     </label>
   </fieldset>
-  {#if traits.presence}
-    <div class="grid gap-2">
-      <Label for="{key}-talk-duck">Volume while others talk (%)</Label>
-      <Input
-        id="{key}-talk-duck"
-        type="number"
-        required
-        min={0}
-        max={100}
-        class="w-24"
-        bind:value={talkDuckVolume}
-      />
-      <p class="text-xs text-muted-foreground">
-        Music plays at this share of its volume while someone talks in the Instance's channel.
-      </p>
-    </div>
-    <div class="grid gap-2">
-      <Label for="{key}-alone">When alone in its channel</Label>
-      <select id="{key}-alone" class="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm" bind:value={aloneMode}>
-        <option value="off">Play on</option>
-        <option value="mute">Mute until someone joins</option>
-        <option value="stop">Stop, and resume the Track when someone joins</option>
-      </select>
-    </div>
-    <div class="grid gap-2">
-      <Label for="{key}-follow">Follow me</Label>
-      <Input id="{key}-follow" maxlength={255} placeholder="nobody" bind:value={followUid} />
-      <p class="text-xs text-muted-foreground">
-        A client's TeamSpeak UID: the Instance moves to whichever channel they move to.
-      </p>
-    </div>
-  {/if}
+  <div class="grid gap-2">
+    <Label for="{key}-talk-duck">Volume while others talk (%)</Label>
+    <Input
+      id="{key}-talk-duck"
+      type="number"
+      required
+      min={0}
+      max={100}
+      class="w-24"
+      bind:value={talkDuckVolume}
+    />
+    <p class="text-xs text-muted-foreground">
+      Music plays at this share of its volume while someone talks in the Instance's channel.
+    </p>
+  </div>
+  <div class="grid gap-2">
+    <Label for="{key}-alone">When alone in its channel</Label>
+    <select id="{key}-alone" class="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm" bind:value={aloneMode}>
+      <option value="off">Play on</option>
+      <option value="mute">Mute until someone joins</option>
+      <option value="stop">Stop, and resume the Track when someone joins</option>
+    </select>
+    {#if traits.tellsBots}
+      <p class="text-xs text-muted-foreground">Other bots in the channel don't count as company.</p>
+    {/if}
+  </div>
+  <div class="grid gap-2">
+    <Label for="{key}-follow">Follow me</Label>
+    <Input id="{key}-follow" maxlength={255} placeholder="nobody" bind:value={followUid} />
+    <p class="text-xs text-muted-foreground">
+      {traits.follow}
+    </p>
+  </div>
   <fieldset class="grid gap-2">
     <legend class="mb-2 text-sm font-medium">Channel and kicks</legend>
     <label class="flex items-center gap-2 text-sm">

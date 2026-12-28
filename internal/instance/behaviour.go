@@ -18,7 +18,8 @@ type Behaviour struct {
 	// SoundDuck is the volume music plays at while a Sound plays, in
 	// percent of its volume.
 	SoundDuck int
-	// Alone is what it does while alone in its channel.
+	// Alone is what it does while alone in its channel, or there only with
+	// bots.
 	Alone store.AloneMode
 	// Follow is the UID of the client whose channel the Instance moves to
 	// whenever they move; "" follows nobody. It is looked for only on the
@@ -26,7 +27,7 @@ type Behaviour struct {
 	// installation.
 	Follow string
 	// RememberChannel makes the channel the Instance is moved to, by
-	// anyone, its channel from then on.
+	// anyone, its channel from then on, if it can join it by itself.
 	RememberChannel bool
 	// ReturnAfterKick makes the Instance reconnect after a server kick,
 	// with backoff, up to 10 times.
@@ -141,8 +142,12 @@ func (r *run) react(s voice.Session) {
 	var present []string
 	for _, c := range s.Clients() {
 		if c.ChannelID == here {
-			alone, talking = false, talking || c.Talking
 			present = append(present, c.UID)
+			// Two Instances in one channel would otherwise keep each other
+			// playing and turn each other down.
+			if !c.Bot {
+				alone, talking = false, talking || c.Talking
+			}
 		}
 		if b.Follow != "" && c.UID == b.Follow && follow == "" {
 			follow = c.ChannelID
@@ -216,7 +221,8 @@ func (r *run) reactLocked(s voice.Session, b Behaviour, ch voice.Channel, talkin
 
 	moved := r.here != "" && r.here != here
 	r.here = here
-	if moved && b.RememberChannel {
+	// It couldn't come back by itself to a channel it can't join.
+	if moved && b.RememberChannel && ch.Unavailable == "" {
 		// A move the Instance was asked for keeps its password; nobody
 		// told it one for a channel it was dragged into.
 		password := ""

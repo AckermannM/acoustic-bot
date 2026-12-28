@@ -446,6 +446,8 @@ type Room struct {
 	left   bool
 	broken bool
 	audio  [][]byte
+	// talking are the connection IDs of who talks.
+	talking []string
 }
 
 // JoinRoom is the adapter's way into a room.
@@ -542,6 +544,26 @@ func (r *Room) Audio() [][]byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.audio)
+}
+
+// Talk makes a device of someone in the room, put there with EnterVoice, start
+// or stop talking.
+func (r *Room) Talk(person, device string, talking bool) {
+	id := connectionID(person, device)
+	r.mu.Lock()
+	r.talking = slices.DeleteFunc(r.talking, func(s string) bool { return s == id })
+	if talking {
+		r.talking = append(r.talking, id)
+	}
+	r.mu.Unlock()
+	r.events.TalkingChanged()
+}
+
+// Talking returns the connection IDs of who talks.
+func (r *Room) Talking() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.talking)
 }
 
 // Connected reports whether the room works.

@@ -163,7 +163,7 @@ export type Instance = {
   soundDuckVolume: number;
   /** What it does while alone in its channel. */
   aloneMode: AloneMode;
-  /** The TeamSpeak UID of the client whose channel it follows; "" for nobody. */
+  /** The TeamSpeak UID, or the Fluxer user ID, of whose channel it follows; "" for nobody. */
   followUid: string;
   /** Whether a channel it is moved to becomes its channel. */
   rememberChannel: boolean;

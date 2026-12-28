@@ -6,12 +6,15 @@ import (
 	fluxergo "github.com/invaliduser231/fluxer-go"
 )
 
+// connectionID is the ID of the connection to voice of someone's device.
+func connectionID(person, device string) string { return person + "-" + device }
+
 // EnterVoice puts a device of someone added with AddPerson in a voice
 // channel, or moves it there. Like a real installation, it reports a device
 // that moves out of voice first.
 func (s *Server) EnterVoice(community, channel, person, device string) {
 	s.LeaveVoice(person, device)
-	state := fluxergo.VoiceState{GuildID: community, ChannelID: channel, UserID: person, ConnectionID: person + "-" + device}
+	state := fluxergo.VoiceState{GuildID: community, ChannelID: channel, UserID: person, ConnectionID: connectionID(person, device)}
 	if m, ok := s.API.GuildMember(community, person); ok {
 		state.Member = &m
 	}
@@ -24,7 +27,7 @@ func (s *Server) EnterVoice(community, channel, person, device string) {
 // LeaveVoice takes a device out of voice, if it is there.
 func (s *Server) LeaveVoice(person, device string) {
 	s.mu.Lock()
-	i := slices.IndexFunc(s.people, func(v fluxergo.VoiceState) bool { return v.ConnectionID == person+"-"+device })
+	i := slices.IndexFunc(s.people, func(v fluxergo.VoiceState) bool { return v.ConnectionID == connectionID(person, device) })
 	if i < 0 {
 		s.mu.Unlock()
 		return
@@ -47,7 +50,8 @@ func (s *Server) RemovePerson(community, person string) {
 }
 
 // peopleIn returns the voice states of the people in a community, and their
-// members, as GUILD_CREATE has them: the states name no member.
+// members, as GUILD_CREATE has them: the states name no member, and of whose
+// the members are, only the ID is given.
 func (s *Server) peopleIn(community string) ([]fluxergo.VoiceState, []fluxergo.Member) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -58,7 +62,9 @@ func (s *Server) peopleIn(community string) ([]fluxergo.VoiceState, []fluxergo.M
 			continue
 		}
 		if v.Member != nil {
-			members = append(members, *v.Member)
+			m := *v.Member
+			m.User = &fluxergo.User{ID: v.UserID}
+			members = append(members, m)
 		}
 		v.Member = nil
 		states = append(states, v)

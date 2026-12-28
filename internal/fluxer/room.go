@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	fluxervoice "github.com/invaliduser231/fluxer-go/voice"
 	"github.com/livekit/protocol/livekit"
 	"github.com/livekit/protocol/logger"
 	lksdk "github.com/livekit/server-sdk-go/v2"
@@ -26,6 +27,9 @@ type Room interface {
 	// Connected reports whether the room works: not while it reconnects, nor
 	// once it has ended.
 	Connected() bool
+	// Talking returns the connections to voice of who talks in the room now,
+	// by connection ID. The bot's own may be among them.
+	Talking() []string
 	// Disconnect leaves the room.
 	Disconnect()
 }
@@ -38,6 +42,8 @@ type RoomEvents struct {
 	// Reconnecting says that the room lost its connection and tries to
 	// repair it.
 	Reconnecting func()
+	// TalkingChanged says that others talk in the room now than before.
+	TalkingChanged func()
 }
 
 // reasonRemoved is the reason Lost gives when the server took the bot out of
@@ -54,9 +60,12 @@ func init() { lksdk.SetLogger(logger.GetDiscardLogger()) }
 const (
 	// frameDuration is the length of an Opus frame.
 	frameDuration = 20 * time.Millisecond
-	// publishCheck is how often a room is checked for whether the music has
-	// to be published, such as once the bot may speak.
-	publishCheck = time.Second
+	// roomCheck is how often a room is checked for whether the music has to be
+	// published, such as once the bot may speak, and for anyone the bot isn't
+	// subscribed to.
+	roomCheck = time.Second
+	// maxPacket is longer than any packet of someone's audio.
+	maxPacket = 1500
 	// endFrames is how many frames of silence end the audio, so that
 	// listeners' decoders fade out rather than guess how it goes on.
 	endFrames = 5
@@ -116,14 +125,15 @@ func (r *liveKitRoom) maySpeak() bool {
 		(len(p.CanPublishSources) == 0 || slices.Contains(p.CanPublishSources, livekit.TrackSource_MICROPHONE))
 }
 
-// keepPublished publishes the music, and does so again when the bot may speak
-// after it couldn't, until the room is left or lost.
-func (r *liveKitRoom) keepPublished() {
+// keepUp publishes the music, and does so again when the bot may speak after it
+// couldn't, and keeps subscribed to everyone, until the room is left or lost.
+func (r *liveKitRoom) keepUp() {
 	for {
 		switch r.room.ConnectionState() {
 		case lksdk.ConnectionStateDisconnected:
 			return
 		case lksdk.ConnectionStateConnected:
+			r.hearEveryone()
 			if !r.maySpeak() {
 				break
 			}
@@ -135,7 +145,7 @@ func (r *liveKitRoom) keepPublished() {
 		select {
 		case <-r.left:
 			return
-		case <-time.After(publishCheck):
+		case <-time.After(roomCheck):
 		}
 	}
 }
@@ -164,19 +174,89 @@ func (r *liveKitRoom) publish() error {
 	return nil
 }
 
+// hearEveryone subscribes to everybody's audio that the bot isn't subscribed
+// to: LiveKit says who talks only of those one is (ADR 0006).
+func (r *liveKitRoom) hearEveryone() {
+	for _, p := range r.room.GetRemoteParticipants() {
+		for _, pub := range p.TrackPublications() {
+			if pub, ok := pub.(*lksdk.RemoteTrackPublication); ok && !pub.IsSubscribed() {
+				r.hear(pub)
+			}
+		}
+	}
+}
+
+// hear subscribes to pub if it is somebody's voice. Videos, and the sound of a
+// shared screen, would only cost bandwidth.
+func (r *liveKitRoom) hear(pub *lksdk.RemoteTrackPublication) {
+	if pub.Kind() != lksdk.TrackKindAudio || pub.Source() == livekit.TrackSource_SCREEN_SHARE_AUDIO {
+		return
+	}
+	if err := pub.SetSubscribed(true); err != nil {
+		r.log.Debug("couldn't subscribe to someone's audio on Fluxer; trying again", "err", err)
+	}
+}
+
+// discard reads a track's audio and throws it away, until the track ends.
+func discard(track *webrtc.TrackRemote) {
+	buf := make([]byte, maxPacket)
+	for {
+		if _, _, err := track.Read(buf); err != nil {
+			return
+		}
+	}
+}
+
+// Talking returns who LiveKit says talks, but not those who have left: the
+// SDK never drops someone who left, or came back, while they talked.
+func (r *liveKitRoom) Talking() []string {
+	var ids []string
+	for _, p := range r.room.ActiveSpeakers() {
+		if now := r.room.GetParticipantBySID(p.SID()); now == nil || lksdk.Participant(now) != p {
+			continue
+		}
+		if _, connID, ok := fluxervoice.ParseIdentity(p.Identity()); ok {
+			ids = append(ids, connID)
+		}
+	}
+	return ids
+}
+
+// forgetTalking makes nobody talk until LiveKit says so again. What it says
+// while the room reconnects is lost, so someone who stopped meanwhile would
+// talk forever.
+func (r *liveKitRoom) forgetTalking() {
+	var quiet []*livekit.SpeakerInfo
+	for _, p := range r.room.ActiveSpeakers() {
+		quiet = append(quiet, &livekit.SpeakerInfo{Sid: p.SID()})
+	}
+	r.room.OnSpeakersChanged(quiet)
+}
+
 // joinLiveKit returns the JoinRoom that uses LiveKit's SDK.
 func joinLiveKit(log *slog.Logger) JoinRoom {
 	return func(ctx context.Context, endpoint, token string, events RoomEvents) (Room, error) {
+		r := &liveKitRoom{log: log, left: make(chan struct{})}
 		cb := lksdk.NewRoomCallback()
 		cb.OnDisconnectedWithReason = func(reason lksdk.DisconnectionReason) { events.Lost(string(reason)) }
-		cb.OnReconnecting = events.Reconnecting
-		r := &liveKitRoom{room: lksdk.NewRoom(cb), log: log, left: make(chan struct{})}
+		cb.OnReconnecting = func() {
+			events.Reconnecting()
+			r.forgetTalking()
+		}
+		cb.OnActiveSpeakersChanged = func([]lksdk.Participant) { events.TalkingChanged() }
+		// The SDK calls it while it holds a lock that subscribing may need.
+		cb.OnTrackPublished = func(pub *lksdk.RemoteTrackPublication, _ *lksdk.RemoteParticipant) { go r.hear(pub) }
+		cb.OnTrackSubscribed = func(track *webrtc.TrackRemote, _ *lksdk.RemoteTrackPublication, _ *lksdk.RemoteParticipant) {
+			go discard(track)
+		}
+		r.room = lksdk.NewRoom(cb)
+		// Subscribing to everything would include videos.
 		err := r.room.JoinWithContextAndToken(ctx, endpoint, token,
 			lksdk.WithAutoSubscribe(false), lksdk.WithLogger(logger.GetDiscardLogger()))
 		if err != nil {
 			return nil, err
 		}
-		go r.keepPublished()
+		go r.keepUp()
 		return r, nil
 	}
 }

@@ -68,7 +68,7 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 		s.nickname.recheck()
 		s.changed()
 	}, s.lost)
-	s.presence.listen(s.events, s.changed)
+	s.presence.listen(s.events, s.changed, s.lookUp)
 	s.place = newPlace(cfg.Community, s.gateway, join, s.community.barred, s.events, s.changed, s.lost)
 	s.listenToChat(s.events)
 	s.status = newCustomStatus(s.gateway, log)

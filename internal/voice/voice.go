@@ -138,7 +138,8 @@ type Session interface {
 	// custom status; "" clears it.
 	SetDescription(ctx context.Context, text string) error
 	// Clients returns the other clients on the Voice server, in every
-	// channel: people, not the Session itself and not server queries.
+	// channel: people and bots, not the Session itself and not server
+	// queries.
 	Clients() []Client
 	// Changes has a value after something an Instance reacts to changed:
 	// the Session's own channel, its bitrate or whether the Session is heard
@@ -172,6 +173,10 @@ type Client struct {
 	// Talking is whether the client talks in its channel right now;
 	// whispers don't count.
 	Talking bool
+	// Bot is set for a client known to be a bot, such as another Instance:
+	// it keeps no Instance company, and what it plays isn't talk. TeamSpeak
+	// doesn't tell bots from people, so it is never set there.
+	Bot bool
 }
 
 // Message is a chat message a Session received.

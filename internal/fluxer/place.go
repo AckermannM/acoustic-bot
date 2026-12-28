@@ -59,8 +59,8 @@ type place struct {
 	// barred says why the bot can't join the channel with that ID, "" if it
 	// can.
 	barred func(channelID string) string
-	// moved is called when the bot is in another channel, or a moderator
-	// muted it or no longer does; lost when it is out of voice without
+	// moved is called when the bot is in another channel, others talk there,
+	// or a moderator muted it or no longer does; lost when it is out of voice without
 	// having left. Neither may block.
 	moved func()
 	lost  func(error)
@@ -317,6 +317,7 @@ func (p *place) enterRoom(ctx context.Context, endpoint, token string) (*joinedR
 			defer p.mu.Unlock()
 			r.trouble = time.Now()
 		},
+		TalkingChanged: p.moved,
 	})
 	if err != nil {
 		return nil, err
@@ -368,6 +369,15 @@ func (p *place) channel() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.channelID
+}
+
+// talking returns the ID of the channel the bot is in and the connections to
+// voice of who talks there, as far as its room can tell now.
+func (p *place) talking() (channelID string, connIDs []string) {
+	if room := p.currentRoom(); room != nil && room.Connected() {
+		connIDs = room.Talking()
+	}
+	return p.channel(), connIDs
 }
 
 // silence says why nobody hears the bot, as far as the gateway says so about
