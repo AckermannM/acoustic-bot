@@ -86,6 +86,7 @@ func New(t testing.TB) *Server {
 	s.API.Handle("GET /v1/applications/@me", func(w http.ResponseWriter, _ *http.Request) {
 		fluxertest.WriteJSON(w, fluxergo.Application{ID: "77", Name: "music", BotPublic: true})
 	})
+	s.serveDirectChannels()
 	mux := http.NewServeMux()
 	front := httptest.NewServer(mux)
 	s.Address = front.URL
