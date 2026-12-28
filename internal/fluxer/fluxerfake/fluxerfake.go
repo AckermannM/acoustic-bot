@@ -132,6 +132,19 @@ func Category(id, name string, position int) fluxergo.Channel {
 	return fluxergo.Channel{ID: id, Type: fluxergo.ChannelCategory, Name: name, Position: position}
 }
 
+// Deny takes permissions away from everyone in a channel.
+func Deny(ch fluxergo.Channel, perms fluxergo.Permissions) fluxergo.Channel {
+	ch.PermissionOverwrites = append(slices.Clone(ch.PermissionOverwrites),
+		fluxergo.Overwrite{ID: ch.GuildID, Type: fluxergo.OverwriteRole, Deny: perms})
+	return ch
+}
+
+// PeerToPeer makes a voice channel one whose calls connect people directly.
+func PeerToPeer(ch fluxergo.Channel) fluxergo.Channel {
+	ch.RTCP2P = true
+	return ch
+}
+
 // VoiceChannel is a voice channel, in the category with the ID category or,
 // for "", in none.
 func VoiceChannel(id, name, category string, position int) fluxergo.Channel {
@@ -371,7 +384,31 @@ func (s *Server) Drag(channel string) {
 	}
 }
 
-// Kick takes the bot out of voice, as a moderator does.
+// ChangeRegion gives the bot a new room for the channel it is in, as when the
+// channel's voice region changes.
+func (s *Server) ChangeRegion() {
+	for _, id := range s.connectionIDs() {
+		s.mu.Lock()
+		c := *s.connections[id]
+		s.mu.Unlock()
+		s.grant(id, c.community, c.channel)
+	}
+}
+
+// Mute mutes the bot for everyone, or no longer, as a moderator does.
+func (s *Server) Mute(muted bool) {
+	for _, id := range s.connectionIDs() {
+		s.mu.Lock()
+		c := *s.connections[id]
+		s.mu.Unlock()
+		s.API.Dispatch("VOICE_STATE_UPDATE", fluxergo.VoiceState{
+			GuildID: c.community, ChannelID: c.channel, UserID: BotID, ConnectionID: id, Mute: muted,
+		})
+	}
+}
+
+// Kick takes the bot out of voice, as a moderator does. After a lost room the
+// gateway reports the same.
 func (s *Server) Kick() {
 	for _, id := range s.connectionIDs() {
 		s.remove(id)
@@ -392,7 +429,7 @@ type Room struct {
 	events fluxer.RoomEvents
 	mu     sync.Mutex
 	left   bool
-	lost   bool
+	broken bool
 	audio  [][]byte
 }
 
@@ -469,7 +506,7 @@ func (r *Room) Disconnect() {
 func (r *Room) SendOpus(frame []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.left || r.lost {
+	if r.left || r.broken {
 		return errors.New("fluxerfake: not in the room")
 	}
 	r.audio = append(r.audio, slices.Clone(frame))
@@ -484,6 +521,13 @@ func (r *Room) Audio() [][]byte {
 	return slices.Clone(r.audio)
 }
 
+// Connected reports whether the room works.
+func (r *Room) Connected() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.left && !r.broken
+}
+
 // Left reports whether the bot has left the room by itself.
 func (r *Room) Left() bool {
 	r.mu.Lock()
@@ -491,10 +535,24 @@ func (r *Room) Left() bool {
 	return r.left
 }
 
-// Lose breaks the room, as when the network fails.
+// Lose ends the room for good, as when the network fails for long. LiveKit's
+// reason after a moderator's disconnect is Removed.
 func (r *Room) Lose(reason string) {
-	r.mu.Lock()
-	r.lost = true
-	r.mu.Unlock()
+	r.breakOff()
 	r.events.Lost(reason)
+}
+
+// Removed is the reason LiveKit gives when the server took the bot out.
+const Removed = "removed by server"
+
+// Falter makes the room reconnect, as when the network fails, without an end.
+func (r *Room) Falter() {
+	r.breakOff()
+	r.events.Reconnecting()
+}
+
+func (r *Room) breakOff() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.broken = true
 }

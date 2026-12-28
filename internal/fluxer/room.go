@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	fluxervoice "github.com/invaliduser231/fluxer-go/voice"
 	"github.com/livekit/protocol/livekit"
 	"github.com/livekit/protocol/logger"
 	lksdk "github.com/livekit/server-sdk-go/v2"
@@ -24,6 +23,9 @@ type Room interface {
 	// that the room can't take it at the moment. While the bot may not speak
 	// there, frames are taken and nobody hears them.
 	SendOpus(frame []byte) error
+	// Connected reports whether the room works: not while it reconnects, nor
+	// once it has ended.
+	Connected() bool
 	// Disconnect leaves the room.
 	Disconnect()
 }
@@ -33,7 +35,14 @@ type Room interface {
 type RoomEvents struct {
 	// Lost says that the room ended other than through Disconnect.
 	Lost func(reason string)
+	// Reconnecting says that the room lost its connection and tries to
+	// repair it.
+	Reconnecting func()
 }
+
+// reasonRemoved is the reason Lost gives when the server took the bot out of
+// the room.
+const reasonRemoved = string(lksdk.ParticipantRemoved)
 
 // JoinRoom joins the room at endpoint with a token from the gateway.
 type JoinRoom func(ctx context.Context, endpoint, token string, events RoomEvents) (Room, error)
@@ -68,6 +77,10 @@ type liveKitRoom struct {
 	track *lksdk.LocalTrack
 }
 
+func (r *liveKitRoom) Connected() bool {
+	return r.room.ConnectionState() == lksdk.ConnectionStateConnected
+}
+
 func (r *liveKitRoom) Disconnect() {
 	r.leave.Do(func() { close(r.left) })
 	r.room.Disconnect()
@@ -79,7 +92,7 @@ func (r *liveKitRoom) SendOpus(frame []byte) error {
 	r.mu.Unlock()
 	switch {
 	// The track itself would drop the frame without an error.
-	case r.room.ConnectionState() != lksdk.ConnectionStateConnected:
+	case !r.Connected():
 		return errNoRoom
 	case !r.maySpeak():
 		return nil
@@ -156,6 +169,7 @@ func joinLiveKit(log *slog.Logger) JoinRoom {
 	return func(ctx context.Context, endpoint, token string, events RoomEvents) (Room, error) {
 		cb := lksdk.NewRoomCallback()
 		cb.OnDisconnectedWithReason = func(reason lksdk.DisconnectionReason) { events.Lost(string(reason)) }
+		cb.OnReconnecting = events.Reconnecting
 		r := &liveKitRoom{room: lksdk.NewRoom(cb), log: log, left: make(chan struct{})}
 		err := r.room.JoinWithContextAndToken(ctx, endpoint, token,
 			lksdk.WithAutoSubscribe(false), lksdk.WithLogger(logger.GetDiscardLogger()))
@@ -173,20 +187,4 @@ type moduleRoom struct{ Room }
 // Publish is never used: the adapter publishes on its own Room.
 func (moduleRoom) Publish(*lksdk.LocalTrack, lksdk.TrackPublicationOptions) (func() error, error) {
 	return nil, errors.ErrUnsupported
-}
-
-// connector lets fluxer-go's voice module join rooms with join.
-func connector(join JoinRoom) fluxervoice.Connector {
-	return func(ctx context.Context, endpoint, token string, cb *lksdk.RoomCallback, _ bool) (fluxervoice.Room, error) {
-		if endpoint == "" {
-			return nil, errors.New("the Voice server gave no address for the voice channel")
-		}
-		room, err := join(ctx, endpoint, token, RoomEvents{
-			Lost: func(reason string) { cb.OnDisconnectedWithReason(lksdk.DisconnectionReason(reason)) },
-		})
-		if err != nil {
-			return nil, err
-		}
-		return moduleRoom{room}, nil
-	}
 }

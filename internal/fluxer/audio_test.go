@@ -1,10 +1,16 @@
 package fluxer_test
 
 import (
+	"context"
+	"encoding/binary"
+	"io"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/fluxer/fluxerfake"
+	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
@@ -60,6 +66,7 @@ func TestMusicGoesToTheRoomOfTheSessionsChannel(t *testing.T) {
 // it would lose a second of it.
 func TestMusicIsHeldBetweenTwoRooms(t *testing.T) {
 	for name, move := range map[string]func(*fluxerfake.Server, voice.Session) error{
+		"the region changes":    func(s *fluxerfake.Server, _ voice.Session) error { s.ChangeRegion(); return nil },
 		"someone moves the bot": func(s *fluxerfake.Server, _ voice.Session) error { s.Drag("12"); return nil },
 		"the bot moves":         func(_ *fluxerfake.Server, session voice.Session) error { return session.Move(t.Context(), "12", "") },
 	} {
@@ -79,12 +86,75 @@ func TestMusicIsHeldBetweenTwoRooms(t *testing.T) {
 			if err := <-moved; err != nil {
 				t.Fatal(err)
 			}
-			if got := latest(s); got.Channel != "12" {
-				t.Fatalf("the last room is that of channel %s, want 12", got.Channel)
+			if got := len(s.Rooms()); got != 2 {
+				t.Fatalf("the bot was in %d rooms, want 2", got)
 			}
 			checkAudio(t, latest(s), "new")
 			if got := len(first.Audio()); got != before {
 				t.Errorf("%d frames went to the old room after it was left", got-before)
+			}
+		})
+	}
+}
+
+// An Instance's Track, whose frame i is at level i, reaches the channel once
+// and in order, whatever happens to the room meanwhile.
+func TestATrackGoesOnWhereItWasInTheNextRoom(t *testing.T) {
+	for name, interrupt := range map[string]func(*fluxerfake.Server, *instance.Manager) error{
+		"the bot moves": func(_ *fluxerfake.Server, m *instance.Manager) error {
+			return m.Move(t.Context(), 1, "12", "")
+		},
+		"someone moves the bot": func(s *fluxerfake.Server, _ *instance.Manager) error { s.Drag("12"); return nil },
+		"someone moves it twice": func(s *fluxerfake.Server, _ *instance.Manager) error {
+			s.Drag("12")
+			s.Drag("10")
+			return nil
+		},
+		"the region changes": func(s *fluxerfake.Server, _ *instance.Manager) error { s.ChangeRegion(); return nil },
+		"the connection breaks": func(s *fluxerfake.Server, _ *instance.Manager) error {
+			latest(s).Lose("connection lost")
+			return nil
+		},
+		"the room falters and Fluxer takes the bot out": func(s *fluxerfake.Server, _ *instance.Manager) error {
+			latest(s).Falter()
+			s.Kick()
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newServer(t)
+			m := instance.NewManager(instance.Options{
+				Platforms:  voice.Platforms{voice.Fluxer: s.Platform()},
+				Backoff:    instance.Backoff{Initial: 10 * time.Millisecond, Max: time.Second, Factor: 2},
+				NewEncoder: audiotest.NewEncoderFunc(),
+				Decode:     func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Ramp(3000), nil },
+			})
+			t.Cleanup(func() { m.Shutdown(context.Background()) })
+			m.SetVolume(1, 100)
+			m.Connect(1, config(s))
+			eventually(t, "connected", func() bool { return m.Status(1).State == instance.Connected })
+			if err := m.Play(1, instance.Track{ID: 1, Title: "A Minute", Duration: time.Minute}); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "music in the first room", func() bool { return len(latest(s).Audio()) > 10 })
+			before := latest(s)
+			if err := interrupt(s, m); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "music in the next room", func() bool { r := latest(s); return r != before && len(r.Audio()) > 10 })
+
+			next := 0
+			for _, r := range s.Rooms() {
+				for _, f := range r.Audio() {
+					if len(f) == 0 {
+						continue // the end of the audio for now
+					}
+					if got := int(binary.LittleEndian.Uint16(f)); got != next {
+						t.Fatalf("the room of channel %s got frame %d of the Track, want %d", r.Channel, got, next)
+					}
+					next++
+				}
 			}
 		})
 	}

@@ -130,7 +130,8 @@ func (r *run) currentSession() voice.Session {
 // react brings the Instance in line with its channel as s sees it now.
 func (r *run) react(s voice.Session) {
 	b := r.m.behaviour(r.id)
-	here := s.Channel().ID
+	ch := s.Channel()
+	here := ch.ID
 	alone, talking, follow := true, false, ""
 	var present []string
 	for _, c := range s.Clients() {
@@ -144,8 +145,8 @@ func (r *run) react(s voice.Session) {
 	}
 
 	slices.Sort(present)
-	todo := r.reactLocked(s, b, here, talking, alone, follow, slices.Compact(present))
-	if todo.presence {
+	todo := r.reactLocked(s, b, ch, talking, alone, follow, slices.Compact(present))
+	if todo.announce {
 		r.m.Changed(r.id)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reactTimeout)
@@ -175,24 +176,27 @@ type reaction struct {
 	follow string
 	// remember is the channel to save as the Instance's own, if any.
 	remember *voice.Config
-	// presence is set when the Voice identities in the Instance's channel
-	// changed, which changes who may play a Sound there.
-	presence bool
+	// announce is set when the Watchers must know: the Voice identities in
+	// the Instance's channel changed, which changes who may play a Sound
+	// there, or the channel itself did, such as whether the Instance is heard
+	// in it.
+	announce bool
 }
 
 // reactLocked is react under r.mu: it ducks, mutes or holds the Track, has it
 // encoded at the channel's bitrate, and returns what is left to do. follow is
 // the channel of the client the Instance follows, if any; present are the
 // UIDs in its channel, sorted.
-func (r *run) reactLocked(s voice.Session, b Behaviour, here string, talking, alone bool, follow string, present []string) reaction {
+func (r *run) reactLocked(s voice.Session, b Behaviour, ch voice.Channel, talking, alone bool, follow string, present []string) reaction {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var todo reaction
 	if r.session != s {
 		return todo
 	}
-	if !slices.Equal(r.present, present) {
-		r.present, todo.presence = present, true
+	here := ch.ID
+	if !slices.Equal(r.present, present) || r.shown != ch {
+		r.present, r.shown, todo.announce = present, ch, true
 	}
 	muted := alone && b.Alone == store.AloneMute
 	if r.ducked != talking || r.muted != muted {
