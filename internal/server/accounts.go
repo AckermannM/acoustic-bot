@@ -138,6 +138,22 @@ func (a *api) accountIdentity(w http.ResponseWriter, r *http.Request, platform v
 	}, account.Address, true
 }
 
+// replacementToken checks a new token for an Instance's bot account, such as
+// after a reset, and returns it as it is stored. It answers with the reason if
+// the installation doesn't accept it or it is another account's.
+func (a *api) replacementToken(w http.ResponseWriter, r *http.Request, in store.Instance, token string) (string, bool) {
+	account, ok := a.account(w, r, in.Identity.Platform, in.Settings.ServerAddress, token)
+	if !ok {
+		return "", false
+	}
+	if account.Identity.Public != in.Identity.Public {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf(
+			"This token belongs to another bot account, %q. To use that account, create a new Instance.", account.Name))
+		return "", false
+	}
+	return account.Identity.Secret, true
+}
+
 // offlineChannels lists the voice channels of an Instance that isn't
 // connected, which its bot account can see all the same.
 func (a *api) offlineChannels(w http.ResponseWriter, r *http.Request, in store.Instance) {
@@ -162,8 +178,6 @@ func refuseIdentityEdit(e instanceEdit, in store.Instance) string {
 		return msg
 	}
 	switch {
-	case e.Token != nil:
-		return "An Instance's bot token can't be changed."
 	case e.CommunityID != nil && *e.CommunityID != in.Identity.Community:
 		return "An Instance's community can't be changed. Create a new Instance instead."
 	// Anyone who may edit the Instance could otherwise have its token sent

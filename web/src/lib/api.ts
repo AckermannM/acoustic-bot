@@ -238,8 +238,9 @@ export type QueueItem = {
 
 /** Settings to create or edit an Instance with. A field left out keeps its value; "" clears a password. */
 export type InstanceSettings = Partial<{
-  /** With token and communityId, only for a new Instance. */
+  /** With communityId, only for a new Instance. */
   platform: Platform;
+  /** An existing Instance takes only a new token of the same bot account. */
   token: string;
   communityId: string;
   name: string;
