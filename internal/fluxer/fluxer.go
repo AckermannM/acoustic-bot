@@ -13,7 +13,9 @@
 //   - place.go joins, moves and leaves voice
 //   - room.go joins the LiveKit room that carries a channel's audio
 //   - session.go starts and ends all of it
-//   - audio.go, chat.go and presence.go are the rest of voice.Session
+//   - chat.go reads and answers what people write, markup.go keeps the
+//     answers plain
+//   - audio.go and presence.go are the rest of voice.Session
 //   - errors.go says which failures are worth another attempt
 package fluxer
 

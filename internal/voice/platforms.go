@@ -36,6 +36,10 @@ type Properties struct {
 	// platform, with a token, and belongs to one community there. Its
 	// adapter is an AccountChecker.
 	BotAccounts bool
+	// VoiceIdentities is whether Users can link their Voice identities on
+	// the platform. Without it everyone there is a Guest, whatever their
+	// UID.
+	VoiceIdentities bool
 	// MaxOpusFrame is the size in bytes of the largest Opus frame a Session
 	// can send; 0 means any size.
 	MaxOpusFrame int
@@ -53,8 +57,9 @@ type Properties struct {
 
 var properties = map[PlatformID]Properties{
 	TeamSpeak3: {
-		Name:      "TeamSpeak 3",
-		Passwords: true,
+		Name:            "TeamSpeak 3",
+		Passwords:       true,
+		VoiceIdentities: true,
 		// TeamSpeak drops a larger voice frame without an error.
 		MaxOpusFrame: 484,
 		// TeamSpeak bans an IP that connects several times in quick
@@ -67,9 +72,15 @@ var properties = map[PlatformID]Properties{
 		plainLink:        plainTeamSpeakLink,
 	},
 	Fluxer: {
-		Name:             "Fluxer",
-		BotAccounts:      true,
+		Name:        "Fluxer",
+		BotAccounts: true,
+		// Voice identities are still known by their UID alone, and a user
+		// ID on one installation can equal a UID linked elsewhere: whoever
+		// that is would pass for the linked User (#162).
+		VoiceIdentities: false,
+
 		normaliseAddress: fluxerOrigin,
+		plainLink:        plainFluxerLink,
 	},
 }
 
@@ -141,4 +152,22 @@ func plainTeamSpeakLink(text string) string {
 		return strings.TrimSpace(m[1])
 	}
 	return strings.TrimSpace(m[2])
+}
+
+var (
+	// fluxerMaskedLink is a link with a text of its own on Fluxer:
+	// [text](link), where the link may be in angle brackets.
+	fluxerMaskedLink = regexp.MustCompile(`^\[[^\]]*\]\(\s*(.*?)\s*\)$`)
+	// fluxerAngleLink is a link without a preview on Fluxer: <link>.
+	fluxerAngleLink = regexp.MustCompile(`^<([^<>\s]+)>$`)
+)
+
+func plainFluxerLink(text string) string {
+	if m := fluxerMaskedLink.FindStringSubmatch(text); m != nil {
+		text = m[1]
+	}
+	if m := fluxerAngleLink.FindStringSubmatch(text); m != nil {
+		text = m[1]
+	}
+	return text
 }

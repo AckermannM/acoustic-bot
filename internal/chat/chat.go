@@ -102,6 +102,9 @@ type Command struct {
 	// off refuses everyone with its reason, before the Permissions are
 	// checked, and hides the command from help.
 	When []feature.ID
+	// Identity is whether the command is about the sender's Voice identity.
+	// Where those can't be linked, it says so and isn't in help.
+	Identity bool
 	// Run carries the command out and returns the answer.
 	Run func(Call) string
 }
@@ -121,6 +124,9 @@ type Call struct {
 
 // Prefix is the Instance's command prefix.
 func (c Call) Prefix() string { return c.Instance.Settings.CommandPrefix }
+
+// platform is what is known about the Instance's Voice platform.
+func (c Call) platform() voice.Properties { return c.Instance.Identity.Platform.Properties() }
 
 // Router finds the command a message names and runs it for a caller who
 // may.
@@ -145,8 +151,8 @@ func New(o Options, extra ...Command) *Router {
 	}
 	r.commands = append([]Command{
 		{Name: "help", Summary: "list the commands you may use", Run: r.help},
-		{Name: "link", Args: "<code>", Summary: "link your Voice identity to your User, with the code from the web UI", Run: r.link},
-		{Name: "reset", Summary: "get a link, privately, to reset the password of the User this Voice identity is linked to", Run: r.reset},
+		{Name: "link", Args: "<code>", Summary: "link your Voice identity to your User, with the code from the web UI", Identity: true, Run: r.link},
+		{Name: "reset", Summary: "get a link, privately, to reset the password of the User this Voice identity is linked to", Identity: true, Run: r.reset},
 		{Name: "source", Summary: "print the link to acoustic-bot's source code", Run: r.source},
 	}, extra...)
 	if o.Player != nil {
@@ -215,13 +221,16 @@ func (r *Router) Handle(ctx context.Context, instanceID int64, m voice.Message) 
 		return r.o.Forced.Reason(off.ID)
 	}
 	call := Call{Ctx: ctx, Instance: in, Message: m, Args: strings.TrimSpace(args)}
+	if cmd.Identity && !call.platform().VoiceIdentities {
+		return fmt.Sprintf("%s%s doesn't work on %s yet: for now, everyone there is a Guest.", prefix, cmd.Name, call.platform().Name)
+	}
 	if call.Permissions, err = r.permissions(ctx, &call); err != nil {
 		r.log.Error("chat: look up Permissions", "instance", instanceID, "err", err)
 		return internalErrorReply
 	}
 	if !allowed(cmd, call.Permissions) {
 		msg := fmt.Sprintf("You may not use %s%s on this Instance.", prefix, cmd.Name)
-		if call.User == nil {
+		if call.User == nil && call.platform().VoiceIdentities {
 			msg += fmt.Sprintf(" If you are a User on this Host, link this Voice identity with %slink and a code from the web UI.", prefix)
 		}
 		return msg
@@ -246,7 +255,7 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 		return access.Set{}, err
 	}
 	who := access.Principal{ServerGroups: call.Message.From.ServerGroups}
-	if uid := call.Message.From.UID; uid != "" {
+	if uid := call.Message.From.UID; uid != "" && call.platform().VoiceIdentities {
 		u, err := r.o.Store.UserByVoiceIdentity(ctx, uid)
 		switch {
 		case err == nil:
@@ -286,7 +295,7 @@ func (r *Router) help(call Call) string {
 	var b strings.Builder
 	b.WriteString("Commands you may use:")
 	for _, c := range r.commands {
-		if !allowed(c, call.Permissions) {
+		if !allowed(c, call.Permissions) || c.Identity && !call.platform().VoiceIdentities {
 			continue
 		}
 		if off, err := r.off(call.Ctx, c.When...); off != nil || err != nil {
