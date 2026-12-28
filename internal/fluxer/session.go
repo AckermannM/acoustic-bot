@@ -12,9 +12,6 @@ import (
 	"github.com/invaliduser231/fluxer-go"
 )
 
-// messageBuffer is how many chat messages wait to be answered.
-const messageBuffer = 32
-
 // session is a voice.Session on Fluxer.
 type session struct {
 	log     *slog.Logger
@@ -32,14 +29,14 @@ type session struct {
 	stopGateway context.CancelFunc
 	gatewayDone chan struct{}
 
-	closing  sync.Once
-	done     chan struct{}
-	messages chan voice.Message
-	changes  chan struct{}
+	chat    chat
+	closing sync.Once
+	done    chan struct{}
+	changes chan struct{}
 
 	mu sync.Mutex
-	// over is set, and the channels above closed, when the Session has
-	// ended.
+	// over is set, and done, changes and the chat's messages closed, when
+	// the Session has ended.
 	over bool
 	err  error
 }
@@ -55,7 +52,7 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 		community:   newCommunity(cfg.Community),
 		gatewayDone: make(chan struct{}),
 		done:        make(chan struct{}),
-		messages:    make(chan voice.Message, messageBuffer),
+		chat:        newChat(),
 		changes:     make(chan struct{}, 1),
 	}
 	s.events.OnError = func(event string, err error) {
@@ -63,6 +60,7 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 	}
 	s.community.listen(s.events, s.changed, s.lost)
 	s.place = newPlace(cfg.Community, s.gateway, join, s.community.barred, s.events, s.changed, s.lost)
+	s.listenToChat(s.events)
 	s.gateway.Logger = log.With("lib", "fluxer-go")
 	s.gateway.IgnoredEvents = []string{"TYPING_START", "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE"}
 	s.gateway.Handler = func(event string, data json.RawMessage) {
@@ -77,6 +75,7 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 func (s *session) start(ctx context.Context, channelID string) error {
 	gatewayCtx, stop := context.WithCancel(context.Background())
 	s.stopGateway = stop
+	go s.readDirectMessages()
 	go func() {
 		err := s.gateway.Run(gatewayCtx)
 		close(s.gatewayDone)
@@ -130,7 +129,7 @@ func (s *session) close(err error) {
 		defer s.mu.Unlock()
 		s.over, s.err = true, err
 		close(s.done)
-		close(s.messages)
+		close(s.chat.messages)
 		close(s.changes)
 	})
 }

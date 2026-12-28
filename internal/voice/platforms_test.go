@@ -39,6 +39,12 @@ func TestOnlyThePlatformsOwnLinkMarkupIsTakenOff(t *testing.T) {
 		{voice.TeamSpeak3, "[url=https://x/song]a song[/url]", "https://x/song"},
 		{voice.TeamSpeak3, "https://x/song", "https://x/song"},
 		{voice.Fluxer, "[URL]https://x/song[/URL]", "[URL]https://x/song[/URL]"},
+		{voice.Fluxer, "https://x/a_(b)?c=*d*", "https://x/a_(b)?c=*d*"},
+		{voice.Fluxer, "<https://x/song>", "https://x/song"},
+		{voice.Fluxer, "[a song](https://x/song)", "https://x/song"},
+		{voice.Fluxer, "[a song](<https://x/song_(live)>)", "https://x/song_(live)"},
+		{voice.Fluxer, "[a song](https://x/song_(live))", "https://x/song_(live)"},
+		{voice.Fluxer, "", ""},
 	} {
 		if got := c.platform.PlainLink(c.text); got != c.want {
 			t.Errorf("%s: %q = %q, want %q", c.platform, c.text, got, c.want)
