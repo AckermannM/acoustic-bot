@@ -66,8 +66,12 @@ describe("settingsFor", () => {
     for (const f of ["serverPassword", "channelPassword", "channel", "followUid"]) expect(s).not.toHaveProperty(f);
   });
 
+  it("sends an existing Fluxer Instance a new token once one is typed", () => {
+    expect(settingsFor("fluxer", fields, false)).toMatchObject({ token: "bot-token" });
+  });
+
   it("leaves a Fluxer Instance's account and installation alone when editing", () => {
-    const s = settingsFor("fluxer", fields, false);
+    const s = settingsFor("fluxer", { ...fields, token: "" }, false);
     expect(s).toMatchObject({ name: "Stage", channelId: "20", rememberChannel: true });
     for (const f of ["platform", "token", "communityId", "serverAddress"]) expect(s).not.toHaveProperty(f);
   });
