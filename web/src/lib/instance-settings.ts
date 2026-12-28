@@ -31,6 +31,7 @@ export type InstanceFields = {
   channelId: string;
   /** undefined keeps the stored password. */
   channelPassword: string | undefined;
+  /** For an existing Instance, "" keeps the stored token. */
   token: string;
   communityId: string;
   commandPrefix: string;
@@ -60,7 +61,8 @@ export function settingsFor(platform: Platform, f: InstanceFields, isNew: boolea
     ...(botAccounts
       ? {
           channelId: f.channelId,
-          ...(isNew ? { serverAddress, token: f.token, communityId: f.communityId } : {}),
+          ...(isNew ? { serverAddress, communityId: f.communityId } : {}),
+          ...(isNew || f.token !== "" ? { token: f.token } : {}),
         }
       : {
           serverAddress,
