@@ -86,6 +86,9 @@ type grant struct {
 func New(t testing.TB) *Server {
 	s := &Server{API: fluxertest.NewServer(Token), connections: map[string]*connection{}, grants: map[string]grant{},
 		endpoint: "https://voice.fluxer.invalid/livekit"}
+	// As a real installation: with fluxer-go's shorter one, a busy machine
+	// answers too late, and the bot drops the connection.
+	s.API.SetHeartbeatInterval(heartbeatInterval)
 	s.API.SetUser(fluxergo.User{ID: BotID, Username: "music", Bot: true})
 	s.API.Handle("GET /v1/applications/@me", func(w http.ResponseWriter, _ *http.Request) {
 		fluxertest.WriteJSON(w, fluxergo.Application{ID: "77", Name: "music", BotPublic: true})
@@ -474,6 +477,9 @@ func (s *Server) JoinRoom(ctx context.Context, _, token string, events fluxer.Ro
 	go s.show(g)
 	return r, nil
 }
+
+// heartbeatInterval is how often the bot has to say that it is still there.
+const heartbeatInterval = 41250 * time.Millisecond
 
 // showDelay is how long after it joined a room the bot is shown in the
 // channel; a real installation takes about 25 ms.
