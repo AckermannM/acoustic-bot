@@ -42,6 +42,8 @@ type RoomEvents struct {
 	// Reconnecting says that the room lost its connection and tries to
 	// repair it.
 	Reconnecting func()
+	// Reconnected says that the repair worked. A failed one ends in Lost.
+	Reconnected func()
 	// TalkingChanged says that others talk in the room now than before.
 	TalkingChanged func()
 }
@@ -243,6 +245,7 @@ func joinLiveKit(log *slog.Logger) JoinRoom {
 			events.Reconnecting()
 			r.forgetTalking()
 		}
+		cb.OnReconnected = func() { events.Reconnected() }
 		cb.OnActiveSpeakersChanged = func([]lksdk.Participant) { events.TalkingChanged() }
 		// The SDK calls it while it holds a lock that subscribing may need.
 		cb.OnTrackPublished = func(pub *lksdk.RemoteTrackPublication, _ *lksdk.RemoteParticipant) { go r.hear(pub) }

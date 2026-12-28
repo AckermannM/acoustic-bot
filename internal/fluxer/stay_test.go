@@ -87,6 +87,33 @@ func TestOnlyAModeratorsDisconnectIsAKick(t *testing.T) {
 	}
 }
 
+// The gateway may report the lost voice connection only once the room has
+// repaired itself, however long that took.
+func TestAnOutageIsNoKickHoweverLongItLasted(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		outage, calm time.Duration
+		kick         bool
+	}{
+		"right after a long outage":         {6 * time.Second, 0, false},
+		"long after an outage was repaired": {time.Second, 6 * time.Second, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newServer(t)
+			session := connect(t, s)
+			s.Rooms()[0].Falter()
+			time.Sleep(c.outage)
+			s.Rooms()[0].Recover()
+			time.Sleep(c.calm)
+			s.Kick()
+			if err := waitEnded(t, session); err == nil || errors.Is(err, voice.ErrKicked) != c.kick {
+				t.Errorf("Err = %v, want a kick: %v", err, c.kick)
+			}
+		})
+	}
+}
+
 // A moderator may drag the bot into a channel it couldn't join by itself.
 func TestADisconnectFromAChannelTheBotWasDraggedIntoIsAKick(t *testing.T) {
 	t.Parallel()

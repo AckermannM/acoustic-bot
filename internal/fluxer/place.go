@@ -29,8 +29,8 @@ const (
 	// is out of voice: in the spike their reports came in either order,
 	// within a few milliseconds or not at all.
 	settleTime = 900 * time.Millisecond
-	// calmTime is how long a room must have been without trouble to count as
-	// healthy.
+	// calmTime is how long a room must have worked since it last reconnected
+	// to count as healthy.
 	calmTime = 5 * time.Second
 )
 
@@ -111,10 +111,18 @@ type change struct {
 type joinedRoom struct {
 	Room
 	token string
-	// trouble is when it last had to reconnect, and ended why it is over, ""
-	// while it isn't.
-	trouble time.Time
-	ended   string
+	// repairing is set while it reconnects, and trouble is when that last
+	// began or ended.
+	repairing bool
+	trouble   time.Time
+	// ended is why it is over, "" while it isn't.
+	ended string
+}
+
+// calm reports whether nothing has been wrong with the room for a while, as
+// far as it said so. place.mu is held.
+func (r *joinedRoom) calm() bool {
+	return r.ended == "" && !r.repairing && time.Since(r.trouble) > calmTime
 }
 
 func newPlace(community string, gateway *fluxer.Session, join JoinRoom, barred func(string) string, events *fluxer.Router, moved func(), lost func(error)) *place {
@@ -242,19 +250,14 @@ func silencedBy(s fluxer.VoiceState) string {
 func (p *place) judge() {
 	p.mu.Lock()
 	room, channelID, barredBefore, offline := p.room, p.channelID, p.barredThere, p.offline
-	var trouble time.Time
-	ended := ""
-	if room != nil {
-		trouble, ended = room.trouble, room.ended
-	}
+	removed := room != nil && room.ended == reasonRemoved
+	calm := room != nil && room.calm()
 	p.mu.Unlock()
 	barred := p.barred(channelID)
 	switch {
 	case barred != "" && !barredBefore:
 		p.lost(fmt.Errorf("the bot account had to leave the voice channel: %s", barred))
-	case room == nil || offline:
-		p.lost(errLeftVoice)
-	case ended == reasonRemoved, ended == "" && room.Connected() && time.Since(trouble) > calmTime:
+	case !offline && (removed || calm && room.Connected()):
 		p.lost(errKicked)
 	default:
 		p.lost(errLeftVoice)
@@ -311,12 +314,9 @@ func (p *place) enterRoom(ctx context.Context, endpoint, token string) (*joinedR
 	}
 	r := &joinedRoom{token: token}
 	room, err := p.joinRoom(ctx, endpoint, token, RoomEvents{
-		Lost: func(reason string) { p.roomEnded(r, reason) },
-		Reconnecting: func() {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			r.trouble = time.Now()
-		},
+		Lost:           func(reason string) { p.roomEnded(r, reason) },
+		Reconnecting:   func() { p.setRepairing(r, true) },
+		Reconnected:    func() { p.setRepairing(r, false) },
 		TalkingChanged: p.moved,
 	})
 	if err != nil {
@@ -338,6 +338,13 @@ func (p *place) enterRoom(ctx context.Context, endpoint, token string) (*joinedR
 		time.AfterFunc(settleTime, func() { p.checkEnded(r) })
 	}
 	return r, nil
+}
+
+// setRepairing notes that r began to reconnect, or that it worked.
+func (p *place) setRepairing(r *joinedRoom, repairing bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r.repairing, r.trouble = repairing, time.Now()
 }
 
 // roomEnded sees a room end that the bot didn't leave.

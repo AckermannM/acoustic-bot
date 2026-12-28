@@ -590,10 +590,19 @@ func (r *Room) Lose(reason string) {
 // Removed is the reason LiveKit gives when the server took the bot out.
 const Removed = "removed by server"
 
-// Falter makes the room reconnect, as when the network fails, without an end.
+// Falter makes the room reconnect, as when the network fails, until Recover or
+// Lose.
 func (r *Room) Falter() {
 	r.breakOff()
 	r.events.Reconnecting()
+}
+
+// Recover ends what Falter began: the room works again.
+func (r *Room) Recover() {
+	r.mu.Lock()
+	r.broken = false
+	r.mu.Unlock()
+	r.events.Reconnected()
 }
 
 func (r *Room) breakOff() {
