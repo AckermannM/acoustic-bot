@@ -46,6 +46,20 @@ type Platform struct {
 	sessions []*Session
 	// clients are the other clients on the server, by ID.
 	clients []voice.Client
+	// bitrates are the channels' bitrates set with SetBitrate, by channel ID.
+	bitrates map[string]int
+}
+
+// SetBitrate changes the bitrate of the channel with that ID, as someone who
+// edits it on the Voice server.
+func (p *Platform) SetBitrate(channelID string, bitrate int) {
+	p.mu.Lock()
+	if p.bitrates == nil {
+		p.bitrates = map[string]int{}
+	}
+	p.bitrates[channelID] = bitrate
+	p.mu.Unlock()
+	p.changed()
 }
 
 // Join puts c on the server, in its channel, as someone connecting.
@@ -272,8 +286,14 @@ func (s *Session) Config() voice.Config { return s.cfg }
 
 func (s *Session) Channel() voice.Channel {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.channel
+	ch := s.channel
+	s.mu.Unlock()
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	if bitrate, ok := s.p.bitrates[ch.ID]; ok {
+		ch.Bitrate = bitrate
+	}
+	return ch
 }
 
 func (s *Session) Channels() []voice.Channel {

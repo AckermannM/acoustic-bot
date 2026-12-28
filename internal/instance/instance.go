@@ -152,9 +152,10 @@ type Options struct {
 	// OnGiveUp, if set, is called when an Instance stops trying after a
 	// failure that trying again won't fix, such as a ban.
 	OnGiveUp func(id int64, err error)
-	// NewEncoder starts an Instance's Opus encoder, which runs from its
-	// first Track until it disconnects; nil means FFmpeg.
-	NewEncoder func() (audio.Encoder, error)
+	// NewEncoder starts an Instance's Opus encoder at a bitrate in bit/s; it
+	// runs from the Instance's first Track until it disconnects. nil means
+	// FFmpeg.
+	NewEncoder func(bitrate int) (audio.Encoder, error)
 	// Decode starts decoding an audio file to PCM from the position from
 	// on; nil means FFmpeg.
 	Decode func(path string, from time.Duration) (io.ReadCloser, error)
@@ -307,7 +308,9 @@ func NewManager(o Options) *Manager {
 		o.Backoff = DefaultBackoff
 	}
 	if o.NewEncoder == nil {
-		o.NewEncoder = func() (audio.Encoder, error) { return audio.NewFFmpegEncoder(audio.FFmpegOptions{Log: log}) }
+		o.NewEncoder = func(bitrate int) (audio.Encoder, error) {
+			return audio.NewFFmpegEncoder(audio.FFmpegOptions{Bitrate: bitrate, Log: log})
+		}
 	}
 	if o.Decode == nil {
 		o.Decode = audio.Decode
@@ -1545,7 +1548,7 @@ func (r *run) startPlayerLocked() error {
 	if r.player != nil {
 		return nil
 	}
-	enc, err := r.m.o.NewEncoder()
+	enc, err := r.m.o.NewEncoder(bitrateOf(r.session))
 	if err != nil {
 		return fmt.Errorf("start the audio encoder: %w", err)
 	}
@@ -1561,6 +1564,18 @@ func (r *run) startPlayerLocked() error {
 		r.player.Attach(r.session)
 	}
 	return nil
+}
+
+// bitrateOf is the bitrate for music in the Session's channel: the channel's
+// own, up to what the encoder makes use of. Without a Session it is the
+// highest, until there is one.
+func bitrateOf(s voice.Session) int {
+	if s != nil {
+		if b := s.Channel().Bitrate; b > 0 {
+			return min(b, audio.MaxBitrate)
+		}
+	}
+	return audio.MaxBitrate
 }
 
 // nowPlayingTimeout bounds counting a play and announcing it.
@@ -1866,6 +1881,7 @@ func (r *run) setStatus(s voice.Session, st Status) {
 		return
 	}
 	if s != nil {
+		r.player.SetBitrate(bitrateOf(s))
 		r.player.Attach(s)
 	} else {
 		r.player.Detach()

@@ -180,9 +180,10 @@ type reaction struct {
 	presence bool
 }
 
-// reactLocked is react under r.mu: it ducks, mutes or holds the Track, and
-// returns what is left to do. follow is the channel of the client the
-// Instance follows, if any; present are the UIDs in its channel, sorted.
+// reactLocked is react under r.mu: it ducks, mutes or holds the Track, has it
+// encoded at the channel's bitrate, and returns what is left to do. follow is
+// the channel of the client the Instance follows, if any; present are the
+// UIDs in its channel, sorted.
 func (r *run) reactLocked(s voice.Session, b Behaviour, here string, talking, alone bool, follow string, present []string) reaction {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -199,6 +200,9 @@ func (r *run) reactLocked(s voice.Session, b Behaviour, here string, talking, al
 		r.applyGainLocked()
 	}
 	r.aloneLocked(alone, b.Alone == store.AloneStop)
+	if r.player != nil {
+		r.player.SetBitrate(bitrateOf(s))
+	}
 
 	moved := r.here != "" && r.here != here
 	r.here = here

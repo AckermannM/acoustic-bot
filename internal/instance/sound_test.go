@@ -47,7 +47,7 @@ func newSoundManager(t *testing.T, srcs map[string]func() *audiotest.Source) (*i
 	m := instance.NewManager(instance.Options{
 		Platforms: voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:   backoff,
-		NewEncoder: func() (audio.Encoder, error) {
+		NewEncoder: func(int) (audio.Encoder, error) {
 			encoders.Add(1)
 			return audiotest.NewEncoder(), nil
 		},

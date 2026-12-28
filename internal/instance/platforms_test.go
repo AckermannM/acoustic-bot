@@ -109,7 +109,7 @@ func TestLargeFramesAreDroppedOnlyWhereTheVoicePlatformHasALimit(t *testing.T) {
 		m := instance.NewManager(instance.Options{
 			Platforms:  voice.Platforms{voice.TeamSpeak3: ts, voice.Fluxer: fluxer},
 			Backoff:    backoff,
-			NewEncoder: func() (audio.Encoder, error) { return bigFrames{audiotest.NewEncoder()}, nil },
+			NewEncoder: func(int) (audio.Encoder, error) { return bigFrames{audiotest.NewEncoder()}, nil },
 			Decode:     func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(50, 1000), nil },
 		})
 		t.Cleanup(func() { m.Shutdown(t.Context()) })

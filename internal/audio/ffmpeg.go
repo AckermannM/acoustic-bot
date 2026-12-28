@@ -20,34 +20,147 @@ var pcmArgs = []string{"-f", "s16le", "-ar", strconv.Itoa(SampleRate), "-ac", st
 
 // FFmpegOptions configures the FFmpeg encoder.
 type FFmpegOptions struct {
-	// Bitrate is the constant Opus bitrate in bit/s; zero means 128 kbit/s,
-	// 320-byte frames.
+	// Bitrate is the constant Opus bitrate in bit/s to start with; zero means
+	// MaxBitrate.
 	Bitrate int
 	Log     *slog.Logger
 }
 
-// ffmpegEncoder is an FFmpeg process that encodes PCM from its stdin into
-// Ogg/Opus on its stdout, which it demuxes.
+// ffmpegEncoder encodes with one FFmpeg process at a time. FFmpeg can't change
+// its bitrate, so a new bitrate takes a new process: the next frame goes to
+// that one, while the frames the old one still holds are read first. Opus
+// decoders take the seam for a small loss at most.
 type ffmpegEncoder struct {
-	cmd    *exec.Cmd
-	cancel context.CancelFunc
-	stdin  io.WriteCloser
-	ogg    *oggReader
-	once   sync.Once
-	err    error
+	log *slog.Logger
+
+	mu sync.Mutex
+	// procs are the processes with frames still to read, the one that is
+	// written to last. There is always one.
+	procs []*opusProcess
+	// bitrate is what the next frame is to be encoded at.
+	bitrate int
+	closed  bool
 }
 
 // NewFFmpegEncoder starts an FFmpeg process that encodes to constant-bitrate
 // Opus in 20 ms frames: at 128 kbit/s, a frame is about 320 bytes.
 func NewFFmpegEncoder(o FFmpegOptions) (Encoder, error) {
-	bitrate := o.Bitrate
-	if bitrate == 0 {
-		bitrate = 128_000
-	}
 	log := o.Log
 	if log == nil {
 		log = slog.Default()
 	}
+	bitrate := o.Bitrate
+	if bitrate == 0 {
+		bitrate = MaxBitrate
+	}
+	p, err := startOpusProcess(bitrate, log)
+	if err != nil {
+		return nil, err
+	}
+	return &ffmpegEncoder{log: log, bitrate: bitrate, procs: []*opusProcess{p}}, nil
+}
+
+func (e *ffmpegEncoder) SetBitrate(bitrate int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.bitrate = bitrate
+}
+
+var errEncoderClosed = errors.New("the encoder is closed")
+
+func (e *ffmpegEncoder) Write(pcm []byte) error {
+	p, old, err := e.next()
+	if err != nil {
+		return err
+	}
+	if old != nil {
+		// It then gives out the frames it holds on to.
+		_ = old.stdin.Close()
+	}
+	_, err = p.stdin.Write(pcm)
+	return err
+}
+
+// next returns the process that encodes the next frame, and the one it takes
+// over from, if any.
+func (e *ffmpegEncoder) next() (p, old *opusProcess, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return nil, nil, errEncoderClosed
+	}
+	p = e.procs[len(e.procs)-1]
+	if e.bitrate != p.bitrate {
+		started, err := startOpusProcess(e.bitrate, e.log)
+		if err != nil {
+			// Music at another bitrate is better than none.
+			e.log.Error("couldn't change the bitrate of the audio", "err", err)
+			e.bitrate = p.bitrate
+		} else {
+			old, p = p, started
+			old.finished = true
+			e.procs = append(e.procs, p)
+		}
+	}
+	p.written++
+	return p, old, nil
+}
+
+func (e *ffmpegEncoder) ReadFrame() ([]byte, error) {
+	for {
+		p := e.reading()
+		f, err := p.readFrame()
+		e.mu.Lock()
+		if p.done() {
+			// This is what FFmpeg pads the end with, not one of the frames.
+			e.mu.Unlock()
+			continue
+		}
+		p.read++
+		e.mu.Unlock()
+		return f, err
+	}
+}
+
+// reading returns the process the next frame comes from, and ends those that
+// have given out all of theirs.
+func (e *ffmpegEncoder) reading() *opusProcess {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for e.procs[0].done() {
+		e.procs[0].stop()
+		e.procs = e.procs[1:]
+	}
+	return e.procs[0]
+}
+
+func (e *ffmpegEncoder) Close() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.closed = true
+	for _, p := range e.procs {
+		p.stop()
+	}
+	return nil
+}
+
+// opusProcess is an FFmpeg process that encodes PCM from its stdin into
+// Ogg/Opus on its stdout, which it demuxes.
+type opusProcess struct {
+	bitrate int
+	cmd     *exec.Cmd
+	cancel  context.CancelFunc
+	stdin   io.WriteCloser
+	ogg     *oggReader
+	once    sync.Once
+
+	// written and read count the frames, and finished is set once another
+	// process has taken over; ffmpegEncoder.mu guards them.
+	written, read int
+	finished      bool
+}
+
+func startOpusProcess(bitrate int, log *slog.Logger) (*opusProcess, error) {
 	// The input is raw PCM of a known format: nothing to probe. FFmpeg would
 	// otherwise read up to 5 MB (26 s) of it before encoding any, far more than
 	// the Player ever has in flight.
@@ -77,33 +190,31 @@ func NewFFmpegEncoder(o FFmpegOptions) (Encoder, error) {
 		cancel()
 		return nil, fmt.Errorf("start FFmpeg: %w", err)
 	}
-	return &ffmpegEncoder{cmd: cmd, cancel: cancel, stdin: stdin, ogg: newOggReader(stdout)}, nil
+	return &opusProcess{bitrate: bitrate, cmd: cmd, cancel: cancel, stdin: stdin, ogg: newOggReader(stdout)}, nil
 }
 
-func (e *ffmpegEncoder) Write(pcm []byte) error {
-	_, err := e.stdin.Write(pcm)
-	return err
-}
+// done reports whether every frame has been read from a process that gets no
+// more.
+func (p *opusProcess) done() bool { return p.finished && p.read >= p.written }
 
-func (e *ffmpegEncoder) ReadFrame() ([]byte, error) {
+func (p *opusProcess) readFrame() ([]byte, error) {
 	for {
-		p, err := e.ogg.next()
+		f, err := p.ogg.next()
 		if err != nil {
 			return nil, err
 		}
-		if !isOpusHeader(p) {
-			return p, nil
+		if !isOpusHeader(f) {
+			return f, nil
 		}
 	}
 }
 
-func (e *ffmpegEncoder) Close() error {
-	e.once.Do(func() {
-		e.stdin.Close()
-		e.cancel()
-		e.err = e.cmd.Wait()
+func (p *opusProcess) stop() {
+	p.once.Do(func() {
+		_ = p.stdin.Close()
+		p.cancel()
+		_ = p.cmd.Wait()
 	})
-	return nil
 }
 
 // Decode starts decoding the audio file at path to the pipeline's PCM,
