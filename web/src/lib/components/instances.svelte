@@ -174,7 +174,9 @@
             <dd>{platforms[i.platform].name}</dd>
             <dt class="text-muted-foreground">Nickname</dt>
             <dd>{i.nickname}</dd>
-            <dt class="text-muted-foreground">Voice server</dt>
+            <dt class="text-muted-foreground">
+              {platforms[i.platform].botAccounts ? `${platforms[i.platform].name} address` : "Voice server"}
+            </dt>
             <dd>{i.serverAddress}{i.hasServerPassword ? " (password set)" : ""}</dd>
             <dt class="text-muted-foreground">Channel</dt>
             <dd>

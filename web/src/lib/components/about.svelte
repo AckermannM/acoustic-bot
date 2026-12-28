@@ -12,7 +12,7 @@
     <Card.Header>
       <Card.Title>{about ? `${about.name} ${about.version}` : "acoustic-bot"}</Card.Title>
       <Card.Description>
-        A self-hosted music bot for TeamSpeak{about ? `, licensed ${about.licence}` : ""}.
+        A self-hosted music bot for TeamSpeak 3 and Fluxer{about ? `, licensed ${about.licence}` : ""}.
       </Card.Description>
     </Card.Header>
     <Card.Content>

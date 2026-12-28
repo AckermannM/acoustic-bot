@@ -105,7 +105,7 @@ Without SMTP, or without `ACOUSTIC_BOT_PUBLIC_URL`, the web UI hides its email f
 
 All state lives on the one data volume mounted at `/data`:
 
-- `acoustic-bot.db`, an SQLite database in WAL mode, plus its `-wal` and `-shm` files. Migrations run on every start, and acoustic-bot refuses to start on a database written by a newer release. To roll back, restore a backup ([above](#upgrading-and-rolling-back)).
+- `acoustic-bot.db`, an SQLite database in WAL mode, plus its `-wal` and `-shm` files. It holds secrets, such as the bot tokens of Fluxer Instances. Migrations run on every start, and acoustic-bot refuses to start on a database written by a newer release. To roll back, restore a backup ([above](#upgrading-and-rolling-back)).
 - `blobs/`, the Library's audio: opaque files named by the SHA-256 of their content, with no extension, titles or folders ([ADR-0002](adr/0002-third-party-terms-stance.md)). Titles and every other piece of metadata are in the database, so back up both together.
 - `staging/`, uploads in progress, and `downloads/`, links being saved to the Library. acoustic-bot empties both on start; they needn't be backed up.
 - `stream-cache/`, the audio of links played as Streams, kept a while outside the Library. It needn't be backed up.
@@ -130,9 +130,33 @@ The folder named by `--out` must not exist yet or be empty. The export can run w
 - `library/`, every Track as an ordinary audio file named `Artist - Title.ext` (or `Title.ext` without an artist) in the Library's folders. The extension comes from the file's content. Characters that some file systems refuse become `_`, and a name taken twice in a folder gets ` (2)`, ` (3)`...
 - `sounds/`, every Sound, named after it.
 - `manifest.json`, listing the folders, Tracks, Sounds, Stations and Playlists with their metadata, each Track and Sound with its file and SHA-256. Playlists list their Tracks by ID, in order. A Track or Sound whose audio is missing from `blobs/` is listed with `"missing": true` and no file, and the command names it.
-- `acoustic-bot.db`, a copy of the database, which any SQLite tool opens. It holds no secrets: no passwords or password hashes, no sign-in, invite, reset or pairing tokens, no Egress credentials, no SMTP password, and no Voice server or channel passwords or Instance identities. So it is no backup to restore: nobody could sign in to it. To back up the Host, back up the volume (above).
+- `acoustic-bot.db`, a copy of the database, which any SQLite tool opens. It holds no secrets: no passwords or password hashes, no sign-in, invite, reset or pairing tokens, no Egress credentials, no SMTP password, and no Voice server or channel passwords, and no Instance identities or bot tokens. So it is no backup to restore: nobody could sign in to it. To back up the Host, back up the volume (above).
 
 YouTube cookies are never exported. The export holds the Library's audio in the clear: keep it on an encrypted disk too.
+
+## Fluxer Instances
+
+An Instance can also connect to a community on a Fluxer installation. [fluxer.md](fluxer.md) explains how to set one up; this section is about the network. It needs nothing in the Compose file: the Host only makes outgoing connections.
+
+The Host must be able to reach:
+
+| What | Where | For |
+|---|---|---|
+| Fluxer's web address | the address you open Fluxer at, normally port 443 on TCP | Signing in, chat, and setting up voice. The Host asks the installation for the addresses of its API and gateway, so those must be reachable too if they are elsewhere. |
+| Fluxer's voice server | port 7882 on UDP, and 7881 on TCP | The sound itself, which goes past any reverse proxy or tunnel in front of Fluxer. |
+
+The voice ports are [Fluxer's defaults](https://docs.fluxer.com/operator/voice-servers/#ports-and-firewalls). An installation with more voice servers, or other settings, uses other ports and addresses; ask whoever runs it. The Host has to trust the installation's certificate. An installation without HTTPS works only if you type `http://` before its address.
+
+**Not tested yet:**
+
+- acoustic-bot on the same server as Fluxer. It should then use the same public address and ports as from anywhere else, so the server must be able to reach itself there, also from inside the container.
+- A network that blocks UDP, or voice through a TURN server.
+
+What tests against a real installation showed:
+
+- **A move interrupts the music** for about a second, since the bot has to join the new channel's voice room. It then goes on where it was. The Host's log has one warning, "couldn't send audio; holding it", for each.
+- **A small crackle** can be heard when the music is cut off or starts again.
+- **The bot can't always tell a kick from a failure.** Fluxer reports both the same way. The bot goes by the state of its voice connection, so someone who disconnects it while that connection is failing may see it come back. Disconnect the Instance in the web UI then.
 
 ## Moving from SinusBot
 

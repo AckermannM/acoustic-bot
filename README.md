@@ -1,10 +1,11 @@
 # acoustic-bot
 
-A self-hosted music bot for TeamSpeak, managed through a web UI. Licensed [AGPL-3.0-or-later](LICENSE).
+A self-hosted music bot for TeamSpeak 3 and [Fluxer](https://fluxer.com), managed through a web UI. Licensed [AGPL-3.0-or-later](LICENSE).
 
 acoustic-bot is self-hosted and non-commercial. Some of its features sit against third-party terms (YouTube, Spotify, Deezer). **Complying with those terms is the operator's responsibility.** See [ADR-0002](docs/adr/0002-third-party-terms-stance.md).
 
 - Deploying: [docs/deployment.md](docs/deployment.md)
+- Setting up an Instance on Fluxer: [docs/fluxer.md](docs/fluxer.md)
 - What changed: [CHANGELOG.md](CHANGELOG.md)
 - What v1 will do: [docs/prd/v1.md](docs/prd/v1.md)
 - Decisions: [docs/adr/](docs/adr/)

@@ -87,7 +87,7 @@ List the Sounds (`sounds:read`):
 curl -H "Authorization: Bearer $TOKEN" "$HOST/api/v1/sounds"
 ```
 
-Play a Sound (`sounds:play`). `instance` is the Instance's ID, or `null` for "where I am": the Instance in the TeamSpeak channel of one of your linked Voice identities. Instances the token may not use are skipped. The answer is the Instance it played on.
+Play a Sound (`sounds:play`). `instance` is the Instance's ID, or `null` for "where I am": the Instance in the voice channel one of your linked Voice identities is in, on TeamSpeak or Fluxer. Instances the token may not use are skipped. The answer is the Instance it played on.
 
 A Sound plays only where you are: on an Instance whose channel holds one of your linked Voice identities. That holds for a named Instance too, and for everyone, Owners included. Naming an Instance whose channel you aren't in is refused with `409` and the code `not-in-that-channel`; nothing plays and the cooldown doesn't start. Without a linked Voice identity, no Sound plays. Each Instance's `youAreHere` says whether you are in its channel.
 
