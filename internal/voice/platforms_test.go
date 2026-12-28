@@ -1,0 +1,43 @@
+package voice_test
+
+import (
+	"testing"
+
+	"github.com/AckermannM/acoustic-bot/internal/voice"
+)
+
+func TestAddressesCompareWithThePlatformsDefaultPort(t *testing.T) {
+	for _, c := range []struct {
+		platform voice.PlatformID
+		addr     string
+		want     string
+	}{
+		{voice.TeamSpeak3, " TS.Example.org ", "ts.example.org:9987"},
+		{voice.TeamSpeak3, "ts.example.org:9988", "ts.example.org:9988"},
+		{voice.TeamSpeak3, "[2001:DB8::1]", "[2001:db8::1]:9987"},
+		{voice.TeamSpeak3, "", ""},
+		{voice.Fluxer, "Fluxer.example.org", "fluxer.example.org"},
+		{voice.Fluxer, "https://Fluxer.example.org", "https://fluxer.example.org"},
+	} {
+		if got := c.platform.NormaliseAddress(c.addr); got != c.want {
+			t.Errorf("%s: %q = %q, want %q", c.platform, c.addr, got, c.want)
+		}
+	}
+}
+
+func TestOnlyThePlatformsOwnLinkMarkupIsTakenOff(t *testing.T) {
+	for _, c := range []struct {
+		platform voice.PlatformID
+		text     string
+		want     string
+	}{
+		{voice.TeamSpeak3, "[URL]https://x/song[/URL]", "https://x/song"},
+		{voice.TeamSpeak3, "[url=https://x/song]a song[/url]", "https://x/song"},
+		{voice.TeamSpeak3, "https://x/song", "https://x/song"},
+		{voice.Fluxer, "[URL]https://x/song[/URL]", "[URL]https://x/song[/URL]"},
+	} {
+		if got := c.platform.PlainLink(c.text); got != c.want {
+			t.Errorf("%s: %q = %q, want %q", c.platform, c.text, got, c.want)
+		}
+	}
+}

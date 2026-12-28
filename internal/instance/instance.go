@@ -142,8 +142,10 @@ type Adder struct {
 
 // Options configures a Manager.
 type Options struct {
-	Platform voice.Platform
-	Log      *slog.Logger
+	// Platforms are the adapters of the Voice platforms Instances can
+	// connect to; each Instance uses its own platform's.
+	Platforms voice.Platforms
+	Log       *slog.Logger
 	// Backoff is the pause before each new attempt; the zero value means
 	// DefaultBackoff.
 	Backoff Backoff
@@ -235,12 +237,11 @@ func (b Backoff) Delay(n int) time.Duration {
 // never answers shows up as a failure and is tried again.
 const AttemptTimeout = 30 * time.Second
 
-// AttemptSpacing is the least time between two attempts to connect to one
-// Voice server host, across all Instances. TeamSpeak bans an IP that
-// connects several times in quick succession (error 3331, flood ban), so
-// several Instances starting together, or a User clicking connect and
-// disconnect in a row, take turns instead.
-const AttemptSpacing = 5 * time.Second
+// voiceHost is the host of a Voice server, whichever port it is on.
+type voiceHost struct {
+	platform voice.PlatformID
+	host     string
+}
 
 // Manager runs the Host's Instances, by Instance ID.
 type Manager struct {
@@ -252,9 +253,9 @@ type Manager struct {
 	ended map[int64]Status
 	// closed is set by Shutdown; nothing connects after it.
 	closed bool
-	// nextAttempt is, per Voice server host, when the next attempt may
-	// start.
-	nextAttempt map[string]time.Time
+	// nextAttempt is, per Voice server host on a platform that spaces them
+	// out, when the next attempt may start.
+	nextAttempt map[voiceHost]time.Time
 	// volumes are the Instances' volumes in percent, running or not, and
 	// repeats and shuffles how they play Playlists.
 	volumes  map[int64]int
@@ -316,7 +317,7 @@ func NewManager(o Options) *Manager {
 	}
 	return &Manager{
 		o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{},
-		nextAttempt: map[string]time.Time{}, volumes: map[int64]int{},
+		nextAttempt: map[voiceHost]time.Time{}, volumes: map[int64]int{},
 		repeats: map[int64]store.RepeatMode{}, shuffles: map[int64]bool{}, behaviours: map[int64]Behaviour{},
 		watchers: map[*Watcher]bool{},
 	}
@@ -325,6 +326,7 @@ func NewManager(o Options) *Manager {
 // Config is what the Instance connects with.
 func Config(in store.Instance) voice.Config {
 	return voice.Config{
+		Platform:        in.Identity.Platform,
 		Identity:        in.Identity.Secret,
 		Address:         in.Settings.ServerAddress,
 		ServerPassword:  in.Settings.ServerPassword,
@@ -335,9 +337,30 @@ func Config(in store.Instance) voice.Config {
 	}
 }
 
-// NewIdentity generates a fresh identity for a new Instance.
-func (m *Manager) NewIdentity(ctx context.Context) (voice.Identity, error) {
-	return m.o.Platform.NewIdentity(ctx)
+// Supports reports whether Instances can connect to that Voice platform.
+func (m *Manager) Supports(platform voice.PlatformID) bool {
+	_, ok := m.o.Platforms[platform]
+	return ok
+}
+
+// NewIdentity generates a fresh identity for a new Instance on that Voice
+// platform. It returns voice.ErrNoNewIdentity where that can't be done.
+func (m *Manager) NewIdentity(ctx context.Context, platform voice.PlatformID) (voice.Identity, error) {
+	p, err := m.platform(platform)
+	if err != nil {
+		return voice.Identity{}, err
+	}
+	return p.NewIdentity(ctx)
+}
+
+// platform returns the adapter of that Voice platform. Without one, trying
+// again won't help, so the error is a voice.ErrRefused.
+func (m *Manager) platform(id voice.PlatformID) (voice.Platform, error) {
+	p, ok := m.o.Platforms[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: this Host can't connect to the Voice platform %q", voice.ErrRefused, id)
+	}
+	return p, nil
 }
 
 // Connect starts connecting the Instance with cfg and keeps it connected
@@ -1053,17 +1076,21 @@ func (m *Manager) running(id int64) *run {
 	return m.runs[id]
 }
 
-// awaitTurn waits until an attempt to connect to address may start, and
-// books that turn. It returns ctx's error if ctx ends first; then no turn
-// is booked.
-func (m *Manager) awaitTurn(ctx context.Context, address string) error {
-	key := hostOf(address)
+// awaitTurn waits until an attempt to connect to address on platform may
+// start, and books that turn. It returns ctx's error if ctx ends first; then
+// no turn is booked.
+func (m *Manager) awaitTurn(ctx context.Context, platform voice.PlatformID, address string) error {
+	spacing := platform.Properties().ConnectSpacing
+	if spacing == 0 {
+		return ctx.Err()
+	}
+	key := voiceHost{platform, hostOf(address)}
 	for {
 		m.mu.Lock()
 		now := time.Now()
 		wait := m.nextAttempt[key].Sub(now)
 		if wait <= 0 {
-			m.nextAttempt[key] = now.Add(AttemptSpacing)
+			m.nextAttempt[key] = now.Add(spacing)
 			m.mu.Unlock()
 			return nil
 		}
@@ -1508,11 +1535,12 @@ func (r *run) startPlayerLocked() error {
 		return fmt.Errorf("start the audio encoder: %w", err)
 	}
 	r.player = audio.NewPlayer(audio.PlayerOptions{
-		Encoder:    enc,
-		Volume:     r.gainLocked(),
-		Log:        r.m.log.With("instance", r.id),
-		OnEnd:      r.ended,
-		OnSoundEnd: r.soundEnded,
+		Encoder:      enc,
+		Volume:       r.gainLocked(),
+		MaxFrameSize: r.cfg.Platform.Properties().MaxOpusFrame,
+		Log:          r.m.log.With("instance", r.id),
+		OnEnd:        r.ended,
+		OnSoundEnd:   r.soundEnded,
 	})
 	if r.session != nil {
 		r.player.Attach(r.session)
@@ -1743,11 +1771,15 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 	r.mu.Lock()
 	cfg := r.cfg
 	r.mu.Unlock()
-	if err := r.m.awaitTurn(ctx, cfg.Address); err != nil {
+	platform, err := r.m.platform(cfg.Platform)
+	if err != nil {
+		return false, err
+	}
+	if err := r.m.awaitTurn(ctx, cfg.Platform, cfg.Address); err != nil {
 		return false, err
 	}
 	attemptCtx, cancel := context.WithTimeoutCause(ctx, AttemptTimeout, errAttemptTimedOut)
-	s, err := r.m.o.Platform.Connect(attemptCtx, cfg)
+	s, err := platform.Connect(attemptCtx, cfg)
 	cancel()
 	if err != nil {
 		if errors.Is(context.Cause(attemptCtx), errAttemptTimedOut) {

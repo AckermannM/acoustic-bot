@@ -29,8 +29,8 @@ func newBehavingManager(t *testing.T, src func() *audiotest.Source) (*instance.M
 	s := &sources{made: map[string]*audiotest.Source{}, new: src}
 	encoders := new(atomic.Int32)
 	m := instance.NewManager(instance.Options{
-		Platform: p,
-		Backoff:  backoff,
+		Platforms: voice.Platforms{voice.TeamSpeak3: p},
+		Backoff:   backoff,
 		NewEncoder: func() (audio.Encoder, error) {
 			encoders.Add(1)
 			return audiotest.NewEncoder(), nil
@@ -206,7 +206,7 @@ func TestFollowMeMovesTheInstanceToWhereverItsClientGoes(t *testing.T) {
 func TestFollowMeTriesAChannelItCantEnterOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &voicetest.Platform{Channels: channels, LockedChannels: map[string]string{"3": "secret"}}
-		m := instance.NewManager(instance.Options{Platform: p, Backoff: backoff})
+		m := instance.NewManager(instance.Options{Platforms: voice.Platforms{voice.TeamSpeak3: p}, Backoff: backoff})
 		t.Cleanup(func() { m.Shutdown(t.Context()) })
 		m.SetBehaviour(7, instance.Behaviour{TalkDuck: 50, Follow: bob.UID})
 		p.Join(bob)
@@ -318,9 +318,9 @@ func TestAKickedInstanceGivesUpAfter10Retries(t *testing.T) {
 		p := &voicetest.Platform{Channels: channels}
 		var gaveUp []error
 		m := instance.NewManager(instance.Options{
-			Platform: p,
-			Backoff:  backoff,
-			OnGiveUp: func(_ int64, err error) { gaveUp = append(gaveUp, err) },
+			Platforms: voice.Platforms{voice.TeamSpeak3: p},
+			Backoff:   backoff,
+			OnGiveUp:  func(_ int64, err error) { gaveUp = append(gaveUp, err) },
 		})
 		t.Cleanup(func() { m.Shutdown(t.Context()) })
 		m.SetBehaviour(7, instance.Behaviour{TalkDuck: 50, ReturnAfterKick: true})

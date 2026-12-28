@@ -12,6 +12,10 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
+// attemptSpacing is the least time between two attempts to connect to one
+// TeamSpeak server host.
+const attemptSpacing = 5 * time.Second
+
 var channels = []voice.Channel{
 	{ID: "1", Name: "[*spacer]---", Path: "[*spacer]---"},
 	{ID: "2", Name: "Music", Path: "Music"},
@@ -19,6 +23,7 @@ var channels = []voice.Channel{
 }
 
 var cfg = voice.Config{
+	Platform: voice.TeamSpeak3,
 	Identity: "secret-1",
 	Address:  "ts.example.org",
 	Nickname: "DJ Bot",
@@ -35,7 +40,7 @@ var errClones = errors.New("too many clones already connected (521)")
 func newManager(t *testing.T) (*instance.Manager, *voicetest.Platform) {
 	t.Helper()
 	p := &voicetest.Platform{Channels: channels}
-	m := instance.NewManager(instance.Options{Platform: p, Backoff: backoff})
+	m := instance.NewManager(instance.Options{Platforms: voice.Platforms{voice.TeamSpeak3: p}, Backoff: backoff})
 	t.Cleanup(func() { m.Shutdown(t.Context()) })
 	return m, p
 }
@@ -114,7 +119,7 @@ func TestConnectingRetriesTooManyClonesWithBackoff(t *testing.T) {
 		time.Sleep(time.Minute)
 		synctest.Wait()
 
-		// Backoff 2s, 4s, 8s, 10s, but never sooner than AttemptSpacing.
+		// Backoff 2s, 4s, 8s, 10s, but never sooner than attemptSpacing.
 		want := "[5s 5s 8s 10s]"
 		if got := fmt.Sprint(gaps(p)); got != want {
 			t.Errorf("gaps between attempts = %s, want %s", got, want)
@@ -170,9 +175,9 @@ func TestPermanentFailuresAreNeverRetried(t *testing.T) {
 				p := &voicetest.Platform{Channels: channels}
 				var gaveUp []int64
 				m := instance.NewManager(instance.Options{
-					Platform: p,
-					Backoff:  backoff,
-					OnGiveUp: func(id int64, err error) { gaveUp = append(gaveUp, id) },
+					Platforms: voice.Platforms{voice.TeamSpeak3: p},
+					Backoff:   backoff,
+					OnGiveUp:  func(id int64, err error) { gaveUp = append(gaveUp, id) },
 				})
 				defer m.Shutdown(t.Context())
 				if !c.dropped {
@@ -261,11 +266,11 @@ func TestAnInstanceThatIsNotConnectedCantMove(t *testing.T) {
 func TestShutdownDisconnectsEveryInstanceCleanly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &voicetest.Platform{Channels: channels}
-		m := instance.NewManager(instance.Options{Platform: p, Backoff: backoff})
+		m := instance.NewManager(instance.Options{Platforms: voice.Platforms{voice.TeamSpeak3: p}, Backoff: backoff})
 		for id := range int64(3) {
 			m.Connect(id, cfg)
 		}
-		time.Sleep(3 * instance.AttemptSpacing)
+		time.Sleep(3 * attemptSpacing)
 		synctest.Wait()
 		// A fourth waits out its backoff.
 		p.Refuse = func(voice.Config) error { return errClones }
@@ -359,10 +364,10 @@ func TestAttemptsToOneVoiceServerAreSpacedOut(t *testing.T) {
 			t.Fatalf("attempts at once = %d, want 2: one per Voice server", n)
 		}
 
-		time.Sleep(instance.AttemptSpacing)
+		time.Sleep(attemptSpacing)
 		synctest.Wait()
 		if n := len(p.Attempts()); n != 3 {
-			t.Fatalf("attempts after %s = %d, want 3", instance.AttemptSpacing, n)
+			t.Fatalf("attempts after %s = %d, want 3", attemptSpacing, n)
 		}
 
 		// Spamming disconnect and connect doesn't hurry it either.
@@ -381,8 +386,8 @@ func TestAttemptsToOneVoiceServerAreSpacedOut(t *testing.T) {
 			if a.Config.Address == other.Address {
 				continue
 			}
-			if !last.IsZero() && a.At.Sub(last) < instance.AttemptSpacing {
-				t.Errorf("attempts %s apart, want at least %s", a.At.Sub(last), instance.AttemptSpacing)
+			if !last.IsZero() && a.At.Sub(last) < attemptSpacing {
+				t.Errorf("attempts %s apart, want at least %s", a.At.Sub(last), attemptSpacing)
 			}
 			last = a.At
 		}

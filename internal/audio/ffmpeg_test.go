@@ -64,6 +64,9 @@ func pacing() pacingRun {
 	return pacingRun{seconds: 6, bound: audio.FrameDuration / 2, late: 3}
 }
 
+// maxFrameSize is the largest Opus frame TeamSpeak takes, in bytes.
+const maxFrameSize = 484
+
 func TestFFmpegPlaysAFileInSmallFramesOnTime(t *testing.T) {
 	needFFmpeg(t)
 	run := pacing()
@@ -74,7 +77,7 @@ func TestFFmpegPlaysAFileInSmallFramesOnTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := audio.NewPlayer(audio.PlayerOptions{Encoder: enc, Volume: 1})
+	p := audio.NewPlayer(audio.PlayerOptions{Encoder: enc, Volume: 1, MaxFrameSize: maxFrameSize})
 	defer p.Close()
 	sink := &audiotest.Sink{}
 	p.Attach(sink)
@@ -98,8 +101,8 @@ func TestFFmpegPlaysAFileInSmallFramesOnTime(t *testing.T) {
 		t.Errorf("frames sent = %d, want %d of audio plus a short flush", len(fs), want)
 	}
 	for i, f := range fs {
-		if len(f.Data) > audio.MaxFrameSize {
-			t.Fatalf("frame %d is %d bytes, more than %d", i, len(f.Data), audio.MaxFrameSize)
+		if len(f.Data) > maxFrameSize {
+			t.Fatalf("frame %d is %d bytes, more than %d", i, len(f.Data), maxFrameSize)
 		}
 	}
 	st := p.Stats()

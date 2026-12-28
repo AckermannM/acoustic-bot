@@ -16,7 +16,9 @@ import (
 )
 
 // Platform is a fake voice.Platform. Its Voice server has the channels in
-// Channels; the first is the default channel.
+// Channels; the first is the default channel. It stands in for whichever
+// Voice platform it is registered as in voice.Platforms: a Host with several
+// has one Platform, a Voice server of its own, for each.
 type Platform struct {
 	// Channels are the server's channels. Set it before the first Connect.
 	Channels []voice.Channel
@@ -29,6 +31,9 @@ type Platform struct {
 	// LockedChannels are the passwords of the channels that have one, by
 	// channel ID. Set it before the first Connect.
 	LockedChannels map[string]string
+	// NoNewIdentity makes NewIdentity fail with voice.ErrNoNewIdentity, as
+	// on a platform whose identities can't be generated.
+	NoNewIdentity bool
 
 	mu       sync.Mutex
 	ids      int
@@ -89,8 +94,11 @@ type Attempt struct {
 	Err    error
 }
 
-// NewIdentity returns a new identity, numbered.
+// NewIdentity returns a new identity, numbered, unless NoNewIdentity is set.
 func (p *Platform) NewIdentity(context.Context) (voice.Identity, error) {
+	if p.NoNewIdentity {
+		return voice.Identity{}, voice.ErrNoNewIdentity
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.ids++

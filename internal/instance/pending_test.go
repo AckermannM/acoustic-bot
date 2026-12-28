@@ -13,6 +13,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/progress"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -65,7 +66,7 @@ func newPendingManager(t *testing.T) (*instance.Manager, *saves, *voicetest.Plat
 	s := &saves{ready: make(chan error)}
 	p := &voicetest.Platform{Channels: channels}
 	m := instance.NewManager(instance.Options{
-		Platform:     p,
+		Platforms:    voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:      backoff,
 		NewEncoder:   audiotest.NewEncoderFunc(),
 		Decode:       func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(50, 100), nil },

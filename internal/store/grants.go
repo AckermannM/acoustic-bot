@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // ErrGrantExists is returned when the same Grant is saved twice.
@@ -20,7 +21,7 @@ var ErrNoVoiceServer = errors.New("store: a server-group Grant names its Voice s
 // Grants returns every Grant, oldest first.
 func (s *Store) Grants(ctx context.Context) ([]access.Grant, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, role_id, user_id, voice_server, server_group, guests, instance_id
+		SELECT id, role_id, user_id, voice_platform, voice_server, server_group, guests, instance_id
 		FROM grants ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -30,16 +31,16 @@ func (s *Store) Grants(ctx context.Context) ([]access.Grant, error) {
 	for rows.Next() {
 		var g access.Grant
 		var user, group, instance sql.NullInt64
-		var server sql.NullString
+		var platform, server sql.NullString
 		var guests bool
-		if err := rows.Scan(&g.ID, &g.Role, &user, &server, &group, &guests, &instance); err != nil {
+		if err := rows.Scan(&g.ID, &g.Role, &user, &platform, &server, &group, &guests, &instance); err != nil {
 			return nil, err
 		}
 		switch {
 		case user.Valid:
 			g.Subject = access.Subject{Kind: access.SubjectUser, User: user.Int64}
 		case group.Valid:
-			g.Subject = access.Subject{Kind: access.SubjectServerGroup, VoiceServer: server.String, ServerGroup: group.Int64}
+			g.Subject = access.Subject{Kind: access.SubjectServerGroup, Platform: voice.PlatformID(platform.String), VoiceServer: server.String, ServerGroup: group.Int64}
 		case guests:
 			g.Subject = access.Subject{Kind: access.SubjectGuests}
 		}
@@ -49,12 +50,13 @@ func (s *Store) Grants(ctx context.Context) ([]access.Grant, error) {
 	return out, rows.Err()
 }
 
-// CreateGrant saves g, whose ID is ignored. A server-group Grant's Voice
+// CreateGrant saves g, whose ID is ignored. A server-group Grant is always
+// for TeamSpeak 3, the only Voice platform with server groups, and its Voice
 // server is saved normalised. It returns ErrNotFound if the Role, User or
 // Instance doesn't exist, and ErrGrantExists if the same Grant does.
 func (s *Store) CreateGrant(ctx context.Context, g access.Grant, now time.Time) (access.Grant, error) {
 	var user, group, instance sql.NullInt64
-	var server sql.NullString
+	var platform, server sql.NullString
 	guests := false
 	switch g.Subject.Kind {
 	case access.SubjectUser:
@@ -62,10 +64,12 @@ func (s *Store) CreateGrant(ctx context.Context, g access.Grant, now time.Time) 
 		user = sql.NullInt64{Int64: g.Subject.User, Valid: true}
 	case access.SubjectServerGroup:
 		g.Subject.User = 0
-		g.Subject.VoiceServer = access.NormaliseVoiceServer(g.Subject.VoiceServer)
+		g.Subject.Platform = voice.TeamSpeak3
+		g.Subject.VoiceServer = g.Subject.Platform.NormaliseAddress(g.Subject.VoiceServer)
 		if g.Subject.VoiceServer == "" {
 			return access.Grant{}, ErrNoVoiceServer
 		}
+		platform = sql.NullString{String: string(g.Subject.Platform), Valid: true}
 		server = sql.NullString{String: g.Subject.VoiceServer, Valid: true}
 		group = sql.NullInt64{Int64: g.Subject.ServerGroup, Valid: true}
 	case access.SubjectGuests:
@@ -78,9 +82,9 @@ func (s *Store) CreateGrant(ctx context.Context, g access.Grant, now time.Time) 
 		instance = sql.NullInt64{Int64: g.Instance, Valid: true}
 	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO grants (role_id, user_id, voice_server, server_group, guests, instance_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		g.Role, user, server, group, guests, instance, now.Unix())
+		INSERT INTO grants (role_id, user_id, voice_platform, voice_server, server_group, guests, instance_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.Role, user, platform, server, group, guests, instance, now.Unix())
 	switch {
 	case isUnique(err):
 		return access.Grant{}, ErrGrantExists

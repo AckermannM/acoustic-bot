@@ -257,7 +257,7 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 		}
 	}
 	in := call.Instance
-	return policy.On(who, access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress}), nil
+	return policy.On(who, access.Instance{ID: in.ID, Platform: in.Identity.Platform, VoiceServer: in.Settings.ServerAddress}), nil
 }
 
 // off returns the first of the Feature switches ids that is off, or nil

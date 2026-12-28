@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/AckermannM/acoustic-bot/internal/access"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 const (
@@ -17,7 +18,7 @@ const (
 	bob   = 11
 )
 
-var lobby = access.Instance{ID: 100, VoiceServer: "ts.example.org"}
+var lobby = access.Instance{ID: 100, Platform: voice.TeamSpeak3, VoiceServer: "ts.example.org"}
 
 func policy(grants ...access.Grant) access.Policy {
 	return access.Policy{
@@ -36,7 +37,7 @@ func toUser(role, user, instance int64) access.Grant {
 }
 
 func toGroup(role int64, server string, group, instance int64) access.Grant {
-	return access.Grant{Role: role, Subject: access.Subject{Kind: access.SubjectServerGroup, VoiceServer: server, ServerGroup: group}, Instance: instance}
+	return access.Grant{Role: role, Subject: access.Subject{Kind: access.SubjectServerGroup, Platform: voice.TeamSpeak3, VoiceServer: server, ServerGroup: group}, Instance: instance}
 }
 
 func toGuests(role, instance int64) access.Grant {
@@ -101,7 +102,7 @@ func TestAServerGroupGrantAppliesOnlyOnItsVoiceServer(t *testing.T) {
 	// "TS.example.org:9987" and "ts.example.org" name the same Voice server.
 	assertExactly(t, p.On(inGroup, lobby),
 		access.LibraryView, access.LibraryAdd, access.PlaybackControl, access.PlaySound)
-	assertExactly(t, p.On(inGroup, access.Instance{ID: 101, VoiceServer: "other.example.org"}))
+	assertExactly(t, p.On(inGroup, access.Instance{ID: 101, Platform: voice.TeamSpeak3, VoiceServer: "other.example.org"}))
 	assertExactly(t, p.On(access.Principal{User: alice, ServerGroups: []int64{8}}, lobby))
 	// Server groups are only known on an Instance's Voice server.
 	assertExactly(t, p.Host(inGroup))
@@ -111,7 +112,21 @@ func TestAnInstanceScopedServerGroupGrantAppliesOnlyOnThatInstance(t *testing.T)
 	p := policy(toGroup(curator, "ts.example.org", 7, lobby.ID))
 	inGroup := access.Principal{ServerGroups: []int64{7}}
 	assertExactly(t, p.On(inGroup, lobby), access.PlaybackControl, access.PlaySound)
-	assertExactly(t, p.On(inGroup, access.Instance{ID: 101, VoiceServer: "ts.example.org"}))
+	assertExactly(t, p.On(inGroup, access.Instance{ID: 101, Platform: voice.TeamSpeak3, VoiceServer: "ts.example.org"}))
+}
+
+func TestAServerGroupGrantNeverAppliesOnAnotherVoicePlatform(t *testing.T) {
+	p := policy(
+		toGuests(guest, 0),
+		toGroup(curator, "voice.example.org", 7, 0),
+		toGroup(curator, "voice.example.org", 7, 101),
+	)
+	inGroup := access.Principal{ServerGroups: []int64{7}}
+	// The address and even the group's ID may be the same.
+	fluxer := access.Instance{ID: 101, Platform: voice.Fluxer, VoiceServer: "voice.example.org:9987"}
+	assertExactly(t, p.On(inGroup, fluxer), access.PlaySound)
+	fluxer.VoiceServer = "voice.example.org"
+	assertExactly(t, p.On(inGroup, fluxer), access.PlaySound)
 }
 
 func TestSomeoneWhoIsNeitherAUserNorInAGrantedServerGroupIsAGuest(t *testing.T) {
@@ -123,7 +138,7 @@ func TestSomeoneWhoIsNeitherAUserNorInAGrantedServerGroupIsAGuest(t *testing.T) 
 	stranger := access.Principal{ServerGroups: []int64{8}}
 	assertExactly(t, p.On(stranger, lobby), access.PlaySound)
 	// Elsewhere only the Host-wide Guest Grant applies.
-	other := access.Instance{ID: 101, VoiceServer: "ts.example.org"}
+	other := access.Instance{ID: 101, Platform: voice.TeamSpeak3, VoiceServer: "ts.example.org"}
 	assertExactly(t, p.On(stranger, other), access.PlaySound)
 
 	// A recognised User isn't a Guest, nor is someone a server-group Grant

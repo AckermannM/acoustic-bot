@@ -13,6 +13,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -50,7 +51,7 @@ func newLinkManager(t *testing.T) (*instance.Manager, *links) {
 	l := &links{}
 	o := &opened{}
 	m := instance.NewManager(instance.Options{
-		Platform:   &voicetest.Platform{Channels: channels},
+		Platforms:  voice.Platforms{voice.TeamSpeak3: &voicetest.Platform{Channels: channels}},
 		Backoff:    backoff,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     o.decode,
