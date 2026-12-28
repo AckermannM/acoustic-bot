@@ -18,7 +18,7 @@
   } from "$lib/api";
 
   import { stateDot, type Instances } from "$lib/instances.svelte";
-  import { stateLabel } from "$lib/connection";
+  import { canJoin, channelLabel, stateLabel } from "$lib/connection";
   import { platforms } from "$lib/instance-settings";
 
   let { instances, permissions }: { instances: Instances; permissions: string[] } = $props();
@@ -149,6 +149,11 @@
             Each attempt waits up to 30 seconds for the Voice server to answer.
           </p>
         {/if}
+        {#if i.status.channel?.silenced}
+          <p class="text-sm text-destructive" role="status">
+            Nobody hears it: {i.status.channel.silenced}.
+          </p>
+        {/if}
         {#if editing === i.id}
           <InstanceForm
             instance={i}
@@ -196,7 +201,7 @@
                 bind:value={moving.target}
               >
                 {#each moving.channels as ch (ch.id)}
-                  <option value={ch.id}>{ch.path}</option>
+                  <option value={ch.id} disabled={!canJoin(ch)}>{channelLabel(ch)}</option>
                 {/each}
               </select>
             </label>

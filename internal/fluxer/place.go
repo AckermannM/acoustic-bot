@@ -1,6 +1,7 @@
 package fluxer
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/invaliduser231/fluxer-go"
 	fluxervoice "github.com/invaliduser231/fluxer-go/voice"
+	lksdk "github.com/livekit/server-sdk-go/v2"
 )
 
 const (
@@ -23,12 +25,22 @@ const (
 	// leaveRetry is the pause before telling a gateway that was just
 	// reconnecting once more that the bot leaves.
 	leaveRetry = 100 * time.Millisecond
+	// settleTime is how long the gateway and the room get to say why the bot
+	// is out of voice: in the spike their reports came in either order,
+	// within a few milliseconds or not at all.
+	settleTime = 900 * time.Millisecond
+	// calmTime is how long a room must have been without trouble to count as
+	// healthy.
+	calmTime = 5 * time.Second
 )
 
 var (
 	errTooSlow = errors.New("the Voice server didn't let the bot into the voice channel in time")
 	// errLeaving cancels a join or move when the Session ends.
 	errLeaving = errors.New("the Session is ending")
+	// errSuperseded fails joining a room that the gateway has replaced with
+	// another meanwhile.
+	errSuperseded = errors.New("the bot account was moved again meanwhile")
 )
 
 // place is where the bot account is in voice. fluxer-go's voice module joins
@@ -42,9 +54,14 @@ type place struct {
 	manager   *fluxervoice.Manager
 	// module is the voice module's own router, with only the events it may
 	// see.
-	module *fluxer.Router
-	// moved is called when the bot is in another channel, lost when it is
-	// out of voice without having left. Neither may block.
+	module   *fluxer.Router
+	joinRoom JoinRoom
+	// barred says why the bot can't join the channel with that ID, "" if it
+	// can.
+	barred func(channelID string) string
+	// moved is called when the bot is in another channel, or a moderator
+	// muted it or no longer does; lost when it is out of voice without
+	// having left. Neither may block.
 	moved func()
 	lost  func(error)
 
@@ -56,6 +73,18 @@ type place struct {
 	// channelID is the channel the bot is in, and connID its connection to
 	// voice, "" while it has none.
 	channelID, connID string
+	// barredThere is whether the bot couldn't have joined that channel by
+	// itself, as when a moderator dragged it there.
+	barredThere bool
+	// silenced says why nobody hears the bot, as far as the gateway says so
+	// about its connection.
+	silenced string
+	// token is that of the gateway's latest grant, and room the room joined
+	// last.
+	token string
+	room  *joinedRoom
+	// offline is set while the gateway connection is down.
+	offline bool
 	// change is the join or move under way, or nil.
 	change *change
 	// passing is set from a move of the bot's own until the gateway has
@@ -78,11 +107,28 @@ type change struct {
 	arrived chan struct{}
 }
 
-func newPlace(community string, gateway *fluxer.Session, join JoinRoom, events *fluxer.Router, moved func(), lost func(error)) *place {
+// joinedRoom is a Room the bot joined. place.mu guards its fields.
+type joinedRoom struct {
+	Room
+	token string
+	// trouble is when it last had to reconnect, and ended why it is over, ""
+	// while it isn't.
+	trouble time.Time
+	ended   string
+}
+
+func newPlace(community string, gateway *fluxer.Session, join JoinRoom, barred func(string) string, events *fluxer.Router, moved func(), lost func(error)) *place {
 	p := &place{community: community, gateway: gateway, module: fluxer.NewRouter(),
-		moved: moved, lost: lost, left: make(chan struct{})}
+		joinRoom: join, barred: barred, moved: moved, lost: lost, left: make(chan struct{})}
 	p.manager = fluxervoice.NewManager(gateway, p.module)
-	p.manager.Connect = connector(join)
+	p.manager.Connect = p.connectRoom
+	gateway.Observe = func(step string) {
+		if step == "disconnect" {
+			p.setOffline(true)
+		}
+	}
+	fluxer.On(events, func(*fluxer.Resumed) { p.setOffline(false) })
+	fluxer.On(events, func(*fluxer.Ready) { p.onReady() })
 	fluxer.On(events, p.onGrant)
 	fluxer.On(events, p.onRefusal)
 	fluxer.On(events, func(e *fluxer.VoiceStateUpdate) { p.onState(e.VoiceState) })
@@ -105,7 +151,7 @@ func (p *place) onGrant(e *fluxer.VoiceServerUpdate) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.connID = e.ConnectionID
+	p.connID, p.token = e.ConnectionID, e.Token
 	if p.change != nil {
 		p.change.granted = true
 	}
@@ -123,14 +169,20 @@ func (p *place) onRefusal(e *fluxer.GatewayError) {
 
 // onState sees where the gateway has the bot's own connection.
 func (p *place) onState(s fluxer.VoiceState) {
+	barred := p.barred(s.ChannelID)
 	p.mu.Lock()
 	if p.connID == "" || s.ConnectionID != p.connID {
 		p.mu.Unlock()
 		return
 	}
 	if s.ChannelID != "" {
+		silenced := silencedBy(s)
 		moved := p.channelID != s.ChannelID
-		p.channelID = s.ChannelID
+		if moved {
+			p.barredThere = barred != ""
+		}
+		changed := moved || p.silenced != silenced
+		p.channelID, p.silenced = s.ChannelID, silenced
 		// Before the gateway has allowed a move, this is still about where
 		// the bot is moving from, such as another channel it was dragged to.
 		if p.change == nil || p.change.granted {
@@ -143,7 +195,7 @@ func (p *place) onState(s fluxer.VoiceState) {
 			}
 		}
 		p.mu.Unlock()
-		if moved {
+		if changed {
 			p.moved()
 		}
 		return
@@ -153,14 +205,150 @@ func (p *place) onState(s fluxer.VoiceState) {
 		p.mu.Unlock()
 		return
 	}
-	p.channelID, p.connID = "", ""
+	p.connID = ""
 	leaving := p.leaving
 	if leaving {
 		close(p.left)
 	}
 	p.mu.Unlock()
 	if !leaving {
+		time.AfterFunc(settleTime, p.judge)
+	}
+}
+
+// silencedBy says why nobody hears the bot in that voice state, or "".
+func silencedBy(s fluxer.VoiceState) string {
+	if s.Mute || s.Deaf {
+		return "a moderator muted the bot account"
+	}
+	return ""
+}
+
+// judge decides why the gateway reported the bot out of voice, once that has
+// settled. The gateway says the same after a moderator's disconnect and after
+// a lost connection, but in the former case the room was healthy until then
+// (ADR 0006).
+func (p *place) judge() {
+	p.mu.Lock()
+	room, channelID, barredBefore, offline := p.room, p.channelID, p.barredThere, p.offline
+	var trouble time.Time
+	ended := ""
+	if room != nil {
+		trouble, ended = room.trouble, room.ended
+	}
+	p.mu.Unlock()
+	barred := p.barred(channelID)
+	switch {
+	case barred != "" && !barredBefore:
+		p.lost(fmt.Errorf("the bot account had to leave the voice channel: %s", barred))
+	case room == nil || offline:
 		p.lost(errLeftVoice)
+	case ended == reasonRemoved, ended == "" && room.Connected() && time.Since(trouble) > calmTime:
+		p.lost(errKicked)
+	default:
+		p.lost(errLeftVoice)
+	}
+}
+
+// onReady sees a new gateway session begin. A voice connection belongs to the
+// session it was made in, so Fluxer ends one from before.
+func (p *place) onReady() {
+	p.mu.Lock()
+	p.offline = false
+	orphaned := p.connID != "" && !p.leaving
+	p.mu.Unlock()
+	if orphaned {
+		p.lost(errNewGatewaySession)
+	}
+}
+
+func (p *place) setOffline(offline bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.offline = offline
+}
+
+// inAttempt marks the context of a join or move of the bot's own.
+type inAttempt struct{}
+
+// connectRoom joins a room for fluxer-go's voice module: for a join or move
+// of the bot's own, or because someone else moved the bot or the channel's
+// region changed. The module keeps a failure of the latter kind to itself.
+func (p *place) connectRoom(ctx context.Context, endpoint, token string, _ *lksdk.RoomCallback, _ bool) (fluxervoice.Room, error) {
+	ctx, stop := context.WithTimeoutCause(ctx, joinTimeout, errTooSlow)
+	defer stop()
+	room, err := p.enterRoom(ctx, endpoint, token)
+	if err == nil {
+		return moduleRoom{room}, nil
+	}
+	if ctx.Value(inAttempt{}) == nil {
+		p.mu.Lock()
+		// Without a connection to voice, judge decides.
+		matters := !p.leaving && p.connID != "" && p.token == token
+		p.mu.Unlock()
+		if matters {
+			p.lost(fmt.Errorf("couldn't follow to the voice channel's new room: %w", err))
+		}
+	}
+	return nil, err
+}
+
+// enterRoom joins the room at endpoint and makes it the bot's.
+func (p *place) enterRoom(ctx context.Context, endpoint, token string) (*joinedRoom, error) {
+	if endpoint == "" {
+		return nil, errors.New("the Voice server gave no address for the voice channel")
+	}
+	r := &joinedRoom{token: token}
+	room, err := p.joinRoom(ctx, endpoint, token, RoomEvents{
+		Lost: func(reason string) { p.roomEnded(r, reason) },
+		Reconnecting: func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			r.trouble = time.Now()
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	r.Room = room
+	current := !p.leaving && p.token == token
+	if current {
+		p.room = r
+	}
+	ended := r.ended != ""
+	p.mu.Unlock()
+	if !current {
+		room.Disconnect()
+		return nil, errSuperseded
+	}
+	if ended {
+		time.AfterFunc(settleTime, func() { p.checkEnded(r) })
+	}
+	return r, nil
+}
+
+// roomEnded sees a room end that the bot didn't leave.
+func (p *place) roomEnded(r *joinedRoom, reason string) {
+	p.mu.Lock()
+	r.ended = cmp.Or(reason, "no reason given")
+	current := p.room == r
+	p.mu.Unlock()
+	if current {
+		time.AfterFunc(settleTime, func() { p.checkEnded(r) })
+	}
+}
+
+// checkEnded ends the Session because r ended, unless that turned out to be
+// part of something else: a move, a new region, or the bot being out of voice
+// altogether, which is judge's to explain.
+func (p *place) checkEnded(r *joinedRoom) {
+	p.mu.Lock()
+	matters := !p.leaving && p.room == r && p.token == r.token && p.connID != ""
+	reason := r.ended
+	p.mu.Unlock()
+	if matters {
+		p.lost(fmt.Errorf("lost the voice connection: %s", reason))
 	}
 }
 
@@ -171,14 +359,20 @@ func (p *place) channel() string {
 	return p.channelID
 }
 
+// silence says why nobody hears the bot, as far as the gateway says so about
+// its connection, or "".
+func (p *place) silence() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.silenced
+}
+
 // join joins the voice channel with that ID, from outside voice.
 func (p *place) join(ctx context.Context, channelID string) error {
 	p.op.Lock()
 	defer p.op.Unlock()
 	_, err := p.attempt(ctx, func(ctx context.Context) (err error) {
-		p.conn, err = p.manager.Join(ctx, p.community, channelID, fluxervoice.Options{
-			OnDisconnect: func(reason string) { p.lost(fmt.Errorf("lost the voice connection: %s", reason)) },
-		})
+		p.conn, err = p.manager.Join(ctx, p.community, channelID, fluxervoice.Options{})
 		return err
 	})
 	return err
@@ -192,12 +386,16 @@ func (p *place) move(ctx context.Context, channelID string) error {
 	if p.conn == nil {
 		return errNotConnected
 	}
-	if p.channel() == channelID {
+	p.mu.Lock()
+	out, there := p.connID == "", p.channelID == channelID
+	p.passing = !out && !there
+	p.mu.Unlock()
+	if out {
+		return errNotConnected
+	}
+	if there {
 		return nil
 	}
-	p.mu.Lock()
-	p.passing = true
-	p.mu.Unlock()
 	granted, err := p.attempt(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		return p.conn.Move(ctx, channelID)
 	})
@@ -219,7 +417,7 @@ func (p *place) move(ctx context.Context, channelID string) error {
 // when it is refused or takes too long, and reports whether the gateway
 // allowed it.
 func (p *place) attempt(ctx context.Context, f func(context.Context) error) (granted bool, err error) {
-	ctx, cancel := context.WithCancelCause(ctx)
+	ctx, cancel := context.WithCancelCause(context.WithValue(ctx, inAttempt{}, true))
 	defer cancel(nil)
 	ctx, stop := context.WithTimeoutCause(ctx, joinTimeout, errTooSlow)
 	defer stop()

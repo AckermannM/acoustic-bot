@@ -1247,6 +1247,8 @@ type run struct {
 	followTried string
 	// here is the channel the Session was last seen in, "" until it is.
 	here string
+	// shown is that channel as last announced to the Watchers.
+	shown voice.Channel
 	// present are the UIDs of the clients last seen in that channel,
 	// sorted. Watchers hear when they change: that changes who may play
 	// a Sound there.
