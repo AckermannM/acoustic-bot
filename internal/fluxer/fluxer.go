@@ -15,7 +15,9 @@
 //     publishes the music there
 //   - session.go starts and ends all of it
 //   - audio.go hands the music to the room the bot is in
-//   - chat.go and presence.go are the rest of voice.Session
+//   - chat.go reads and answers what people write, markup.go keeps the
+//     answers plain
+//   - presence.go is the rest of voice.Session
 //   - errors.go says which failures are worth another attempt
 package fluxer
 

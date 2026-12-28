@@ -161,6 +161,11 @@ type Message struct {
 	// Private is set for a message sent to the Session alone, unset for
 	// one sent to its channel.
 	Private bool
+	// ChannelID is the chat the message was sent in, for Reply, on a
+	// platform where the Session's channel may be another one by then or
+	// private messages have a channel too, such as Fluxer. It is "" on
+	// others, and for a private message the Session begins itself.
+	ChannelID string
 }
 
 // Speaker is who sent a Message.
