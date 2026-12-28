@@ -687,8 +687,13 @@ func (a *api) moveInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 		internalError(w, r, "list channels", err)
 		return
 	}
-	if !slices.ContainsFunc(chs, func(ch voice.Channel) bool { return ch.ID == req.ChannelID }) {
+	i := slices.IndexFunc(chs, func(ch voice.Channel) bool { return ch.ID == req.ChannelID })
+	if i < 0 {
 		writeError(w, http.StatusBadRequest, "The Voice server has no such channel.")
+		return
+	}
+	if reason := chs[i].Unavailable; reason != "" {
+		writeError(w, http.StatusConflict, fmt.Sprintf("The Instance can't join this channel: %s.", reason))
 		return
 	}
 	err = a.o.Instances.Move(r.Context(), in.ID, req.ChannelID, req.ChannelPassword)

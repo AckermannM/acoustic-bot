@@ -21,6 +21,7 @@
     type Track,
     type AloneMode,
   } from "$lib/api";
+  import { canJoin, channelLabel } from "$lib/connection";
   import { channelsOf, onlyCommunity, platforms, settingsFor } from "$lib/instance-settings";
 
   let {
@@ -315,7 +316,7 @@
             <option value={channelId}>ID {channelId}</option>
           {/if}
           {#each accountChannels as ch (ch.id)}
-            <option value={ch.id}>{ch.path}</option>
+            <option value={ch.id} disabled={!canJoin(ch)}>{channelLabel(ch)}</option>
           {/each}
         </select>
         {#if !editing && accountChannels.length === 0}
@@ -369,7 +370,11 @@
         >
           <option value="">Pick from the Voice server…</option>
           {#each channels as ch (ch.id)}
-            <option value={ch.id} selected={channelBy === "id" && ch.id === channelId}>{ch.path}</option>
+            <option
+              value={ch.id}
+              disabled={!canJoin(ch)}
+              selected={channelBy === "id" && ch.id === channelId}>{channelLabel(ch)}</option
+            >
           {/each}
         </select>
       {/if}

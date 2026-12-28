@@ -1,6 +1,7 @@
 package fluxer
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,8 +61,8 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 	s.events.OnError = func(event string, err error) {
 		log.Error("couldn't handle an event from Fluxer", "event", event, "err", err)
 	}
-	s.community.listen(s.events)
-	s.place = newPlace(cfg.Community, s.gateway, join, s.events, s.changed, s.lost)
+	s.community.listen(s.events, s.changed, s.lost)
+	s.place = newPlace(cfg.Community, s.gateway, join, s.community.barred, s.events, s.changed, s.lost)
 	s.gateway.Logger = log.With("lib", "fluxer-go")
 	s.gateway.IgnoredEvents = []string{"TYPING_START", "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE"}
 	s.gateway.Handler = func(event string, data json.RawMessage) {
@@ -90,8 +91,8 @@ func (s *session) start(ctx context.Context, channelID string) error {
 	case <-ctx.Done():
 		return context.Cause(ctx)
 	}
-	if _, ok := s.community.voiceChannel(channelID); !ok {
-		return errNoSuchChannel
+	if err := s.joinable(channelID); err != nil {
+		return err
 	}
 	err := s.place.join(ctx, channelID)
 	if errors.Is(err, errLeaving) || err == nil && s.ended() {
@@ -156,19 +157,35 @@ func (s *session) Disconnect(context.Context) error {
 
 func (s *session) Channel() voice.Channel {
 	id := s.place.channel()
-	if ch, ok := s.community.voiceChannel(id); ok {
-		return ch
+	ch, ok := s.community.voiceChannel(id)
+	if !ok {
+		ch = voice.Channel{ID: id}
 	}
-	return voice.Channel{ID: id}
+	ch.Silenced = cmp.Or(s.place.silence(), ch.Silenced)
+	return ch
 }
 
 func (s *session) Channels() []voice.Channel { return s.community.voiceChannels() }
 
+// joinable returns why the bot can't join the channel, as far as the community
+// tells. Asking Fluxer would leave some answers out, such as that a channel
+// doesn't exist, and peer-to-peer channels let bots in while they are empty.
+func (s *session) joinable(channelID string) error {
+	ch, ok := s.community.voiceChannel(channelID)
+	switch {
+	case !ok:
+		return errNoSuchChannel
+	case ch.Unavailable != "":
+		return refusedFor(ch.Unavailable)
+	}
+	return nil
+}
+
 // Move moves the bot to another voice channel. Fluxer's channels have no
 // passwords.
 func (s *session) Move(ctx context.Context, channelID, _ string) error {
-	if _, ok := s.community.voiceChannel(channelID); !ok {
-		return errNoSuchChannel
+	if err := s.joinable(channelID); err != nil {
+		return err
 	}
 	if err := s.place.move(ctx, channelID); err != nil {
 		return err

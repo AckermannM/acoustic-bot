@@ -319,6 +319,15 @@ func (s *Session) moveTo(channelID, password string, own bool) error {
 	return fmt.Errorf("voicetest: no channel %q", channelID)
 }
 
+// Silence makes nobody hear the Session in its channel, for that reason, or
+// everybody again for "".
+func (s *Session) Silence(reason string) {
+	s.mu.Lock()
+	s.channel.Silenced = reason
+	s.mu.Unlock()
+	s.changed()
+}
+
 // Moves returns the IDs of the channels the Session tried to move itself
 // to, whether it got in or not.
 func (s *Session) Moves() []string {

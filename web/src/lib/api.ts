@@ -106,7 +106,16 @@ export const signIn = (username: string, password: string) =>
 export const signOut = () => call<void>("DELETE", "/session");
 
 /** A channel on a Voice server. */
-export type Channel = { id: string; parentId?: string; name: string; path: string };
+export type Channel = {
+  id: string;
+  parentId?: string;
+  name: string;
+  path: string;
+  /** Why the Instance can't join it, if so. */
+  unavailable?: string;
+  /** Why nobody would hear the Instance there, if so. */
+  silenced?: string;
+};
 
 /** The Voice platform an Instance is on, fixed when it is created. */
 export type Platform = "teamspeak3" | "fluxer";

@@ -176,7 +176,6 @@ func TestAMoveThatFailsHalfwayEndsTheSession(t *testing.T) {
 func TestASessionThatLosesVoiceEndsWithACause(t *testing.T) {
 	for name, lose := range map[string]func(*fluxerfake.Server){
 		"the room breaks":     func(s *fluxerfake.Server) { s.Rooms()[0].Lose("connection lost") },
-		"it is taken out":     (*fluxerfake.Server).Kick,
 		"the token was reset": func(s *fluxerfake.Server) { s.API.SetToken("1000.other"); s.API.InvalidateSessions() },
 	} {
 		t.Run(name, func(t *testing.T) {

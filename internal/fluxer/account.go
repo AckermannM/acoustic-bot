@@ -47,7 +47,11 @@ func (p Platform) CheckAccount(ctx context.Context, address, token string) (voic
 		if err != nil {
 			return voice.Account{}, fmt.Errorf("list the channels of a community: %w", err)
 		}
-		account.Communities = append(account.Communities, voice.Community{ID: g.ID, Name: g.Name, Channels: voiceChannels(channels)})
+		a, err := accessIn(ctx, client, g.ID, user.ID)
+		if err != nil {
+			return voice.Account{}, fmt.Errorf("look up the bot account's permissions in a community: %w", err)
+		}
+		account.Communities = append(account.Communities, voice.Community{ID: g.ID, Name: g.Name, Channels: voiceChannels(g.ID, a, channels)})
 	}
 	if len(guilds) == 0 {
 		app, err := client.Application(ctx)
@@ -57,6 +61,26 @@ func (p Platform) CheckAccount(ctx context.Context, address, token string) (voic
 		account.InviteLink = fluxer.BotInviteURL(in.API, app.ID, invitePermissions, "")
 	}
 	return account, nil
+}
+
+// accessIn asks for what decides what the bot account with that user ID may do
+// in a community.
+func accessIn(ctx context.Context, client *fluxer.Client, communityID, self string) (*access, error) {
+	g, err := client.Guild(ctx, communityID)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := client.Roles(ctx, communityID)
+	if err != nil {
+		return nil, err
+	}
+	me, err := client.CurrentMember(ctx, communityID)
+	if err != nil {
+		return nil, err
+	}
+	a := &access{owner: g.OwnerID, roles: map[string]fluxer.Role{}, self: self, mine: append([]string{}, me.Roles...)}
+	a.setRoles(roles)
+	return a, nil
 }
 
 // guildPage is how many communities Fluxer lists at once.
