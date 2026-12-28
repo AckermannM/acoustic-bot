@@ -205,7 +205,7 @@
   }
 </script>
 
-<form class="grid gap-4 sm:grid-cols-2" onsubmit={submit}>
+<form class="grid items-start gap-4 sm:grid-cols-2" onsubmit={submit}>
   {#if !editing}
     <div class="grid gap-2 sm:col-span-2">
       <Label for="{key}-platform">Voice platform</Label>
@@ -322,6 +322,16 @@
         {#if !editing && accountChannels.length === 0}
           <p class="text-xs text-muted-foreground">The community has no voice channel the bot account can see.</p>
         {/if}
+      </div>
+    {/if}
+    {#if editing}
+      <div class="grid gap-2">
+        <Label for="{key}-token">Bot token</Label>
+        <Input id="{key}-token" type="password" autocomplete="off" placeholder="unchanged" bind:value={token} />
+        <p class="text-xs text-muted-foreground">
+          After resetting it on {traits.name}, enter the new one here. It must be of the same bot account, and is never
+          shown again.
+        </p>
       </div>
     {/if}
   {:else}
@@ -519,8 +529,8 @@
   {/if}
   {#if editing && instance?.status.state !== "disconnected"}
     <p class="text-sm text-muted-foreground sm:col-span-2">
-      A connected Instance uses new server, channel and nickname settings the next time it
-      connects; how it behaves in its channel changes at once.
+      A connected Instance uses {traits.botAccounts ? "a new token, channel or nickname" : "new server, channel and nickname settings"}
+      the next time it connects; how it behaves in its channel changes at once.
     </p>
   {/if}
   <div class="flex gap-2 sm:col-span-2">

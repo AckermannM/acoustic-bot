@@ -127,7 +127,8 @@ type instanceEdit struct {
 	// if left out. It can't be changed afterwards.
 	Platform *voice.PlatformID `json:"platform"`
 	// Token and CommunityID are the bot account and the community of a new
-	// Instance, on a Voice platform that has them.
+	// Instance, on a Voice platform that has them. An existing one takes only
+	// a new token of the same account.
 	Token       *string `json:"token"`
 	CommunityID *string `json:"communityId"`
 
@@ -551,7 +552,14 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !a.sourcesExist(w, r, set) {
 		return
 	}
-	err := a.o.Store.UpdateInstance(r.Context(), in.ID, set)
+	var token string
+	if e.Token != nil {
+		if token, ok = a.replacementToken(w, r, in, *e.Token); !ok {
+			return
+		}
+		in.Identity.Secret = token
+	}
+	err := a.o.Store.UpdateInstance(r.Context(), in.ID, set, token)
 	if errors.Is(err, store.ErrNotFound) {
 		// The Instance, or a source, went away meanwhile.
 		writeError(w, http.StatusNotFound, "No such Instance, or no such Track or Playlist for its sources.")
