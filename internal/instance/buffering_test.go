@@ -12,6 +12,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/progress"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -75,7 +76,7 @@ func newBufferingManager(t *testing.T, f *fetcher, st *store.Store) (*instance.M
 	t.Helper()
 	p := &voicetest.Platform{Channels: channels}
 	o := instance.Options{
-		Platform:   p,
+		Platforms:  voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:    backoff,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(50, 100), nil },

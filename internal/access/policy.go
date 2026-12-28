@@ -1,9 +1,9 @@
 package access
 
 import (
-	"net"
 	"slices"
-	"strings"
+
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // Role is a named set of Permissions handed out through Grants. A shipped
@@ -31,7 +31,9 @@ type Subject struct {
 	Kind SubjectKind
 	// User is set for SubjectUser.
 	User int64
-	// VoiceServer and ServerGroup are set for SubjectServerGroup.
+	// Platform, VoiceServer and ServerGroup are set for SubjectServerGroup:
+	// the Voice server is one on that Voice platform.
+	Platform    voice.PlatformID
 	VoiceServer string
 	ServerGroup int64
 }
@@ -54,6 +56,8 @@ type Policy struct {
 // Instance is the Instance Permissions are asked about.
 type Instance struct {
 	ID int64
+	// Platform is its Voice platform.
+	Platform voice.PlatformID
 	// VoiceServer is the address of the Voice server it connects to.
 	VoiceServer string
 }
@@ -126,30 +130,16 @@ func (sub Subject) covers(who Principal, in Instance) bool {
 	case SubjectUser:
 		return who.User != 0 && sub.User == who.User
 	case SubjectServerGroup:
-		return sub.VoiceServer != "" && SameVoiceServer(sub.VoiceServer, in.VoiceServer) &&
+		return sub.VoiceServer != "" && sub.Platform == in.Platform &&
+			SameVoiceServer(in.Platform, sub.VoiceServer, in.VoiceServer) &&
 			slices.Contains(who.ServerGroups, sub.ServerGroup)
 	}
 	return false
 }
 
-// SameVoiceServer reports whether two addresses name the same Voice
-// server: host names compare without case, and a missing port is
-// TeamSpeak's default, 9987.
-func SameVoiceServer(a, b string) bool {
-	return NormaliseVoiceServer(a) == NormaliseVoiceServer(b)
-}
-
-// NormaliseVoiceServer returns addr as host:port in lower case, with
-// TeamSpeak's default port 9987 when addr has none. It returns "" for an
-// empty addr.
-func NormaliseVoiceServer(addr string) string {
-	addr = strings.ToLower(strings.TrimSpace(addr))
-	if addr == "" {
-		return ""
-	}
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		host, port = strings.Trim(addr, "[]"), "9987"
-	}
-	return net.JoinHostPort(host, port)
+// SameVoiceServer reports whether two addresses name the same Voice server
+// on platform: host names compare without case, and a missing port is the
+// platform's default.
+func SameVoiceServer(platform voice.PlatformID, a, b string) bool {
+	return platform.NormaliseAddress(a) == platform.NormaliseAddress(b)
 }

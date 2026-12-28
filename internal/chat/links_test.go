@@ -116,7 +116,7 @@ func newLinkBot(t *testing.T, perms ...access.Permission) (*bot, *player, *linke
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.db.LinkVoiceIdentity(ctx, bob.ID, bobTS.UID, now); err != nil {
+	if _, err := b.db.LinkVoiceIdentity(ctx, bob.ID, voice.TeamSpeak3.IdentityKey("", bobTS.UID), now); err != nil {
 		t.Fatal(err)
 	}
 	role, err := b.db.CreateRole(ctx, "Bob's", perms, now)

@@ -14,6 +14,10 @@ _Avoid_: Server (reserved for the **Voice server**), bot
 One bot identity connected to one **Voice server**, with its own nickname, channel, **Queue** and playback state.
 _Avoid_: Bot, client, connection
 
+**Bot account**:
+An account for bots on a **Voice platform**, made there and entered with its secret bot token, that an **Instance** on Fluxer signs in with instead of a generated identity; no two **Instances** share one.
+_Avoid_: Bot (alone), application (Fluxer's name for what holds the account), user account
+
 **Voice server**:
 The one place on a **Voice platform** an **Instance** connects to, with its own channels and members: a TeamSpeak server or a Fluxer community. A Fluxer installation can hold several communities, each a Voice server of its own.
 _Avoid_: Server (alone), TS, guild, Fluxer voice server (Fluxer's own name for a media backend)

@@ -31,7 +31,11 @@ type PlayerOptions struct {
 	Encoder Encoder
 	// Volume is the gain to start with, 0 to 1.
 	Volume float64
-	Log    *slog.Logger
+	// MaxFrameSize is the largest Opus frame the Voice server takes, in
+	// bytes: the Player drops a larger one instead of sending it. 0 means
+	// any size.
+	MaxFrameSize int
+	Log          *slog.Logger
 	// OnEnd, if set, is called with a source's tag when the source ends
 	// on its own, not through Play, Stop or Close. It runs on a goroutine
 	// of its own.
@@ -50,7 +54,7 @@ type Stats struct {
 	Late int
 	// MaxLate is the latest a frame was sent after it was due.
 	MaxLate time.Duration
-	// Dropped counts frames larger than MaxFrameSize, never sent.
+	// Dropped counts frames larger than PlayerOptions.MaxFrameSize, never sent.
 	Dropped int
 	// Stalls counts the times no frame was ready a frame after it was
 	// due while a source played.
@@ -66,6 +70,7 @@ type Stats struct {
 type Player struct {
 	enc        Encoder
 	log        *slog.Logger
+	maxFrame   int
 	onEnd      func(tag any)
 	onSoundEnd func(tag any)
 	credits    chan struct{}
@@ -111,6 +116,7 @@ func NewPlayer(o PlayerOptions) *Player {
 	p := &Player{
 		enc:        o.Encoder,
 		log:        log,
+		maxFrame:   o.MaxFrameSize,
 		onEnd:      o.OnEnd,
 		onSoundEnd: o.OnSoundEnd,
 		credits:    make(chan struct{}, inFlight),
@@ -308,6 +314,9 @@ func (p *Player) SetVolume(v float64) {
 	defer p.mu.Unlock()
 	p.volume = clampVolume(v)
 }
+
+// SetBitrate sets the Opus bitrate, in bit/s, of the audio mixed from now on.
+func (p *Player) SetBitrate(bitrate int) { p.enc.SetBitrate(bitrate) }
 
 // Attach makes s the Sink, in place of any other.
 func (p *Player) Attach(s Sink) {
@@ -557,7 +566,7 @@ func (p *Player) read() {
 			}
 			return
 		}
-		if len(f) > MaxFrameSize {
+		if p.maxFrame > 0 && len(f) > p.maxFrame {
 			p.mu.Lock()
 			p.stats.Dropped++
 			p.mu.Unlock()

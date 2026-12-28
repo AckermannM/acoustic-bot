@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // InstanceSettings are the settings of an Instance a User edits.
@@ -38,7 +40,7 @@ type InstanceSettings struct {
 	SoundDuckVolume int
 	// AloneMode is what the Instance does while alone in its channel.
 	AloneMode AloneMode
-	// FollowUID is the Voice identity of the client whose channel the
+	// FollowUID is the UID, on the Instance's Voice server, of the client whose channel the
 	// Instance moves to whenever they move; "" follows nobody.
 	FollowUID string
 	// RememberChannel makes the channel the Instance is moved to its
@@ -64,11 +66,19 @@ type Source struct {
 // IsZero reports whether s is nothing.
 func (s Source) IsZero() bool { return s == Source{} }
 
-// InstanceIdentity is an Instance's identity on its Voice platform.
+// InstanceIdentity is an Instance's identity on its Voice platform. It is
+// given when the Instance is created and isn't one of its settings.
 type InstanceIdentity struct {
-	// Secret is the exported identity, private key included.
+	// Platform is the Voice platform, fixed for good.
+	Platform voice.PlatformID
+	// Community is the ID of the community it belongs to, on a Voice
+	// platform that has them.
+	Community string
+	// Secret is the exported identity, private key included, or a bot
+	// account's token.
 	Secret string
-	// Public is what the Voice server shows of it, such as a TeamSpeak UID.
+	// Public is what the Voice server shows of it, such as a TeamSpeak UID
+	// or a bot account's user ID.
 	Public string
 }
 
@@ -87,23 +97,26 @@ type Instance struct {
 	CreatedAt time.Time
 }
 
-const instanceColumns = `id, name, nickname, server_address, server_password, channel,
+const instanceColumns = `id, voice_platform, community, name, nickname, server_address, server_password, channel,
 	channel_id, channel_password, command_prefix, identity_secret, identity_public, connected, volume, created_at,
 	now_playing_chat, now_playing_description, repeat, shuffle,
 	ifnull(idle_track_id, 0), ifnull(idle_playlist_id, 0), ifnull(startup_track_id, 0), ifnull(startup_playlist_id, 0),
 	talk_duck_volume, sound_duck_volume, alone_mode, follow_uid, remember_channel, return_after_kick`
 
-// CreateInstance adds an Instance with its identity. It starts out
-// disconnected.
+// CreateInstance adds an Instance with its identity, on TeamSpeak 3 if that
+// names no Voice platform. It starts out disconnected.
 func (s *Store) CreateInstance(ctx context.Context, set InstanceSettings, id InstanceIdentity, now time.Time) (Instance, error) {
+	if id.Platform == "" {
+		id.Platform = voice.TeamSpeak3
+	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO instances (name, nickname, server_address, server_password, channel,
+		INSERT INTO instances (voice_platform, community, name, nickname, server_address, server_password, channel,
 			channel_id, channel_password, command_prefix, identity_secret, identity_public, created_at,
 			now_playing_chat, now_playing_description,
 			idle_track_id, idle_playlist_id, startup_track_id, startup_playlist_id,
 			talk_duck_volume, sound_duck_volume, alone_mode, follow_uid, remember_channel, return_after_kick)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id.Platform, id.Community, set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel,
 		set.ChannelID, set.ChannelPassword, set.CommandPrefix, id.Secret, id.Public, now.Unix(),
 		set.NowPlayingInChat, set.NowPlayingInDescription,
 		nullID(set.IdleSource.Track), nullID(set.IdleSource.Playlist),
@@ -149,23 +162,25 @@ func (s *Store) Instance(ctx context.Context, id int64) (Instance, error) {
 	return in, err
 }
 
-// UpdateInstance replaces the Instance's settings. Its identity stays. An
-// idle or startup source that doesn't exist is ErrNotFound.
-func (s *Store) UpdateInstance(ctx context.Context, id int64, set InstanceSettings) error {
+// UpdateInstance replaces the Instance's settings. Its identity stays, but
+// newSecret, if not nil, replaces the identity's, such as a bot account's new
+// token. An idle or startup source that doesn't exist is ErrNotFound.
+func (s *Store) UpdateInstance(ctx context.Context, id int64, set InstanceSettings, newSecret *string) error {
 	return fkErr(one(s.db.ExecContext(ctx, `
 		UPDATE instances SET name = ?, nickname = ?, server_address = ?, server_password = ?,
 			channel = ?, channel_id = ?, channel_password = ?, command_prefix = ?,
 			now_playing_chat = ?, now_playing_description = ?,
 			idle_track_id = ?, idle_playlist_id = ?, startup_track_id = ?, startup_playlist_id = ?,
 			talk_duck_volume = ?, sound_duck_volume = ?, alone_mode = ?, follow_uid = ?,
-			remember_channel = ?, return_after_kick = ?
+			remember_channel = ?, return_after_kick = ?,
+			identity_secret = ifnull(?, identity_secret)
 		WHERE id = ?`,
 		set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel, set.ChannelID,
 		set.ChannelPassword, set.CommandPrefix, set.NowPlayingInChat, set.NowPlayingInDescription,
 		nullID(set.IdleSource.Track), nullID(set.IdleSource.Playlist),
 		nullID(set.StartupSource.Track), nullID(set.StartupSource.Playlist),
 		set.TalkDuckVolume, set.SoundDuckVolume, aloneMode(set.AloneMode), set.FollowUID,
-		set.RememberChannel, set.ReturnAfterKick, id)))
+		set.RememberChannel, set.ReturnAfterKick, newSecret, id)))
 }
 
 // SetInstanceChannel makes the channel with that ID, and its password, the
@@ -266,7 +281,7 @@ func one(res sql.Result, err error) error {
 func scanInstance(row interface{ Scan(...any) error }) (Instance, error) {
 	var in Instance
 	var created int64
-	err := row.Scan(&in.ID, &in.Settings.Name, &in.Settings.Nickname, &in.Settings.ServerAddress,
+	err := row.Scan(&in.ID, &in.Identity.Platform, &in.Identity.Community, &in.Settings.Name, &in.Settings.Nickname, &in.Settings.ServerAddress,
 		&in.Settings.ServerPassword, &in.Settings.Channel, &in.Settings.ChannelID, &in.Settings.ChannelPassword,
 		&in.Settings.CommandPrefix, &in.Identity.Secret, &in.Identity.Public, &in.Connected, &in.Volume, &created,
 		&in.Settings.NowPlayingInChat, &in.Settings.NowPlayingInDescription, &in.Repeat, &in.Shuffle,

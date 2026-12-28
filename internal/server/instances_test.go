@@ -22,6 +22,8 @@ import (
 )
 
 type instanceBody struct {
+	Platform           string `json:"platform"`
+	CommunityID        string `json:"communityId"`
 	ID                 int64  `json:"id"`
 	Name               string `json:"name"`
 	Nickname           string `json:"nickname"`
@@ -52,11 +54,13 @@ type instanceBody struct {
 
 // host is a signed-in Owner on a Host whose Voice server is a fake.
 type host struct {
-	t        *testing.T
-	db       *store.Store
-	platform *voicetest.Platform
-	h        http.Handler
-	owner    *client
+	t  *testing.T
+	db *store.Store
+	// platform is its fake TeamSpeak 3, and platforms all it has.
+	platform  *voicetest.Platform
+	platforms voice.Platforms
+	h         http.Handler
+	owner     *client
 	// blobs is the blob store's directory.
 	blobs string
 	o     server.Options
@@ -92,16 +96,24 @@ func newHostDecoding(t *testing.T, decode decodeFunc) *host {
 	return h
 }
 
-// startHost runs a Host on db with o, its Instances on p decoding Tracks
-// with decode, or as a long tone for nil.
+// startHost runs a Host on db with o, its Instances on p, as TeamSpeak 3,
+// decoding Tracks with decode, or as a long tone for nil.
 func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Options, decode decodeFunc) *host {
+	t.Helper()
+	h := startHostOn(t, db, voice.Platforms{voice.TeamSpeak3: p}, o, decode)
+	h.platform = p
+	return h
+}
+
+// startHostOn is startHost with these Voice platforms.
+func startHostOn(t *testing.T, db *store.Store, ps voice.Platforms, o server.Options, decode decodeFunc) *host {
 	t.Helper()
 	dec := decode
 	if dec == nil {
 		dec = func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(5000, 1000), nil }
 	}
 	m := instance.NewManager(instance.Options{
-		Platform:   p,
+		Platforms:  ps,
 		Store:      db,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     dec,
@@ -120,15 +132,22 @@ func startHost(t *testing.T, db *store.Store, p *voicetest.Platform, o server.Op
 		o.Now = clock.Now
 	}
 	h := server.New(o)
-	return &host{t: t, db: db, platform: p, h: h, owner: newClient(t, h), blobs: o.Blobs.Dir(), o: o, m: m, decode: decode, clock: clock}
+	return &host{t: t, db: db, platforms: ps, h: h, owner: newClient(t, h), blobs: o.Blobs.Dir(), o: o, m: m, decode: decode, clock: clock}
 }
 
 // restarted stops the Host's Instances and returns the same Host started
 // afresh, its Owner signed in again.
 func (h *host) restarted() *host {
 	h.t.Helper()
+	return h.restartedWith(h.platforms)
+}
+
+// restartedWith is restarted on these Voice platforms.
+func (h *host) restartedWith(ps voice.Platforms) *host {
+	h.t.Helper()
 	h.m.Shutdown(h.t.Context())
-	h2 := startHost(h.t, h.db, h.platform, h.o, h.decode)
+	h2 := startHostOn(h.t, h.db, ps, h.o, h.decode)
+	h2.platform = h.platform
 	h2.owner.cookie = h.owner.cookie
 	h2.clock = h.clock
 	return h2
@@ -295,6 +314,7 @@ func TestConnectMoveAndDisconnectFromTheAPI(t *testing.T) {
 		t.Errorf("after connect = %+v", got)
 	}
 	want := voice.Config{
+		Platform: voice.TeamSpeak3,
 		Identity: "secret-1", Address: "ts.example.org", ServerPassword: "server-secret",
 		Nickname: "Lounge Bot", Channel: "Music", ChannelPassword: "channel-secret",
 	}

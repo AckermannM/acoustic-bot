@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -16,7 +17,9 @@ import (
 )
 
 // Platform is a fake voice.Platform. Its Voice server has the channels in
-// Channels; the first is the default channel.
+// Channels; the first is the default channel. It stands in for whichever
+// Voice platform it is registered as in voice.Platforms: a Host with several
+// has one Platform, a Voice server of its own, for each.
 type Platform struct {
 	// Channels are the server's channels. Set it before the first Connect.
 	Channels []voice.Channel
@@ -29,6 +32,16 @@ type Platform struct {
 	// LockedChannels are the passwords of the channels that have one, by
 	// channel ID. Set it before the first Connect.
 	LockedChannels map[string]string
+	// NoNewIdentity makes NewIdentity fail with voice.ErrNoNewIdentity, as
+	// on a platform whose identities can't be generated.
+	NoNewIdentity bool
+	// Accounts are the bot accounts of a platform that has them, by token,
+	// all at the address in their Account.Address. Set it before the first
+	// CheckAccount.
+	Accounts map[string]voice.Account
+	// ChatDelay is how long saying something in the channel takes, as while a
+	// platform's rate limit is waited out. Set it before the first Connect.
+	ChatDelay time.Duration
 
 	mu       sync.Mutex
 	ids      int
@@ -36,6 +49,20 @@ type Platform struct {
 	sessions []*Session
 	// clients are the other clients on the server, by ID.
 	clients []voice.Client
+	// bitrates are the channels' bitrates set with SetBitrate, by channel ID.
+	bitrates map[string]int
+}
+
+// SetBitrate changes the bitrate of the channel with that ID, as someone who
+// edits it on the Voice server.
+func (p *Platform) SetBitrate(channelID string, bitrate int) {
+	p.mu.Lock()
+	if p.bitrates == nil {
+		p.bitrates = map[string]int{}
+	}
+	p.bitrates[channelID] = bitrate
+	p.mu.Unlock()
+	p.changed()
 }
 
 // Join puts c on the server, in its channel, as someone connecting.
@@ -89,12 +116,29 @@ type Attempt struct {
 	Err    error
 }
 
-// NewIdentity returns a new identity, numbered.
+// NewIdentity returns a new identity, numbered, unless NoNewIdentity is set.
 func (p *Platform) NewIdentity(context.Context) (voice.Identity, error) {
+	if p.NoNewIdentity {
+		return voice.Identity{}, voice.ErrNoNewIdentity
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.ids++
 	return voice.Identity{Secret: fmt.Sprintf("secret-%d", p.ids), Public: fmt.Sprintf("uid-%d", p.ids)}, nil
+}
+
+// CheckAccount returns the account in Accounts with that token, or what a
+// platform says about a wrong address or token.
+func (p *Platform) CheckAccount(_ context.Context, address, token string) (voice.Account, error) {
+	account, ok := p.Accounts[token]
+	at := func(a voice.Account) bool { return a.Address == voice.Fluxer.NormaliseAddress(address) }
+	switch {
+	case ok && at(account):
+		return account, nil
+	case slices.ContainsFunc(slices.Collect(maps.Values(p.Accounts)), at):
+		return voice.Account{}, voice.ErrBadToken
+	}
+	return voice.Account{}, voice.ErrNoInstallation
 }
 
 // Connect connects unless Refuse says no.
@@ -112,7 +156,8 @@ func (p *Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{p: p, cfg: cfg, done: make(chan struct{}), messages: make(chan voice.Message, 16), changes: make(chan struct{}, 1)}
+	s := &Session{p: p, cfg: cfg, done: make(chan struct{}), messages: make(chan voice.Message, 16), changes: make(chan struct{}, 1),
+		nickname: cfg.Nickname}
 	if len(p.Channels) > 0 {
 		s.channel = p.Channels[0]
 	}
@@ -169,6 +214,10 @@ type Session struct {
 	replies     []Reply
 	said        []string
 	description string
+	// descriptions counts how often the description was set.
+	descriptions int
+	nickname     string
+	misnamed     string
 }
 
 // Reply is an answer a Session sent.
@@ -199,7 +248,14 @@ func (s *Session) Reply(_ context.Context, m voice.Message, text string) error {
 	return nil
 }
 
-func (s *Session) SendChannelMessage(_ context.Context, text string) error {
+func (s *Session) SendChannelMessage(ctx context.Context, text string) error {
+	if s.p.ChatDelay > 0 {
+		select {
+		case <-time.After(s.p.ChatDelay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended {
@@ -223,6 +279,7 @@ func (s *Session) SetDescription(_ context.Context, text string) error {
 		return errors.New("voicetest: not connected")
 	}
 	s.description = text
+	s.descriptions++
 	return nil
 }
 
@@ -231,6 +288,42 @@ func (s *Session) Description() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.description
+}
+
+// Descriptions returns how often the description was set or cleared.
+func (s *Session) Descriptions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.descriptions
+}
+
+// SetNickname gives the Session another nickname.
+func (s *Session) SetNickname(nickname string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nickname = nickname
+}
+
+// Nickname returns the nickname the Session was given last.
+func (s *Session) Nickname() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nickname
+}
+
+// Misname makes the Session go by another name than its nickname, for that
+// reason, or no longer for "".
+func (s *Session) Misname(reason string) {
+	s.mu.Lock()
+	s.misnamed = reason
+	s.mu.Unlock()
+	s.changed()
+}
+
+func (s *Session) NicknameProblem() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.misnamed
 }
 
 // Replies returns the answers the Session has sent.
@@ -245,8 +338,14 @@ func (s *Session) Config() voice.Config { return s.cfg }
 
 func (s *Session) Channel() voice.Channel {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.channel
+	ch := s.channel
+	s.mu.Unlock()
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	if bitrate, ok := s.p.bitrates[ch.ID]; ok {
+		ch.Bitrate = bitrate
+	}
+	return ch
 }
 
 func (s *Session) Channels() []voice.Channel {
@@ -290,6 +389,15 @@ func (s *Session) moveTo(channelID, password string, own bool) error {
 		}
 	}
 	return fmt.Errorf("voicetest: no channel %q", channelID)
+}
+
+// Silence makes nobody hear the Session in its channel, for that reason, or
+// everybody again for "".
+func (s *Session) Silence(reason string) {
+	s.mu.Lock()
+	s.channel.Silenced = reason
+	s.mu.Unlock()
+	s.changed()
 }
 
 // Moves returns the IDs of the channels the Session tried to move itself

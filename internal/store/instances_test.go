@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 var lounge = store.InstanceSettings{
@@ -23,6 +24,47 @@ var lounge = store.InstanceSettings{
 	FollowUID:               "uid-bob",
 	RememberChannel:         true,
 	ReturnAfterKick:         true,
+}
+
+func TestAnInstanceKeepsItsVoicePlatform(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	for given, want := range map[voice.PlatformID]voice.PlatformID{"": voice.TeamSpeak3, voice.Fluxer: voice.Fluxer} {
+		created, err := s.CreateInstance(ctx, lounge, store.InstanceIdentity{Platform: given, Secret: "x"}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateInstance(ctx, created.ID, lounge, nil); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Instance(ctx, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created.Identity.Platform != want || got.Identity.Platform != want {
+			t.Errorf("created on %q: %q, then %q; want %q", given, created.Identity.Platform, got.Identity.Platform, want)
+		}
+	}
+}
+
+func TestAFluxerInstanceKeepsItsCommunityAndToken(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	id := store.InstanceIdentity{Platform: voice.Fluxer, Community: "15868", Secret: "bot-token", Public: "9001"}
+	created, err := s.CreateInstance(ctx, lounge, id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateInstance(ctx, created.ID, lounge, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Instance(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Identity != id || got.Identity != id {
+		t.Errorf("identity = %+v, then %+v; want %+v", created.Identity, got.Identity, id)
+	}
 }
 
 func TestAMovedInstanceRemembersItsChannelByID(t *testing.T) {
@@ -106,7 +148,7 @@ func TestUpdatingAnInstanceKeepsItsIdentity(t *testing.T) {
 	changed := lounge
 	changed.Nickname, changed.ChannelPassword = "Renamed", ""
 	changed.Channel, changed.ChannelID = "", "42"
-	if err := s.UpdateInstance(ctx, in.ID, changed); err != nil {
+	if err := s.UpdateInstance(ctx, in.ID, changed, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Instance(ctx, in.ID)
@@ -116,7 +158,13 @@ func TestUpdatingAnInstanceKeepsItsIdentity(t *testing.T) {
 	if got.Settings != changed || got.Identity.Secret != "identity-secret" {
 		t.Errorf("Instance = %+v, want %+v with the same identity", got, changed)
 	}
-	if err := s.UpdateInstance(ctx, in.ID+1, changed); !errors.Is(err, store.ErrNotFound) {
+	if err := s.UpdateInstance(ctx, in.ID, changed, new("new-secret")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Instance(ctx, in.ID); err != nil || got.Identity.Secret != "new-secret" || got.Identity.Public != "uid-1" || got.Settings != changed {
+		t.Errorf("Instance with a new secret = %+v, %v; want only that changed", got, err)
+	}
+	if err := s.UpdateInstance(ctx, in.ID+1, changed, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("updating a missing Instance: err = %v, want ErrNotFound", err)
 	}
 }

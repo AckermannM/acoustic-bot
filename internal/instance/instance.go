@@ -42,6 +42,9 @@ type Status struct {
 	// Error is why the last attempt failed or the connection ended, if it
 	// did on its own.
 	Error string `json:"error,omitempty"`
+	// NicknameProblem is why the Instance goes by another name than its
+	// nickname while connected, "" if nothing is known to be wrong.
+	NicknameProblem string `json:"nicknameProblem,omitempty"`
 	// Playing is the Track the Instance plays, paused while it
 	// reconnects.
 	Playing *Track `json:"playing"`
@@ -142,17 +145,20 @@ type Adder struct {
 
 // Options configures a Manager.
 type Options struct {
-	Platform voice.Platform
-	Log      *slog.Logger
+	// Platforms are the adapters of the Voice platforms Instances can
+	// connect to; each Instance uses its own platform's.
+	Platforms voice.Platforms
+	Log       *slog.Logger
 	// Backoff is the pause before each new attempt; the zero value means
 	// DefaultBackoff.
 	Backoff Backoff
 	// OnGiveUp, if set, is called when an Instance stops trying after a
 	// failure that trying again won't fix, such as a ban.
 	OnGiveUp func(id int64, err error)
-	// NewEncoder starts an Instance's Opus encoder, which runs from its
-	// first Track until it disconnects; nil means FFmpeg.
-	NewEncoder func() (audio.Encoder, error)
+	// NewEncoder starts an Instance's Opus encoder at a bitrate in bit/s; it
+	// runs from the Instance's first Track until it disconnects. nil means
+	// FFmpeg.
+	NewEncoder func(bitrate int) (audio.Encoder, error)
 	// Decode starts decoding an audio file to PCM from the position from
 	// on; nil means FFmpeg.
 	Decode func(path string, from time.Duration) (io.ReadCloser, error)
@@ -235,12 +241,11 @@ func (b Backoff) Delay(n int) time.Duration {
 // never answers shows up as a failure and is tried again.
 const AttemptTimeout = 30 * time.Second
 
-// AttemptSpacing is the least time between two attempts to connect to one
-// Voice server host, across all Instances. TeamSpeak bans an IP that
-// connects several times in quick succession (error 3331, flood ban), so
-// several Instances starting together, or a User clicking connect and
-// disconnect in a row, take turns instead.
-const AttemptSpacing = 5 * time.Second
+// voiceHost is the host of a Voice server, whichever port it is on.
+type voiceHost struct {
+	platform voice.PlatformID
+	host     string
+}
 
 // Manager runs the Host's Instances, by Instance ID.
 type Manager struct {
@@ -252,9 +257,9 @@ type Manager struct {
 	ended map[int64]Status
 	// closed is set by Shutdown; nothing connects after it.
 	closed bool
-	// nextAttempt is, per Voice server host, when the next attempt may
-	// start.
-	nextAttempt map[string]time.Time
+	// nextAttempt is, per Voice server host on a platform that spaces them
+	// out, when the next attempt may start.
+	nextAttempt map[voiceHost]time.Time
 	// volumes are the Instances' volumes in percent, running or not, and
 	// repeats and shuffles how they play Playlists.
 	volumes  map[int64]int
@@ -306,7 +311,9 @@ func NewManager(o Options) *Manager {
 		o.Backoff = DefaultBackoff
 	}
 	if o.NewEncoder == nil {
-		o.NewEncoder = func() (audio.Encoder, error) { return audio.NewFFmpegEncoder(audio.FFmpegOptions{Log: log}) }
+		o.NewEncoder = func(bitrate int) (audio.Encoder, error) {
+			return audio.NewFFmpegEncoder(audio.FFmpegOptions{Bitrate: bitrate, Log: log})
+		}
 	}
 	if o.Decode == nil {
 		o.Decode = audio.Decode
@@ -316,7 +323,7 @@ func NewManager(o Options) *Manager {
 	}
 	return &Manager{
 		o: o, log: log, runs: map[int64]*run{}, ended: map[int64]Status{},
-		nextAttempt: map[string]time.Time{}, volumes: map[int64]int{},
+		nextAttempt: map[voiceHost]time.Time{}, volumes: map[int64]int{},
 		repeats: map[int64]store.RepeatMode{}, shuffles: map[int64]bool{}, behaviours: map[int64]Behaviour{},
 		watchers: map[*Watcher]bool{},
 	}
@@ -325,8 +332,10 @@ func NewManager(o Options) *Manager {
 // Config is what the Instance connects with.
 func Config(in store.Instance) voice.Config {
 	return voice.Config{
+		Platform:        in.Identity.Platform,
 		Identity:        in.Identity.Secret,
 		Address:         in.Settings.ServerAddress,
+		Community:       in.Identity.Community,
 		ServerPassword:  in.Settings.ServerPassword,
 		Nickname:        in.Settings.Nickname,
 		Channel:         in.Settings.Channel,
@@ -335,9 +344,48 @@ func Config(in store.Instance) voice.Config {
 	}
 }
 
-// NewIdentity generates a fresh identity for a new Instance.
-func (m *Manager) NewIdentity(ctx context.Context) (voice.Identity, error) {
-	return m.o.Platform.NewIdentity(ctx)
+// Supports reports whether Instances can connect to that Voice platform.
+func (m *Manager) Supports(platform voice.PlatformID) bool {
+	_, ok := m.o.Platforms[platform]
+	return ok
+}
+
+// NewIdentity generates a fresh identity for a new Instance on that Voice
+// platform. It returns voice.ErrNoNewIdentity where that can't be done.
+func (m *Manager) NewIdentity(ctx context.Context, platform voice.PlatformID) (voice.Identity, error) {
+	p, err := m.platform(platform)
+	if err != nil {
+		return voice.Identity{}, err
+	}
+	generator, ok := p.(voice.IdentityGenerator)
+	if !ok {
+		return voice.Identity{}, voice.ErrNoNewIdentity
+	}
+	return generator.NewIdentity(ctx)
+}
+
+// CheckAccount signs in to the installation at address with a bot account's
+// token and returns what the account can reach. It doesn't keep the token.
+func (m *Manager) CheckAccount(ctx context.Context, platform voice.PlatformID, address, token string) (voice.Account, error) {
+	p, err := m.platform(platform)
+	if err != nil {
+		return voice.Account{}, err
+	}
+	checker, ok := p.(voice.AccountChecker)
+	if !ok {
+		return voice.Account{}, fmt.Errorf("no bot accounts on Voice platform %q", platform)
+	}
+	return checker.CheckAccount(ctx, address, token)
+}
+
+// platform returns the adapter of that Voice platform. Without one, trying
+// again won't help, so the error is a voice.ErrRefused.
+func (m *Manager) platform(id voice.PlatformID) (voice.Platform, error) {
+	p, ok := m.o.Platforms[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: this Host can't connect to the Voice platform %q", voice.ErrRefused, id)
+	}
+	return p, nil
 }
 
 // Connect starts connecting the Instance with cfg and keeps it connected
@@ -350,7 +398,8 @@ func (m *Manager) Connect(id int64, cfg voice.Config) {
 	}
 	delete(m.ended, id)
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &run{m: m, id: id, cfg: cfg, cancel: cancel, done: make(chan struct{}), status: Status{State: Connecting}}
+	r := &run{m: m, id: id, cfg: cfg, cancel: cancel, done: make(chan struct{}),
+		announcing: make(chan struct{}, 1), status: Status{State: Connecting}}
 	m.runs[id] = r
 	go r.loop(ctx)
 	defer m.Changed(id)
@@ -377,7 +426,8 @@ func (m *Manager) Disconnect(ctx context.Context, id int64) error {
 }
 
 // Reconfigure gives a running Instance new settings for its next attempt,
-// including one after a drop. It doesn't touch a live connection.
+// including one after a drop. Of a live connection, it changes only the
+// nickname, on a platform where that works (voice.Renamer).
 // Reconfiguring an Instance that isn't running does nothing.
 func (m *Manager) Reconfigure(id int64, cfg voice.Config) {
 	m.mu.Lock()
@@ -387,8 +437,25 @@ func (m *Manager) Reconfigure(id int64, cfg voice.Config) {
 		return
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	renamed := r.cfg.Nickname != cfg.Nickname
 	r.cfg = cfg
-	r.mu.Unlock()
+	if s, ok := r.session.(voice.Renamer); ok && renamed {
+		s.SetNickname(cfg.Nickname)
+	}
+}
+
+// HideNowPlaying takes what plays out of the Instance's description, after the
+// setting that shows it there was switched off.
+func (m *Manager) HideNowPlaying(id int64) {
+	m.mu.Lock()
+	r := m.runs[id]
+	m.mu.Unlock()
+	if r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.announceLocked(nil, "", "")
+	}
 }
 
 // Move moves the connected Instance to the channel with that ID. Should
@@ -1053,17 +1120,21 @@ func (m *Manager) running(id int64) *run {
 	return m.runs[id]
 }
 
-// awaitTurn waits until an attempt to connect to address may start, and
-// books that turn. It returns ctx's error if ctx ends first; then no turn
-// is booked.
-func (m *Manager) awaitTurn(ctx context.Context, address string) error {
-	key := hostOf(address)
+// awaitTurn waits until an attempt to connect to address on platform may
+// start, and books that turn. It returns ctx's error if ctx ends first; then
+// no turn is booked.
+func (m *Manager) awaitTurn(ctx context.Context, platform voice.PlatformID, address string) error {
+	spacing := platform.Properties().ConnectSpacing
+	if spacing == 0 {
+		return ctx.Err()
+	}
+	key := voiceHost{platform, hostOf(address)}
 	for {
 		m.mu.Lock()
 		now := time.Now()
 		wait := m.nextAttempt[key].Sub(now)
 		if wait <= 0 {
-			m.nextAttempt[key] = now.Add(AttemptSpacing)
+			m.nextAttempt[key] = now.Add(spacing)
 			m.mu.Unlock()
 			return nil
 		}
@@ -1191,8 +1262,12 @@ type run struct {
 	// changes of the description, so that only the latest of each is
 	// announced.
 	announced, described uint64
-	// announceMu keeps announcements in order.
-	announceMu sync.Mutex
+	// showing is set while the Voice server may show a description the run
+	// has set.
+	showing bool
+	// announcing has a value while something is announced, which keeps
+	// announcements in order.
+	announcing chan struct{}
 	// stopped is set once the run ends; nothing plays after it.
 	stopped bool
 	// ducked is set while others talk in the Instance's channel, muted
@@ -1205,6 +1280,10 @@ type run struct {
 	followTried string
 	// here is the channel the Session was last seen in, "" until it is.
 	here string
+	// shown is that channel as last announced to the Watchers, and
+	// misnamed the Status.NicknameProblem.
+	shown    voice.Channel
+	misnamed string
 	// present are the UIDs of the clients last seen in that channel,
 	// sorted. Watchers hear when they change: that changes who may play
 	// a Sound there.
@@ -1503,21 +1582,43 @@ func (r *run) startPlayerLocked() error {
 	if r.player != nil {
 		return nil
 	}
-	enc, err := r.m.o.NewEncoder()
+	enc, err := r.m.o.NewEncoder(bitrateOf(r.session))
 	if err != nil {
 		return fmt.Errorf("start the audio encoder: %w", err)
 	}
 	r.player = audio.NewPlayer(audio.PlayerOptions{
-		Encoder:    enc,
-		Volume:     r.gainLocked(),
-		Log:        r.m.log.With("instance", r.id),
-		OnEnd:      r.ended,
-		OnSoundEnd: r.soundEnded,
+		Encoder:      enc,
+		Volume:       r.gainLocked(),
+		MaxFrameSize: r.cfg.Platform.Properties().MaxOpusFrame,
+		Log:          r.m.log.With("instance", r.id),
+		OnEnd:        r.ended,
+		OnSoundEnd:   r.soundEnded,
 	})
 	if r.session != nil {
 		r.player.Attach(r.session)
 	}
 	return nil
+}
+
+// nicknameProblem says why s goes by another name than its nickname, "" if
+// nothing is known to be wrong.
+func nicknameProblem(s voice.Session) string {
+	if r, ok := s.(voice.Renamer); ok {
+		return r.NicknameProblem()
+	}
+	return ""
+}
+
+// bitrateOf is the bitrate for music in the Session's channel: the channel's
+// own, up to what the encoder makes use of. Without a Session it is the
+// highest, until there is one.
+func bitrateOf(s voice.Session) int {
+	if s != nil {
+		if b := s.Channel().Bitrate; b > 0 {
+			return min(b, audio.MaxBitrate)
+		}
+	}
+	return audio.MaxBitrate
 }
 
 // nowPlayingTimeout bounds counting a play and announcing it.
@@ -1556,7 +1657,8 @@ func (r *run) describeLocked() {
 
 // announceLocked counts a play of count, if not nil, sends chat to the
 // channel and sets the description to desc, as the Instance's settings
-// ask, in the background. The chat message goes out only while no newer
+// ask, in the background; a description set before the setting was switched
+// off is cleared. The chat message goes out only while no newer
 // Track was announced, and the description is set only while no newer one
 // was. r.mu is held.
 func (r *run) announceLocked(count *Track, chat, desc string) {
@@ -1579,8 +1681,12 @@ func (r *run) announceLocked(count *Track, chat, desc string) {
 			log.Error("look up now-playing settings", "err", err)
 			return
 		}
-		r.announceMu.Lock()
-		defer r.announceMu.Unlock()
+		r.announcing <- struct{}{}
+		defer func() { <-r.announcing }()
+		// The announcement before may have taken long, such as to wait out
+		// a rate limit: this one has its own time.
+		ctx, cancel = context.WithTimeout(context.Background(), nowPlayingTimeout)
+		defer cancel()
 		r.mu.Lock()
 		s := r.session
 		latestChat, latestDesc := chatSeq == r.announced, descSeq == r.described
@@ -1593,12 +1699,34 @@ func (r *run) announceLocked(count *Track, chat, desc string) {
 				log.Warn("couldn't announce a Track in chat", "err", err)
 			}
 		}
-		if in.Settings.NowPlayingInDescription && latestDesc {
-			if err := s.SetDescription(ctx, desc); err != nil {
+		if latestDesc {
+			if err := r.showDescription(ctx, s, desc, in.Settings.NowPlayingInDescription); err != nil {
 				log.Warn("couldn't set the description", "err", err)
 			}
 		}
 	}()
+}
+
+// showDescription sets the description to desc if the setting for it is on,
+// and otherwise clears what the run has set before. One caller at a time.
+func (r *run) showDescription(ctx context.Context, s voice.Session, desc string, on bool) error {
+	r.mu.Lock()
+	showing := r.showing
+	r.showing = showing || on && desc != ""
+	r.mu.Unlock()
+	switch {
+	case !on && !showing:
+		return nil
+	case !on:
+		desc = ""
+	}
+	if err := s.SetDescription(ctx, desc); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.showing = desc != ""
+	r.mu.Unlock()
+	return nil
 }
 
 // countLocked counts a play of t without announcing it, in the
@@ -1645,6 +1773,7 @@ func (r *run) getStatus() Status {
 	if r.session != nil {
 		ch := r.session.Channel()
 		st.Channel = &ch
+		st.NicknameProblem = nicknameProblem(r.session)
 	}
 	st.PositionAt = time.Now()
 	if r.player != nil {
@@ -1743,11 +1872,15 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 	r.mu.Lock()
 	cfg := r.cfg
 	r.mu.Unlock()
-	if err := r.m.awaitTurn(ctx, cfg.Address); err != nil {
+	platform, err := r.m.platform(cfg.Platform)
+	if err != nil {
+		return false, err
+	}
+	if err := r.m.awaitTurn(ctx, cfg.Platform, cfg.Address); err != nil {
 		return false, err
 	}
 	attemptCtx, cancel := context.WithTimeoutCause(ctx, AttemptTimeout, errAttemptTimedOut)
-	s, err := r.m.o.Platform.Connect(attemptCtx, cfg)
+	s, err := platform.Connect(attemptCtx, cfg)
 	cancel()
 	if err != nil {
 		if errors.Is(context.Cause(attemptCtx), errAttemptTimedOut) {
@@ -1758,6 +1891,14 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 	r.setStatus(s, Status{State: Connected})
 	go r.chat(ctx, s)
 	r.mu.Lock()
+	if renamer, ok := s.(voice.Renamer); ok && r.cfg.Nickname != cfg.Nickname {
+		// It was edited during the attempt.
+		renamer.SetNickname(r.cfg.Nickname)
+	}
+	if r.player != nil && r.player.Playing() != nil {
+		// What the last Session showed may have ended with it.
+		r.describeLocked()
+	}
 	first := !r.started
 	r.started = true
 	r.mu.Unlock()
@@ -1819,6 +1960,7 @@ func (r *run) setStatus(s voice.Session, st Status) {
 		return
 	}
 	if s != nil {
+		r.player.SetBitrate(bitrateOf(s))
 		r.player.Attach(s)
 	} else {
 		r.player.Detach()

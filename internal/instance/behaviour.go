@@ -18,13 +18,16 @@ type Behaviour struct {
 	// SoundDuck is the volume music plays at while a Sound plays, in
 	// percent of its volume.
 	SoundDuck int
-	// Alone is what it does while alone in its channel.
+	// Alone is what it does while alone in its channel, or there only with
+	// bots.
 	Alone store.AloneMode
-	// Follow is the Voice identity of the client whose channel the
-	// Instance moves to whenever they move; "" follows nobody.
+	// Follow is the UID of the client whose channel the Instance moves to
+	// whenever they move; "" follows nobody. It is looked for only on the
+	// Instance's own Voice server, so it is one on that Voice platform and
+	// installation.
 	Follow string
 	// RememberChannel makes the channel the Instance is moved to, by
-	// anyone, its channel from then on.
+	// anyone, its channel from then on, if it can join it by itself.
 	RememberChannel bool
 	// ReturnAfterKick makes the Instance reconnect after a server kick,
 	// with backoff, up to 10 times.
@@ -85,16 +88,19 @@ func (m *Manager) Join(ctx context.Context, id int64, clientID string) error {
 
 // Where returns the IDs of the connected Instances whose channel holds a
 // client with one of those Voice identities, lowest first: "where I am".
-func (m *Manager) Where(uids []string) []int64 {
+func (m *Manager) Where(who []voice.IdentityKey) []int64 {
 	var ids []int64
 	for _, r := range m.allRuns() {
-		s := r.currentSession()
+		r.mu.Lock()
+		s, platform, address := r.session, r.cfg.Platform, r.cfg.Address
+		r.mu.Unlock()
 		if s == nil {
 			continue
 		}
 		here := s.Channel().ID
 		if slices.ContainsFunc(s.Clients(), func(c voice.Client) bool {
-			return c.ChannelID == here && slices.Contains(uids, c.UID)
+			k := platform.IdentityKey(address, c.UID)
+			return c.ChannelID == here && k.Valid() && slices.Contains(who, k)
 		}) {
 			ids = append(ids, r.id)
 		}
@@ -130,13 +136,18 @@ func (r *run) currentSession() voice.Session {
 // react brings the Instance in line with its channel as s sees it now.
 func (r *run) react(s voice.Session) {
 	b := r.m.behaviour(r.id)
-	here := s.Channel().ID
+	ch := s.Channel()
+	here := ch.ID
 	alone, talking, follow := true, false, ""
 	var present []string
 	for _, c := range s.Clients() {
 		if c.ChannelID == here {
-			alone, talking = false, talking || c.Talking
 			present = append(present, c.UID)
+			// Two Instances in one channel would otherwise keep each other
+			// playing and turn each other down.
+			if !c.Bot {
+				alone, talking = false, talking || c.Talking
+			}
 		}
 		if b.Follow != "" && c.UID == b.Follow && follow == "" {
 			follow = c.ChannelID
@@ -144,8 +155,8 @@ func (r *run) react(s voice.Session) {
 	}
 
 	slices.Sort(present)
-	todo := r.reactLocked(s, b, here, talking, alone, follow, slices.Compact(present))
-	if todo.presence {
+	todo := r.reactLocked(s, b, ch, talking, alone, follow, slices.Compact(present))
+	if todo.announce {
 		r.m.Changed(r.id)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reactTimeout)
@@ -175,23 +186,28 @@ type reaction struct {
 	follow string
 	// remember is the channel to save as the Instance's own, if any.
 	remember *voice.Config
-	// presence is set when the Voice identities in the Instance's channel
-	// changed, which changes who may play a Sound there.
-	presence bool
+	// announce is set when the Watchers must know: the Voice identities in
+	// the Instance's channel changed, which changes who may play a Sound
+	// there, or the channel itself did, such as whether the Instance is heard
+	// in it, or why it goes by another name than its nickname.
+	announce bool
 }
 
-// reactLocked is react under r.mu: it ducks, mutes or holds the Track, and
-// returns what is left to do. follow is the channel of the client the
-// Instance follows, if any; present are the UIDs in its channel, sorted.
-func (r *run) reactLocked(s voice.Session, b Behaviour, here string, talking, alone bool, follow string, present []string) reaction {
+// reactLocked is react under r.mu: it ducks, mutes or holds the Track, has it
+// encoded at the channel's bitrate, and returns what is left to do. follow is
+// the channel of the client the Instance follows, if any; present are the
+// UIDs in its channel, sorted.
+func (r *run) reactLocked(s voice.Session, b Behaviour, ch voice.Channel, talking, alone bool, follow string, present []string) reaction {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var todo reaction
 	if r.session != s {
 		return todo
 	}
-	if !slices.Equal(r.present, present) {
-		r.present, todo.presence = present, true
+	here := ch.ID
+	misnamed := nicknameProblem(s)
+	if !slices.Equal(r.present, present) || r.shown != ch || r.misnamed != misnamed {
+		r.present, r.shown, r.misnamed, todo.announce = present, ch, misnamed, true
 	}
 	muted := alone && b.Alone == store.AloneMute
 	if r.ducked != talking || r.muted != muted {
@@ -199,10 +215,14 @@ func (r *run) reactLocked(s voice.Session, b Behaviour, here string, talking, al
 		r.applyGainLocked()
 	}
 	r.aloneLocked(alone, b.Alone == store.AloneStop)
+	if r.player != nil {
+		r.player.SetBitrate(bitrateOf(s))
+	}
 
 	moved := r.here != "" && r.here != here
 	r.here = here
-	if moved && b.RememberChannel {
+	// It couldn't come back by itself to a channel it can't join.
+	if moved && b.RememberChannel && ch.Unavailable == "" {
 		// A move the Instance was asked for keeps its password; nobody
 		// told it one for a channel it was dragged into.
 		password := ""

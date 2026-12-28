@@ -6,7 +6,7 @@ It is a [Companion App](../GLOSSARY.md): it pairs with the Host and acts for you
 
 ## Keys
 
-- **Play Sound** plays one of the Host's Sounds. Pick the Sound in the key's settings. It plays on the Instance in your TeamSpeak channel ("Where I am") unless you pin the key to an Instance. Either way a Sound plays only where you are: a pinned key plays only while you are in its Instance's channel, and is refused ("Not in its channel") otherwise. The key's title is the Sound's name; set its image in the Stream Deck app like any key's.
+- **Play Sound** plays one of the Host's Sounds. Pick the Sound in the key's settings. It plays on the Instance in your voice channel, on TeamSpeak or Fluxer ("Where I am") unless you pin the key to an Instance. Either way a Sound plays only where you are: a pinned key plays only while you are in its Instance's channel, and is refused ("Not in its channel") otherwise. The key's title is the Sound's name; set its image in the Stream Deck app like any key's.
 - **Stop Sounds** stops the Sound that plays, whoever started it.
 - **Skip** plays what comes next.
 - **Pause/Resume** pauses the music, or resumes it when it is paused. Its image follows the music live: the pause sign while it plays, the play sign while it is paused, whoever paused it.
@@ -19,7 +19,7 @@ When a press fails, the key shows the app's alert, a few words in its title for 
 
 ## Installing
 
-You need an acoustic-bot Host with Companion Apps and the soundboard switched on, and a User there with *authorise my own* and *play a Sound* (and *playback control* for Skip, Pause/Resume and Volume). Link your TeamSpeak identity to your User: Sounds play only in a channel you are in, and "Where I am" finds the Instance by it.
+You need an acoustic-bot Host with Companion Apps and the soundboard switched on, and a User there with *authorise my own* and *play a Sound* (and *playback control* for Skip, Pause/Resume and Volume). Link your TeamSpeak identity or Fluxer account to your User, under **Voice identities** in the web UI: Sounds play only in a channel you are in, and "Where I am" finds the Instance by it.
 
 Get `io.github.ackermannm.acoustic-bot.streamDeckPlugin` from the [release](https://github.com/AckermannM/acoustic-bot/releases) of your Host's version. Unreleased builds come from a CI run (the **Stream Deck plugin** job's artifact) or from building it (see [Developing](#developing)).
 
@@ -77,7 +77,7 @@ To try a build in OpenDeck, copy the built `io.github.ackermannm.acoustic-bot.sd
 Neither app can be driven by CI. Before a release, on **OpenDeck on Linux** and on **Elgato's Stream Deck app on Windows**, with a fresh install of the release's `.streamDeckPlugin`:
 
 1. Pair with a Host: the link and code show, and the browser opens (or Copy works). Approve; the settings say Paired.
-2. Put a Play Sound key on a key, pick a Sound and leave the target at "Where I am". Join a TeamSpeak channel with an Instance and press it: the Sound plays and the key shows the OK mark.
+2. Put a Play Sound key on a key, pick a Sound and leave the target at "Where I am". Join a voice channel with an Instance (TeamSpeak or Fluxer) and press it: the Sound plays and the key shows the OK mark.
 3. Leave the channel and press it: the alert shows, the title says "Not in a channel" for a few seconds, and the settings show the reason.
 4. Pin the key to the Instance in your channel and press it: the Sound plays there. Pin it to an Instance in another channel and press it: it is refused with "Not in its channel", and nothing plays.
 5. Put one each of Stop Sounds, Skip, Pause/Resume, Volume +, Volume − and Now playing on keys, all at "Where I am", and start music on the Instance in your channel (queue a few Tracks):

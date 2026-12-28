@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -20,9 +21,9 @@ var ErrVoiceIdentityTaken = errors.New("store: the Voice identity is linked to a
 // VoiceIdentity is a User's identity on a Voice platform, such as a
 // TeamSpeak UID, linked so the bot recognises them in voice-server chat.
 type VoiceIdentity struct {
-	ID        int64
-	User      int64
-	UID       string
+	ID   int64
+	User int64
+	voice.IdentityKey
 	CreatedAt time.Time
 }
 
@@ -67,17 +68,17 @@ func (s *Store) CreateLinkCode(ctx context.Context, userID int64, now time.Time)
 	return code, expires, nil
 }
 
-// RedeemLinkCode uses up a link code and links uid to its User, moving uid
+// RedeemLinkCode uses up a link code and links k to its User, moving k
 // from another User if need be: whoever sends the code holds both the code
 // and the identity. It returns the User, or ErrNotFound for a code that is
-// wrong, used or expired. Case, spaces and dashes in code don't matter.
-func (s *Store) RedeemLinkCode(ctx context.Context, code, uid string, now time.Time) (User, error) {
+// wrong, used or expired, and for an invalid k, which leaves the code. Case, spaces and dashes in code don't matter.
+func (s *Store) RedeemLinkCode(ctx context.Context, code string, k voice.IdentityKey, now time.Time) (User, error) {
 	code = normaliseLinkCode(code)
-	if len(code) != linkCodeLen || uid == "" {
+	if len(code) != linkCodeLen || !k.Valid() {
 		return User{}, ErrNotFound
 	}
 	var u User
-	// changed are the Users who gained or lost uid: none if it was the
+	// changed are the Users who gained or lost k: none if it was the
 	// User's already.
 	var changed []int64
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -92,7 +93,7 @@ func (s *Store) RedeemLinkCode(ctx context.Context, code, uid string, now time.T
 			return err
 		}
 		var previous int64
-		err = tx.QueryRowContext(ctx, `SELECT user_id FROM voice_identities WHERE uid = ?`, uid).Scan(&previous)
+		err = tx.QueryRowContext(ctx, `SELECT user_id FROM voice_identities WHERE `+isIdentity, identityArgs(k)...).Scan(&previous)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			changed = []int64{userID}
@@ -102,10 +103,10 @@ func (s *Store) RedeemLinkCode(ctx context.Context, code, uid string, now time.T
 			changed = []int64{userID, previous}
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO voice_identities (user_id, uid, created_at) VALUES (?, ?, ?)
-			ON CONFLICT (uid) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at
+			INSERT INTO voice_identities (user_id, voice_platform, installation, uid, created_at) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (voice_platform, installation, uid) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at
 			WHERE user_id <> excluded.user_id`,
-			userID, uid, now.Unix()); err != nil {
+			userID, k.Platform, k.Installation, k.UID, now.Unix()); err != nil {
 			return err
 		}
 		u, err = scanUser(tx.QueryRowContext(ctx, `
@@ -135,15 +136,18 @@ func linkCodeHash(code string) []byte {
 	return h[:]
 }
 
-// LinkVoiceIdentity links uid to the User by hand. It returns
-// ErrVoiceIdentityTaken if another User has uid, and ErrNotFound for an
+// LinkVoiceIdentity links k, which must be valid, to the User by hand. It
+// returns ErrVoiceIdentityTaken if another User has k, and ErrNotFound for an
 // unknown User. Linking a User's own identity again changes nothing.
-func (s *Store) LinkVoiceIdentity(ctx context.Context, userID int64, uid string, now time.Time) (VoiceIdentity, error) {
+func (s *Store) LinkVoiceIdentity(ctx context.Context, userID int64, k voice.IdentityKey, now time.Time) (VoiceIdentity, error) {
+	if !k.Valid() {
+		return VoiceIdentity{}, errors.New("store: not a Voice identity that can be linked")
+	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO voice_identities (user_id, uid, created_at) VALUES (?, ?, ?)`,
-		userID, uid, now.Unix())
+		INSERT INTO voice_identities (user_id, voice_platform, installation, uid, created_at) VALUES (?, ?, ?, ?, ?)`,
+		userID, k.Platform, k.Installation, k.UID, now.Unix())
 	if isUnique(err) {
-		vi, err := s.voiceIdentity(ctx, uid)
+		vi, err := s.voiceIdentity(ctx, k)
 		if err == nil && vi.User != userID {
 			return VoiceIdentity{}, ErrVoiceIdentityTaken
 		}
@@ -153,7 +157,7 @@ func (s *Store) LinkVoiceIdentity(ctx context.Context, userID int64, uid string,
 		return VoiceIdentity{}, fkErr(err)
 	}
 	s.voiceIdentitiesChanged(userID)
-	return s.voiceIdentity(ctx, uid)
+	return s.voiceIdentity(ctx, k)
 }
 
 // UnlinkVoiceIdentity removes the User's Voice identity with that ID, or
@@ -166,12 +170,12 @@ func (s *Store) UnlinkVoiceIdentity(ctx context.Context, userID, id int64) error
 	return err
 }
 
-// UserByVoiceIdentity returns the User uid is linked to.
-func (s *Store) UserByVoiceIdentity(ctx context.Context, uid string) (User, error) {
+// UserByVoiceIdentity returns the User k is linked to, or ErrNotFound.
+func (s *Store) UserByVoiceIdentity(ctx context.Context, k voice.IdentityKey) (User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
 		SELECT u.id, u.username, u.password_hash, u.owner, u.created_at
 		FROM voice_identities v JOIN users u ON u.id = v.user_id
-		WHERE v.uid = ?`, uid))
+		WHERE `+isIdentity, identityArgs(k)...))
 }
 
 // UserVoiceIdentities returns the User's Voice identities, oldest first.
@@ -184,8 +188,14 @@ func (s *Store) VoiceIdentities(ctx context.Context) ([]VoiceIdentity, error) {
 	return s.voiceIdentities(ctx, ``)
 }
 
-func (s *Store) voiceIdentity(ctx context.Context, uid string) (VoiceIdentity, error) {
-	vs, err := s.voiceIdentities(ctx, `WHERE uid = ?`, uid)
+// isIdentity is the condition for the Voice identity whose identityArgs are
+// its arguments. It is the only way to look one up: all three belong to it.
+const isIdentity = `voice_platform = ? AND installation = ? AND uid = ?`
+
+func identityArgs(k voice.IdentityKey) []any { return []any{k.Platform, k.Installation, k.UID} }
+
+func (s *Store) voiceIdentity(ctx context.Context, k voice.IdentityKey) (VoiceIdentity, error) {
+	vs, err := s.voiceIdentities(ctx, `WHERE `+isIdentity, identityArgs(k)...)
 	if err != nil {
 		return VoiceIdentity{}, err
 	}
@@ -197,7 +207,7 @@ func (s *Store) voiceIdentity(ctx context.Context, uid string) (VoiceIdentity, e
 
 func (s *Store) voiceIdentities(ctx context.Context, where string, args ...any) ([]VoiceIdentity, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, user_id, uid, created_at FROM voice_identities `+where+` ORDER BY id`, args...)
+		SELECT id, user_id, voice_platform, installation, uid, created_at FROM voice_identities `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +216,7 @@ func (s *Store) voiceIdentities(ctx context.Context, where string, args ...any) 
 	for rows.Next() {
 		var v VoiceIdentity
 		var created int64
-		if err := rows.Scan(&v.ID, &v.User, &v.UID, &created); err != nil {
+		if err := rows.Scan(&v.ID, &v.User, &v.Platform, &v.Installation, &v.UID, &created); err != nil {
 			return nil, err
 		}
 		v.CreatedAt = time.Unix(created, 0)

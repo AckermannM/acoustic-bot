@@ -13,6 +13,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -29,7 +30,7 @@ func (s *seekable) decode(_ string, from time.Duration) (io.ReadCloser, error) {
 	return audiotest.RampFrom(int(from/audio.FrameDuration), minute), nil
 }
 
-func (s *seekable) newEncoder() (audio.Encoder, error) {
+func (s *seekable) newEncoder(int) (audio.Encoder, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.encoders++
@@ -41,7 +42,7 @@ func newSeekingManager(t *testing.T) (*instance.Manager, *voicetest.Platform, *s
 	p := &voicetest.Platform{Channels: channels}
 	s := &seekable{}
 	m := instance.NewManager(instance.Options{
-		Platform:   p,
+		Platforms:  voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:    backoff,
 		NewEncoder: s.newEncoder,
 		Decode:     s.decode,
@@ -273,9 +274,9 @@ func TestTheTrackAfterASeekStartsAtZeroWithItsOwnDuration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const fiveMinutes = 15000 // frames
 		m := instance.NewManager(instance.Options{
-			Platform:   &voicetest.Platform{Channels: channels},
+			Platforms:  voice.Platforms{voice.TeamSpeak3: &voicetest.Platform{Channels: channels}},
 			Backoff:    backoff,
-			NewEncoder: func() (audio.Encoder, error) { return audiotest.NewEncoder(), nil },
+			NewEncoder: func(int) (audio.Encoder, error) { return audiotest.NewEncoder(), nil },
 			Decode: func(_ string, from time.Duration) (io.ReadCloser, error) {
 				return audiotest.RampFrom(int(from/audio.FrameDuration), fiveMinutes), nil
 			},

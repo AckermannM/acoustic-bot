@@ -106,13 +106,28 @@ export const signIn = (username: string, password: string) =>
 export const signOut = () => call<void>("DELETE", "/session");
 
 /** A channel on a Voice server. */
-export type Channel = { id: string; parentId?: string; name: string; path: string };
+export type Channel = {
+  id: string;
+  parentId?: string;
+  name: string;
+  path: string;
+  /** Why the Instance can't join it, if so. */
+  unavailable?: string;
+  /** Why nobody would hear the Instance there, if so. */
+  silenced?: string;
+};
+
+/** The Voice platform an Instance is on, fixed when it is created. */
+export type Platform = "teamspeak3" | "fluxer";
 
 export type InstanceState = "disconnected" | "connecting" | "connected" | "reconnecting";
 
-/** An Instance. Passwords and the identity's secret never leave the Host. */
+/** An Instance. Passwords and the identity's secret, such as a bot token, never leave the Host. */
 export type Instance = {
   id: number;
+  platform: Platform;
+  /** The ID of the community it belongs to, or "" on TeamSpeak. */
+  communityId: string;
   name: string;
   nickname: string;
   serverAddress: string;
@@ -122,7 +137,7 @@ export type Instance = {
   /** The channel's ID, or "" when it is given by path or not at all. */
   channelId: string;
   hasChannelPassword: boolean;
-  /** The public TeamSpeak UID. */
+  /** The public TeamSpeak UID, or the user ID of its bot account. */
   identity: string;
   /** Whether a User wants it connected. */
   connected: boolean;
@@ -132,7 +147,7 @@ export type Instance = {
   commandPrefix: string;
   /** Whether a Track that starts is announced in the channel's chat. */
   nowPlayingInChat: boolean;
-  /** Whether the Track playing is shown in the Instance's TeamSpeak description. */
+  /** Whether the Track playing is shown in the Instance's description on TeamSpeak, or its custom status on Fluxer. */
   nowPlayingInDescription: boolean;
   /** What it repeats: nothing, the Track that plays (ahead of the Queue), or its Playlist when it ends. */
   repeat: RepeatMode;
@@ -148,7 +163,7 @@ export type Instance = {
   soundDuckVolume: number;
   /** What it does while alone in its channel. */
   aloneMode: AloneMode;
-  /** The TeamSpeak UID of the client whose channel it follows; "" for nobody. */
+  /** The TeamSpeak UID, or the Fluxer user ID, of whose channel it follows; "" for nobody. */
   followUid: string;
   /** Whether a channel it is moved to becomes its channel. */
   rememberChannel: boolean;
@@ -158,6 +173,8 @@ export type Instance = {
     state: InstanceState;
     channel: Channel | null;
     error?: string;
+    /** Why it goes by another name than its nickname while connected, if so. */
+    nicknameProblem?: string;
     /** The Track it plays, paused while it reconnects. */
     playing: PlayingTrack | null;
     /** Why playing has no audio yet, or null once it has. */
@@ -232,6 +249,11 @@ export type QueueItem = {
 
 /** Settings to create or edit an Instance with. A field left out keeps its value; "" clears a password. */
 export type InstanceSettings = Partial<{
+  /** With communityId, only for a new Instance. */
+  platform: Platform;
+  /** An existing Instance takes only a new token of the same bot account. */
+  token: string;
+  communityId: string;
   name: string;
   nickname: string;
   serverAddress: string;
@@ -259,6 +281,22 @@ export const listInstances = () => call<Instance[]>("GET", "/instances");
 
 export const createInstance = (s: InstanceSettings) => call<Instance>("POST", "/instances", s);
 
+/** A bot account on a Voice platform, and where an Instance could use it. */
+export type Account = {
+  /** The installation's address as an Instance stores it. */
+  serverAddress: string;
+  id: string;
+  name: string;
+  /** The communities it is in, each with its voice channels. */
+  communities: { id: string; name: string; channels: Channel[] }[];
+  /** Where to add it to a community; "" unless it is in none. */
+  inviteLink: string;
+};
+
+/** Checks an installation's address and a bot token, which the Host doesn't keep. */
+export const checkAccount = (platform: Platform, serverAddress: string, token: string) =>
+  call<Account>("POST", "/instances/check-account", { platform, serverAddress, token });
+
 export const editInstance = (id: number, s: InstanceSettings) =>
   call<Instance>("PATCH", `/instances/${id}`, s);
 
@@ -269,6 +307,7 @@ export const connectInstance = (id: number) => call<Instance>("POST", `/instance
 export const disconnectInstance = (id: number) =>
   call<Instance>("POST", `/instances/${id}/disconnect`);
 
+/** The channels of its Voice server; on Fluxer also while it isn't connected. */
 export const listChannels = (id: number) => call<Channel[]>("GET", `/instances/${id}/channels`);
 
 export const moveInstance = (id: number, channelId: string, channelPassword = "") =>
@@ -833,7 +872,14 @@ export type PermissionInfo = {
 export const listPermissions = () => call<PermissionInfo[]>("GET", "/permissions");
 
 /** A User's identity on a Voice platform, such as a TeamSpeak UID. */
-export type VoiceIdentity = { id: number; uid: string; createdAt: string };
+export type VoiceIdentity = {
+  id: number;
+  platform: Platform;
+  /** The address of the installation it is an account on; "" on TeamSpeak 3. */
+  installation: string;
+  uid: string;
+  createdAt: string;
+};
 
 /** A code the User sends to an Instance in chat to link the Voice identity they send it from. */
 export type LinkCode = { code: string; expiresAt: string };
@@ -896,9 +942,9 @@ export const approvePairing = (userCode: string, scopes: Scope[], instances: num
 export const denyPairing = (userCode: string) =>
   call<void>("POST", `/apps/device-codes/${encodeURIComponent(userCode)}/deny`);
 
-/** Links a Voice identity to a User by hand (manage Users). */
-export const linkVoiceIdentity = (userId: number, uid: string) =>
-  call<VoiceIdentity>("POST", `/users/${userId}/voice-identities`, { uid });
+/** Links a Voice identity to a User by hand (manage Users). installation is "" on TeamSpeak 3. */
+export const linkVoiceIdentity = (userId: number, v: Pick<VoiceIdentity, "platform" | "installation" | "uid">) =>
+  call<VoiceIdentity>("POST", `/users/${userId}/voice-identities`, v);
 
 export const unlinkVoiceIdentity = (userId: number, id: number) =>
   call<void>("DELETE", `/users/${userId}/voice-identities/${id}`);

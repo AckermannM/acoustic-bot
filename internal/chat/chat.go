@@ -27,8 +27,8 @@ import (
 type Store interface {
 	Instance(ctx context.Context, id int64) (store.Instance, error)
 	Policy(ctx context.Context) (access.Policy, error)
-	UserByVoiceIdentity(ctx context.Context, uid string) (store.User, error)
-	RedeemLinkCode(ctx context.Context, code, uid string, now time.Time) (store.User, error)
+	UserByVoiceIdentity(ctx context.Context, k voice.IdentityKey) (store.User, error)
+	RedeemLinkCode(ctx context.Context, code string, k voice.IdentityKey, now time.Time) (store.User, error)
 	CreatePasswordReset(ctx context.Context, userID int64, kind store.ResetKind, now, expires time.Time) (string, error)
 	Track(ctx context.Context, id int64) (store.Track, error)
 	SearchLibrary(ctx context.Context, query string, limit int) (store.LibraryHits, error)
@@ -121,6 +121,15 @@ type Call struct {
 
 // Prefix is the Instance's command prefix.
 func (c Call) Prefix() string { return c.Instance.Settings.CommandPrefix }
+
+// platform is what is known about the Instance's Voice platform.
+func (c Call) platform() voice.Properties { return c.Instance.Identity.Platform.Properties() }
+
+// sender is the Voice identity the message came from. It is invalid if the
+// Voice server didn't say who sent it.
+func (c Call) sender() voice.IdentityKey {
+	return c.Instance.Identity.Platform.IdentityKey(c.Instance.Settings.ServerAddress, c.Message.From.UID)
+}
 
 // Router finds the command a message names and runs it for a caller who
 // may.
@@ -246,8 +255,8 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 		return access.Set{}, err
 	}
 	who := access.Principal{ServerGroups: call.Message.From.ServerGroups}
-	if uid := call.Message.From.UID; uid != "" {
-		u, err := r.o.Store.UserByVoiceIdentity(ctx, uid)
+	if k := call.sender(); k.Valid() {
+		u, err := r.o.Store.UserByVoiceIdentity(ctx, k)
 		switch {
 		case err == nil:
 			call.User = &u
@@ -257,7 +266,7 @@ func (r *Router) permissions(ctx context.Context, call *Call) (access.Set, error
 		}
 	}
 	in := call.Instance
-	return policy.On(who, access.Instance{ID: in.ID, VoiceServer: in.Settings.ServerAddress}), nil
+	return policy.On(who, access.Instance{ID: in.ID, Platform: in.Identity.Platform, VoiceServer: in.Settings.ServerAddress}), nil
 }
 
 // off returns the first of the Feature switches ids that is off, or nil
@@ -315,10 +324,11 @@ func (r *Router) link(c Call) string {
 	if c.Args == "" {
 		return fmt.Sprintf("Send %slink and the code the web UI shows you, such as %slink ABCD-1234.", prefix, prefix)
 	}
-	if c.Message.From.UID == "" {
+	k := c.sender()
+	if !k.Valid() {
 		return "The Voice server didn't say who you are, so there is nothing to link. Try again in a moment."
 	}
-	u, err := r.o.Store.RedeemLinkCode(c.Ctx, c.Args, c.Message.From.UID, r.o.Now())
+	u, err := r.o.Store.RedeemLinkCode(c.Ctx, c.Args, k, r.o.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		return "That code is wrong, used or expired. Get a new one in the web UI."
 	}
@@ -326,7 +336,7 @@ func (r *Router) link(c Call) string {
 		r.log.Error("chat: redeem link code", "err", err)
 		return internalErrorReply
 	}
-	r.log.Info("Voice identity linked", "user_id", u.ID, "uid", c.Message.From.UID)
+	r.log.Info("Voice identity linked", "user_id", u.ID, "platform", k.Platform, "installation", k.Installation, "uid", k.UID)
 	return fmt.Sprintf("Linked: this Voice identity is now %s's.", u.Username)
 }
 
@@ -336,14 +346,15 @@ const resetLinkLifetime = time.Hour
 // reset sends the User the sender's Voice identity is linked to a
 // one-time link to reset their password. The link signs in as the User,
 // so it is only ever sent privately: asked in the channel, it goes to the
-// sender in a private message.
+// sender in a private message. Where the channel's chat is kept, it has to be
+// asked for privately too.
 func (r *Router) reset(c Call) string {
 	prefix := c.Prefix()
 	if c.User == nil {
 		return fmt.Sprintf("This Voice identity isn't linked to a User. Link it first with %slink and a code from the web UI, or ask an Admin for a reset link.", prefix)
 	}
 	askPrivately := fmt.Sprintf("Send %sreset to me in a private message: a reset link must not be posted where others can read it.", prefix)
-	if !c.Message.Private && r.o.Whisper == nil {
+	if !c.Message.Private && (r.o.Whisper == nil || c.platform().KeepsChat) {
 		return askPrivately
 	}
 	if r.o.PublicURL == "" {

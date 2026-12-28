@@ -23,6 +23,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/downloads"
 	"github.com/AckermannM/acoustic-bot/internal/egress"
 	"github.com/AckermannM/acoustic-bot/internal/feature"
+	"github.com/AckermannM/acoustic-bot/internal/fluxer"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
@@ -120,7 +121,10 @@ func serve() error {
 	}
 	library := instance.Library{Store: db, TrackPath: blobs.Path}
 	instances := instance.NewManager(instance.Options{
-		Platform: ts3.Platform{Log: log},
+		Platforms: voice.Platforms{
+			voice.TeamSpeak3: ts3.Platform{Log: log},
+			voice.Fluxer:     fluxer.Platform{Log: log},
+		},
 		Log:      log,
 		Store:    db,
 		Fallback: library.Fallback,

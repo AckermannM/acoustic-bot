@@ -186,6 +186,27 @@ func TestSourcePrintsTheSourceLink(t *testing.T) {
 	}
 }
 
+func TestAServerGroupGrantNeverCoversAnyoneOnAnotherVoicePlatform(t *testing.T) {
+	b := newBot(t, "!")
+	b.grant(access.Grant{Subject: access.Subject{Kind: access.SubjectServerGroup, VoiceServer: "ts.example.org", ServerGroup: 9}})
+	in, err := b.db.CreateInstance(t.Context(), store.InstanceSettings{
+		Name: "Stage", Nickname: "Stage Bot", ServerAddress: "ts.example.org:9987", CommandPrefix: "!",
+	}, store.InstanceIdentity{Platform: voice.Fluxer, Secret: "s"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := stranger
+	member.ServerGroups = []int64{9}
+	if got := b.say(member, "!stop"); got != "stopped" {
+		t.Fatalf("on TeamSpeak: !stop = %q, want stopped", got)
+	}
+
+	b.in = in
+	if got := b.say(member, "!stop"); got == "stopped" {
+		t.Error("the server-group Grant applied on a Fluxer Instance at the same address")
+	}
+}
+
 func TestDroppedSinusBotCommandsDontExist(t *testing.T) {
 	b := newBot(t, "!")
 	help := b.say(stranger, "!help")

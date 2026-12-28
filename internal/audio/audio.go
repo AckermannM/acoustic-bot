@@ -18,10 +18,9 @@ const (
 	FrameBytes = FrameSamples * Channels * 2
 )
 
-// MaxFrameSize is the largest Opus frame a Sink takes: TeamSpeak drops a
-// larger voice frame without an error. The Player drops such a frame
-// instead of sending it.
-const MaxFrameSize = 484
+// MaxBitrate is the highest Opus bitrate music is encoded at, in bit/s:
+// stereo music gains nothing audible from more.
+const MaxBitrate = 128_000
 
 // Encoder turns frames of PCM into Opus frames: one Opus frame out for each
 // FrameBytes of PCM in, in order, though possibly a few frames later. It
@@ -33,6 +32,9 @@ type Encoder interface {
 	Write(pcm []byte) error
 	// ReadFrame returns the next Opus frame, waiting for one if need be.
 	ReadFrame() ([]byte, error)
+	// SetBitrate sets the bitrate, in bit/s, of the frames written from now
+	// on.
+	SetBitrate(bitrate int)
 	// Close stops the encoder; a ReadFrame or Write waiting on it returns.
 	Close() error
 }

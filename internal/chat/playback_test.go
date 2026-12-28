@@ -222,7 +222,7 @@ func TestQueueAppendsAndQueueNextPutsAtPositionOne(t *testing.T) {
 
 func TestALinkedUsersQueueItemsAreTheirs(t *testing.T) {
 	b, p := newDJ(t)
-	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, aliceTS.UID, now); err != nil {
+	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, voice.TeamSpeak3.IdentityKey("", aliceTS.UID), now); err != nil {
 		t.Fatal(err)
 	}
 	b.say(aliceTS, "!q blue")
@@ -535,7 +535,7 @@ func TestPrevAndPreviousGoBackAsWhoeverSentThem(t *testing.T) {
 	if want := (instance.Adder{By: "Stranger"}); p.previousBy != want {
 		t.Errorf("previous by %+v, want Stranger, no User", p.previousBy)
 	}
-	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, aliceTS.UID, now); err != nil {
+	if _, err := b.db.LinkVoiceIdentity(t.Context(), b.owner.ID, voice.TeamSpeak3.IdentityKey("", aliceTS.UID), now); err != nil {
 		t.Fatal(err)
 	}
 	if got := b.say(aliceTS, "!previous"); got != "Now playing: New Order – Blue Monday." {
@@ -757,7 +757,7 @@ func TestClearqNeedsPlaybackControl(t *testing.T) {
 func TestChatSkipsAndClearsAreLogged(t *testing.T) {
 	b, _ := newDJ(t, access.PlaybackControl)
 	ctx := t.Context()
-	if _, err := b.db.LinkVoiceIdentity(ctx, b.owner.ID, aliceTS.UID, now); err != nil {
+	if _, err := b.db.LinkVoiceIdentity(ctx, b.owner.ID, voice.TeamSpeak3.IdentityKey("", aliceTS.UID), now); err != nil {
 		t.Fatal(err)
 	}
 	b.say(stranger, "!q blue monday")

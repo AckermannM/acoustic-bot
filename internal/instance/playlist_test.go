@@ -13,6 +13,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -44,7 +45,7 @@ func newPlaylistManager(t *testing.T, fallback func(ctx context.Context, id int6
 	p := &voicetest.Platform{Channels: channels}
 	rec := &played{}
 	m := instance.NewManager(instance.Options{
-		Platform:   p,
+		Platforms:  voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:    backoff,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     rec.decode,
@@ -367,7 +368,7 @@ func TestAPlaylistStartedAtATrackThatDoesNotStartGoesOnWithTheNext(t *testing.T)
 	synctest.Test(t, func(t *testing.T) {
 		rec := &played{}
 		m := instance.NewManager(instance.Options{
-			Platform:   &voicetest.Platform{Channels: channels},
+			Platforms:  voice.Platforms{voice.TeamSpeak3: &voicetest.Platform{Channels: channels}},
 			Backoff:    backoff,
 			NewEncoder: audiotest.NewEncoderFunc(),
 			Decode: func(path string, at time.Duration) (io.ReadCloser, error) {

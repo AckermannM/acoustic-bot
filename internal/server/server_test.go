@@ -20,6 +20,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/instance"
 	"github.com/AckermannM/acoustic-bot/internal/server"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -71,7 +72,7 @@ func options(t *testing.T, db server.Store) server.Options {
 	return server.Options{
 		Routes:      egress.NewRouter(egress.RouterOptions{Store: es, Hub: hub, Features: switches}).Routes(),
 		Store:       db,
-		Instances:   instance.NewManager(instance.Options{Platform: &voicetest.Platform{}}),
+		Instances:   instance.NewManager(instance.Options{Platforms: voice.Platforms{voice.TeamSpeak3: &voicetest.Platform{}}}),
 		Blobs:       blobs,
 		Probe:       fakeProbe,
 		Cover:       fakeCover,

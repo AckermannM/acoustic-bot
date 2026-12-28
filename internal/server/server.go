@@ -21,6 +21,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/linkjobs"
 	"github.com/AckermannM/acoustic-bot/internal/mail"
 	"github.com/AckermannM/acoustic-bot/internal/store"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 // Store is the database the API works on.
@@ -43,7 +44,7 @@ type Store interface {
 	CreateLinkCode(ctx context.Context, userID int64, now time.Time) (string, time.Time, error)
 	VoiceIdentities(ctx context.Context) ([]store.VoiceIdentity, error)
 	UserVoiceIdentities(ctx context.Context, userID int64) ([]store.VoiceIdentity, error)
-	LinkVoiceIdentity(ctx context.Context, userID int64, uid string, now time.Time) (store.VoiceIdentity, error)
+	LinkVoiceIdentity(ctx context.Context, userID int64, k voice.IdentityKey, now time.Time) (store.VoiceIdentity, error)
 	UnlinkVoiceIdentity(ctx context.Context, userID, id int64) error
 
 	CreateInvite(ctx context.Context, email string, by int64, now, expires time.Time) (store.Invite, string, error)
@@ -81,7 +82,7 @@ type Store interface {
 	CreateInstance(ctx context.Context, set store.InstanceSettings, id store.InstanceIdentity, now time.Time) (store.Instance, error)
 	Instances(ctx context.Context) ([]store.Instance, error)
 	Instance(ctx context.Context, id int64) (store.Instance, error)
-	UpdateInstance(ctx context.Context, id int64, set store.InstanceSettings) error
+	UpdateInstance(ctx context.Context, id int64, set store.InstanceSettings, newSecret *string) error
 	SetInstanceConnected(ctx context.Context, id int64, connected bool) error
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
 	SetInstanceRepeat(ctx context.Context, id int64, mode store.RepeatMode) error
@@ -343,6 +344,7 @@ func (a *api) routes() []route {
 
 		{"GET /api/v1/instances", signedIn.withScope(access.ScopePlaybackRead), a.listInstances},
 		{"POST /api/v1/instances", requires(access.ManageInstances), a.createInstance},
+		{"POST /api/v1/instances/check-account", requires(access.ManageInstances), a.checkAccount},
 		{"GET /api/v1/instances/where-i-am", whereIAmNeed, a.getWhereIAm},
 		{"GET /api/v1/instances/{id}", onInstance().withScope(access.ScopePlaybackRead), a.getInstance},
 		{"PATCH /api/v1/instances/{id}", onInstance(access.InstanceSettings), a.editInstance},

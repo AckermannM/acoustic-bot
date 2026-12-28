@@ -243,7 +243,11 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c *caller) {
 				internalError(w, r, "look up Instance", err)
 				return
 			}
-			if !access.SameVoiceServer(g.Subject.VoiceServer, in.Settings.ServerAddress) {
+			if !in.Identity.Platform.Properties().ServerGroups {
+				writeError(w, http.StatusBadRequest, "Server groups are TeamSpeak 3's: the Instance is on another Voice platform.")
+				return
+			}
+			if !access.SameVoiceServer(in.Identity.Platform, g.Subject.VoiceServer, in.Settings.ServerAddress) {
 				writeError(w, http.StatusBadRequest, "The Instance connects to another Voice server, "+in.Settings.ServerAddress+".")
 				return
 			}

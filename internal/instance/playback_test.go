@@ -11,6 +11,7 @@ import (
 
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -40,7 +41,7 @@ func newPlayingManager(t *testing.T, src func() *audiotest.Source) (*instance.Ma
 	p := &voicetest.Platform{Channels: channels}
 	s := &sources{made: map[string]*audiotest.Source{}, new: src}
 	m := instance.NewManager(instance.Options{
-		Platform:   p,
+		Platforms:  voice.Platforms{voice.TeamSpeak3: p},
 		Backoff:    backoff,
 		NewEncoder: audiotest.NewEncoderFunc(),
 		Decode:     s.decode,

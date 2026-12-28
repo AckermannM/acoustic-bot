@@ -20,6 +20,9 @@ type Encoder struct {
 	frames chan []byte
 	once   sync.Once
 	done   chan struct{}
+
+	mu      sync.Mutex
+	bitrate int
 }
 
 var _ audio.Encoder = (*Encoder)(nil)
@@ -47,6 +50,20 @@ func (e *Encoder) ReadFrame() ([]byte, error) {
 	}
 }
 
+// SetBitrate records the bitrate, which changes nothing about the frames.
+func (e *Encoder) SetBitrate(bitrate int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.bitrate = bitrate
+}
+
+// Bitrate returns the bitrate set last, 0 if none was.
+func (e *Encoder) Bitrate() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.bitrate
+}
+
 func (e *Encoder) Close() error {
 	e.once.Do(func() { close(e.done) })
 	return nil
@@ -64,8 +81,12 @@ func (e *Encoder) Closed() bool {
 
 // NewEncoderFunc returns a function that makes fake Encoders, for code that
 // starts its own.
-func NewEncoderFunc() func() (audio.Encoder, error) {
-	return func() (audio.Encoder, error) { return NewEncoder(), nil }
+func NewEncoderFunc() func(bitrate int) (audio.Encoder, error) {
+	return func(bitrate int) (audio.Encoder, error) {
+		e := NewEncoder()
+		e.SetBitrate(bitrate)
+		return e, nil
+	}
 }
 
 // Source is PCM audio in memory.

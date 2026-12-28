@@ -12,6 +12,7 @@ import (
 	"github.com/AckermannM/acoustic-bot/internal/audio"
 	"github.com/AckermannM/acoustic-bot/internal/audio/audiotest"
 	"github.com/AckermannM/acoustic-bot/internal/instance"
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 	"github.com/AckermannM/acoustic-bot/internal/voice/voicetest"
 )
 
@@ -44,9 +45,9 @@ func newSoundManager(t *testing.T, srcs map[string]func() *audiotest.Source) (*i
 	b := &byPath{srcs: srcs, made: map[string]*audiotest.Source{}}
 	encoders := new(atomic.Int32)
 	m := instance.NewManager(instance.Options{
-		Platform: p,
-		Backoff:  backoff,
-		NewEncoder: func() (audio.Encoder, error) {
+		Platforms: voice.Platforms{voice.TeamSpeak3: p},
+		Backoff:   backoff,
+		NewEncoder: func(int) (audio.Encoder, error) {
 			encoders.Add(1)
 			return audiotest.NewEncoder(), nil
 		},

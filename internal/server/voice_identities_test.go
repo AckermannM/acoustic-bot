@@ -3,9 +3,12 @@ package server_test
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AckermannM/acoustic-bot/internal/voice"
 )
 
 type linkCodeBody struct {
@@ -14,8 +17,10 @@ type linkCodeBody struct {
 }
 
 type voiceIdentityBody struct {
-	ID  int64  `json:"id"`
-	UID string `json:"uid"`
+	ID           int64  `json:"id"`
+	Platform     string `json:"platform"`
+	Installation string `json:"installation"`
+	UID          string `json:"uid"`
 }
 
 func (c *client) voiceIdentities() []voiceIdentityBody {
@@ -40,7 +45,7 @@ func TestAUserLinksAVoiceIdentityWithACodeAndCanUnlinkIt(t *testing.T) {
 		t.Fatalf("link code = %+v", code)
 	}
 	// What the bot does when bob sends !link <code> in chat.
-	if u, err := h.db.RedeemLinkCode(t.Context(), code.Code, "uid-bob=", time.Now()); err != nil || u.ID != bobUser.ID {
+	if u, err := h.db.RedeemLinkCode(t.Context(), code.Code, voice.TeamSpeak3.IdentityKey("", "uid-bob="), time.Now()); err != nil || u.ID != bobUser.ID {
 		t.Fatalf("redeem = %+v, %v; want bob", u, err)
 	}
 
@@ -98,6 +103,51 @@ func TestAUserManagerSetsLinksByHand(t *testing.T) {
 	}
 	if got := bob.voiceIdentities(); len(got) != 0 {
 		t.Errorf("after unlink: %+v, want none", got)
+	}
+}
+
+func TestVoiceIdentitiesNameTheirPlatformAndInstallation(t *testing.T) {
+	h := newHost(t)
+	bob, bobUser := h.addUser("bob")
+	links := fmt.Sprintf("/api/v1/users/%d/voice-identities", bobUser.ID)
+	for _, body := range []string{
+		`{"uid":"501"}`,
+		`{"platform":"fluxer","installation":" Fluxer.example.org:443/ ","uid":"501"}`,
+		`{"platform":"fluxer","installation":"https://fluxer.example.com","uid":"501"}`,
+	} {
+		if res := h.owner.do(http.MethodPost, links, body); res.Code != http.StatusCreated {
+			t.Fatalf("link %s: status = %d, body %s", body, res.Code, res.Body)
+		}
+	}
+
+	got := bob.voiceIdentities()
+	for i := range got {
+		got[i].ID = 0
+	}
+	want := []voiceIdentityBody{
+		{Platform: "teamspeak3", UID: "501"},
+		{Platform: "fluxer", Installation: "https://fluxer.example.org", UID: "501"},
+		{Platform: "fluxer", Installation: "https://fluxer.example.com", UID: "501"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("bob's Voice identities = %+v, want %+v", got, want)
+	}
+
+	for name, body := range map[string]string{
+		"an unknown platform":           `{"platform":"mumble","uid":"501"}`,
+		"no installation":               `{"platform":"fluxer","uid":"501"}`,
+		"what is no installation":       `{"platform":"fluxer","installation":"https://x.example.org/app","uid":"501"}`,
+		"a name for a user ID":          `{"platform":"fluxer","installation":"fluxer.example.org","uid":"bob"}`,
+		"an installation for TeamSpeak": `{"installation":"fluxer.example.org","uid":"501"}`,
+	} {
+		if res := h.owner.do(http.MethodPost, links, body); res.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", name, res.Code)
+		}
+	}
+	// The same account, its installation written differently, is taken.
+	if res := h.owner.do(http.MethodPost, "/api/v1/users/1/voice-identities",
+		`{"platform":"fluxer","installation":"HTTPS://FLUXER.example.org","uid":"501"}`); res.Code != http.StatusConflict {
+		t.Errorf("bob's account for the Owner: status = %d, want 409", res.Code)
 	}
 }
 

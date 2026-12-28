@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -39,22 +38,6 @@ func (r *Router) links() []Command {
 	}
 }
 
-// urlMarkup is how TeamSpeak marks links in chat: [URL]link[/URL], or
-// [URL=link]text[/URL].
-var urlMarkup = regexp.MustCompile(`(?i)^\[url(?:=([^\]]+))?\](.*)\[/url\]$`)
-
-// linkArg is the link a link command was sent, without TeamSpeak's
-// markup.
-func linkArg(args string) string {
-	if m := urlMarkup.FindStringSubmatch(args); m != nil {
-		if m[1] != "" {
-			return strings.TrimSpace(m[1])
-		}
-		return strings.TrimSpace(m[2])
-	}
-	return args
-}
-
 // streamLink plays the link c names as a Stream now, or adds it to the
 // Queue.
 func (r *Router) streamLink(c Call, now bool) string {
@@ -80,7 +63,7 @@ func (r *Router) streamLink(c Call, now bool) string {
 // time says nothing else, so that the channel stays quiet.
 func (r *Router) linkCommand(c Call, name string, timeout time.Duration,
 	start func(ctx context.Context, link string) *linkjobs.Job, answer func(ctx context.Context, job *linkjobs.Job) string) string {
-	link := linkArg(c.Args)
+	link := c.Instance.Identity.Platform.PlainLink(c.Args)
 	if link == "" {
 		return fmt.Sprintf("Send %s%s <link>, such as a YouTube link.", c.Prefix(), name)
 	}
