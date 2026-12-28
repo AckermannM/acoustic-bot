@@ -51,7 +51,6 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 		client:      client,
 		gateway:     in.NewSession(cfg.Identity),
 		events:      fluxer.NewRouter(),
-		community:   newCommunity(cfg.Community),
 		gatewayDone: make(chan struct{}),
 		done:        make(chan struct{}),
 		messages:    make(chan voice.Message, messageBuffer),
@@ -60,6 +59,7 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 	s.events.OnError = func(event string, err error) {
 		log.Error("couldn't handle an event from Fluxer", "event", event, "err", err)
 	}
+	s.community = newCommunity(cfg.Community, s.changed)
 	s.community.listen(s.events)
 	s.place = newPlace(cfg.Community, s.gateway, join, s.events, s.changed, s.lost)
 	s.gateway.Logger = log.With("lib", "fluxer-go")
@@ -159,7 +159,7 @@ func (s *session) Channel() voice.Channel {
 	if ch, ok := s.community.voiceChannel(id); ok {
 		return ch
 	}
-	return voice.Channel{ID: id}
+	return voice.Channel{ID: id, Bitrate: defaultBitrate}
 }
 
 func (s *session) Channels() []voice.Channel { return s.community.voiceChannels() }

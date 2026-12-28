@@ -10,19 +10,24 @@ import (
 	"github.com/invaliduser231/fluxer-go"
 )
 
+// defaultBitrate is that of a voice channel that has none set, in bit/s.
+const defaultBitrate = 64_000
+
 // community is what the gateway says about the Session's community.
 type community struct {
 	id string
 	// loaded is closed once the community is known.
 	loaded chan struct{}
+	// changed is called after the channels changed.
+	changed func()
 
 	mu       sync.Mutex
 	known    bool
 	channels map[string]fluxer.Channel
 }
 
-func newCommunity(id string) *community {
-	return &community{id: id, loaded: make(chan struct{}), channels: map[string]fluxer.Channel{}}
+func newCommunity(id string, changed func()) *community {
+	return &community{id: id, loaded: make(chan struct{}), changed: changed, channels: map[string]fluxer.Channel{}}
 }
 
 // listen keeps c up to date with the events on r.
@@ -31,6 +36,7 @@ func (c *community) listen(r *fluxer.Router) {
 		if e.ID != c.id {
 			return
 		}
+		defer c.changed()
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		// It comes again after an outage, whole each time.
@@ -50,6 +56,7 @@ func (c *community) listen(r *fluxer.Router) {
 		if e.GuildID != c.id {
 			return
 		}
+		defer c.changed()
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		delete(c.channels, e.ID)
@@ -60,6 +67,7 @@ func (c *community) put(guildID string, chs ...fluxer.Channel) {
 	if guildID != c.id {
 		return
 	}
+	defer c.changed()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, ch := range chs {
@@ -116,7 +124,7 @@ func byPosition(a, b fluxer.Channel) int {
 // describe returns a voice channel as the voice seam has it. Its category, if
 // any, is part of the path but no channel one could join.
 func describe(ch, category fluxer.Channel) voice.Channel {
-	out := voice.Channel{ID: ch.ID, Name: ch.Name, Path: ch.Name}
+	out := voice.Channel{ID: ch.ID, Name: ch.Name, Path: ch.Name, Bitrate: cmp.Or(ch.Bitrate, defaultBitrate)}
 	if category.Name != "" {
 		out.Path = category.Name + "/" + ch.Name
 	}

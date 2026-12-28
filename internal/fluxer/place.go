@@ -56,6 +56,10 @@ type place struct {
 	// channelID is the channel the bot is in, and connID its connection to
 	// voice, "" while it has none.
 	channelID, connID string
+	// token is the latest the gateway granted, and room the one joined with
+	// it, nil until it is and once the bot is out of voice.
+	token string
+	room  Room
 	// change is the join or move under way, or nil.
 	change *change
 	// passing is set from a move of the bot's own until the gateway has
@@ -82,11 +86,36 @@ func newPlace(community string, gateway *fluxer.Session, join JoinRoom, events *
 	p := &place{community: community, gateway: gateway, module: fluxer.NewRouter(),
 		moved: moved, lost: lost, left: make(chan struct{})}
 	p.manager = fluxervoice.NewManager(gateway, p.module)
-	p.manager.Connect = connector(join)
+	p.manager.Connect = connector(p.enter(join))
 	fluxer.On(events, p.onGrant)
 	fluxer.On(events, p.onRefusal)
 	fluxer.On(events, func(e *fluxer.VoiceStateUpdate) { p.onState(e.VoiceState) })
 	return p
+}
+
+// enter wraps join so that p knows the room the bot is in.
+func (p *place) enter(join JoinRoom) JoinRoom {
+	return func(ctx context.Context, endpoint, token string, events RoomEvents) (Room, error) {
+		room, err := join(ctx, endpoint, token, events)
+		if err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		// Another grant may have come meanwhile, for another room.
+		if token == p.token && !p.leaving {
+			p.room = room
+		}
+		return room, nil
+	}
+}
+
+// currentRoom returns the room the bot is in, or nil: outside voice, and from
+// the moment the gateway lets it into another room until it has joined it.
+func (p *place) currentRoom() Room {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.room
 }
 
 // pass hands an event that place has seen to the voice module.
@@ -106,6 +135,7 @@ func (p *place) onGrant(e *fluxer.VoiceServerUpdate) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.connID = e.ConnectionID
+	p.token, p.room = e.Token, nil
 	if p.change != nil {
 		p.change.granted = true
 	}
@@ -153,7 +183,7 @@ func (p *place) onState(s fluxer.VoiceState) {
 		p.mu.Unlock()
 		return
 	}
-	p.channelID, p.connID = "", ""
+	p.channelID, p.connID, p.room = "", "", nil
 	leaving := p.leaving
 	if leaving {
 		close(p.left)
@@ -256,7 +286,7 @@ func (p *place) leave(ctx context.Context) error {
 	ctx, stop := context.WithTimeout(ctx, leaveTimeout)
 	defer stop()
 	p.mu.Lock()
-	p.leaving = true
+	p.leaving, p.room = true, nil
 	if p.change != nil {
 		p.change.cancel(errLeaving)
 	}
