@@ -30,10 +30,12 @@ type session struct {
 	stopGateway context.CancelFunc
 	gatewayDone chan struct{}
 
-	chat    chat
-	closing sync.Once
-	done    chan struct{}
-	changes chan struct{}
+	chat     chat
+	status   *customStatus
+	nickname *nickname
+	closing  sync.Once
+	done     chan struct{}
+	changes  chan struct{}
 
 	mu sync.Mutex
 	// over is set, and done, changes and the chat's messages closed, when
@@ -60,10 +62,17 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 	s.events.OnError = func(event string, err error) {
 		log.Error("couldn't handle an event from Fluxer", "event", event, "err", err)
 	}
-	s.community.listen(s.events, s.changed, s.lost)
+	s.nickname = newNickname(client, s.community, s.changed, log)
+	s.nickname.set(cfg.Nickname)
+	s.community.listen(s.events, func() {
+		s.nickname.recheck()
+		s.changed()
+	}, s.lost)
 	s.presence.listen(s.events, s.changed, s.lookUp)
 	s.place = newPlace(cfg.Community, s.gateway, join, s.community.barred, s.events, s.changed, s.lost)
 	s.listenToChat(s.events)
+	s.status = newCustomStatus(s.gateway, log)
+	s.status.listen(s.events)
 	s.gateway.Logger = log.With("lib", "fluxer-go")
 	s.gateway.IgnoredEvents = []string{"TYPING_START", "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE"}
 	s.gateway.Handler = func(event string, data json.RawMessage) {
@@ -79,6 +88,7 @@ func (s *session) start(ctx context.Context, channelID string) error {
 	gatewayCtx, stop := context.WithCancel(context.Background())
 	s.stopGateway = stop
 	go s.readDirectMessages()
+	go s.status.run(s.done)
 	go func() {
 		err := s.gateway.Run(gatewayCtx)
 		close(s.gatewayDone)
@@ -93,6 +103,7 @@ func (s *session) start(ctx context.Context, channelID string) error {
 	case <-ctx.Done():
 		return context.Cause(ctx)
 	}
+	go s.nickname.run(s.done)
 	if err := s.joinable(channelID); err != nil {
 		return err
 	}
@@ -125,6 +136,7 @@ func (s *session) close(err error) {
 		if leaveErr := s.place.leave(ctx); leaveErr != nil {
 			s.log.Warn("couldn't leave the voice channel cleanly", "err", leaveErr)
 		}
+		s.status.clear()
 		s.stopGateway()
 		<-s.gatewayDone
 

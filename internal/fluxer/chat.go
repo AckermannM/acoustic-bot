@@ -20,10 +20,6 @@ const (
 	memberTimeout = 10 * time.Second
 )
 
-// errNoNowPlaying fails what would show what is playing: that isn't
-// supported yet.
-var errNoNowPlaying = errors.New("showing what is playing isn't supported on Fluxer yet")
-
 // chat is what people write to the bot, directly or in the text chat of the
 // voice channel it is in.
 type chat struct {
@@ -144,7 +140,3 @@ func (s *session) write(ctx context.Context, channelID, text string) error {
 	})
 	return err
 }
-
-func (s *session) SendChannelMessage(context.Context, string) error { return errNoNowPlaying }
-
-func (s *session) SetDescription(context.Context, string) error { return errNoNowPlaying }

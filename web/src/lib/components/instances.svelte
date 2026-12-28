@@ -154,6 +154,11 @@
             Nobody hears it: {i.status.channel.silenced}.
           </p>
         {/if}
+        {#if i.status.nicknameProblem}
+          <p class="text-sm text-muted-foreground" role="status">
+            It has another name on the Voice server: {i.status.nicknameProblem}.
+          </p>
+        {/if}
         {#if editing === i.id}
           <InstanceForm
             instance={i}

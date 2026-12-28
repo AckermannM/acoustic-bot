@@ -425,18 +425,15 @@
       Chat commands start with it, such as {commandPrefix || "!"}help.
     </p>
   </div>
-  {#if traits.nowPlaying}
-    <fieldset class="grid gap-2">
-      <legend class="mb-2 text-sm font-medium">When a Track starts</legend>
-      <label class="flex items-center gap-2 text-sm">
-        <input type="checkbox" bind:checked={nowPlayingInChat} /> Announce it in the channel's chat
-      </label>
-      <label class="flex items-center gap-2 text-sm">
-        <input type="checkbox" bind:checked={nowPlayingInDescription} /> Show it in the Instance's
-        description on the Voice server
-      </label>
-    </fieldset>
-  {/if}
+  <fieldset class="grid gap-2">
+    <legend class="mb-2 text-sm font-medium">When a Track starts</legend>
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" bind:checked={nowPlayingInChat} /> Announce it in the channel's chat
+    </label>
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" bind:checked={nowPlayingInDescription} /> Show it in {traits.nowPlayingIn}
+    </label>
+  </fieldset>
   <div class="grid gap-2">
     <Label for="{key}-talk-duck">Volume while others talk (%)</Label>
     <Input
@@ -531,8 +528,8 @@
   {/if}
   {#if editing && instance?.status.state !== "disconnected"}
     <p class="text-sm text-muted-foreground sm:col-span-2">
-      A connected Instance uses {traits.botAccounts ? "a new token, channel or nickname" : "new server, channel and nickname settings"}
-      the next time it connects; how it behaves in its channel changes at once.
+      A connected Instance uses {traits.botAccounts ? "a new token or channel" : "new server, channel and nickname settings"}
+      the next time it connects; {traits.botAccounts ? "its nickname and " : ""}how it behaves in its channel changes at once.
     </p>
   {/if}
   <div class="flex gap-2 sm:col-span-2">

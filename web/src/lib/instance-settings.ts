@@ -8,8 +8,8 @@ export type PlatformTraits = {
   identity: string;
   /** Whether it uses a bot account in a community, instead of a generated identity and passwords. */
   botAccounts: boolean;
-  /** Whether what plays can be announced in chat and shown on the Instance. */
-  nowPlaying: boolean;
+  /** Where the Instance shows what plays, besides its channel's chat. */
+  nowPlayingIn: string;
   /** Whom Follow me follows, in the words of the platform. */
   follow: string;
   /** Whether it tells bots from people, so that a bot in the channel is no company. */
@@ -21,7 +21,7 @@ export const platforms: Record<Platform, PlatformTraits> = {
     name: "TeamSpeak 3",
     identity: "TeamSpeak UID",
     botAccounts: false,
-    nowPlaying: true,
+    nowPlayingIn: "the Instance's description on the Voice server",
     follow: "A client's TeamSpeak UID: the Instance moves to whichever channel they move to.",
     tellsBots: false,
   },
@@ -29,7 +29,7 @@ export const platforms: Record<Platform, PlatformTraits> = {
     name: "Fluxer",
     identity: "Bot account ID",
     botAccounts: true,
-    nowPlaying: false,
+    nowPlayingIn: "the bot account's custom status",
     follow:
       "Someone's Fluxer user ID, a number they get with \"Copy user ID\" in their own account menu: the Instance moves to whichever voice channel they move to, if the bot account can join it.",
     tellsBots: true,
@@ -66,13 +66,15 @@ export type InstanceFields = {
  * Instance (isNew unset) nothing that is fixed once it is created.
  */
 export function settingsFor(platform: Platform, f: InstanceFields, isNew: boolean): InstanceSettings {
-  const { botAccounts, nowPlaying } = platforms[platform];
-  const { name, nickname, commandPrefix, serverAddress } = f;
+  const { botAccounts } = platforms[platform];
+  const { name, nickname, commandPrefix, serverAddress, nowPlayingInChat, nowPlayingInDescription } = f;
   const { talkDuckVolume, aloneMode, followUid, rememberChannel, returnAfterKick } = f;
   return {
     name,
     nickname,
     commandPrefix,
+    nowPlayingInChat,
+    nowPlayingInDescription,
     talkDuckVolume,
     aloneMode,
     followUid,
@@ -92,7 +94,6 @@ export function settingsFor(platform: Platform, f: InstanceFields, isNew: boolea
           channelId: f.channelBy === "id" ? f.channelId : "",
           channelPassword: f.channelPassword,
         }),
-    ...(nowPlaying ? { nowPlayingInChat: f.nowPlayingInChat, nowPlayingInDescription: f.nowPlayingInDescription } : {}),
   };
 }
 

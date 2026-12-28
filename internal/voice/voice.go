@@ -133,8 +133,9 @@ type Session interface {
 	Reply(ctx context.Context, m Message, text string) error
 	// SendChannelMessage says text in the Session's channel.
 	SendChannelMessage(ctx context.Context, text string) error
-	// SetDescription sets the Session's own description on the Voice
-	// server; "" clears it.
+	// SetDescription shows text beside the Session on the Voice server, as
+	// its description or whatever the platform has instead, such as Fluxer's
+	// custom status; "" clears it.
 	SetDescription(ctx context.Context, text string) error
 	// Clients returns the other clients on the Voice server, in every
 	// channel: people and bots, not the Session itself and not server
@@ -142,10 +143,22 @@ type Session interface {
 	Clients() []Client
 	// Changes has a value after something an Instance reacts to changed:
 	// the Session's own channel, its bitrate or whether the Session is heard
-	// there, which channel a client is in, a client joining or leaving, or
+	// there, a Renamer's NicknameProblem, which channel a client is in, a client joining or leaving, or
 	// who talks. Changes that come while nobody reads collapse into one. It
 	// is closed when the Session ends.
 	Changes() <-chan struct{}
+}
+
+// Renamer is the part of a Session on a platform where the nickname is set
+// after connecting, and can change without connecting again. On others a
+// nickname is used from the next connect on.
+type Renamer interface {
+	// SetNickname gives the Session another nickname, soon.
+	SetNickname(nickname string)
+	// NicknameProblem says why the Session goes by another name than the
+	// nickname it was given, "" if nothing is known to be wrong. A change of
+	// it is signalled on Changes.
+	NicknameProblem() string
 }
 
 // Client is someone else connected to the Voice server.

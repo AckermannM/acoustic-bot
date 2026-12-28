@@ -147,7 +147,7 @@ export type Instance = {
   commandPrefix: string;
   /** Whether a Track that starts is announced in the channel's chat. */
   nowPlayingInChat: boolean;
-  /** Whether the Track playing is shown in the Instance's TeamSpeak description. */
+  /** Whether the Track playing is shown in the Instance's description on TeamSpeak, or its custom status on Fluxer. */
   nowPlayingInDescription: boolean;
   /** What it repeats: nothing, the Track that plays (ahead of the Queue), or its Playlist when it ends. */
   repeat: RepeatMode;
@@ -173,6 +173,8 @@ export type Instance = {
     state: InstanceState;
     channel: Channel | null;
     error?: string;
+    /** Why it goes by another name than its nickname while connected, if so. */
+    nicknameProblem?: string;
     /** The Track it plays, paused while it reconnects. */
     playing: PlayingTrack | null;
     /** Why playing has no audio yet, or null once it has. */
