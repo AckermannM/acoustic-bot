@@ -12,11 +12,11 @@ import (
 )
 
 // onFluxer makes b's Instance one on Fluxer. The TeamSpeak one stays.
-func (b *bot) onFluxer(prefix string) (teamSpeak store.Instance) {
+func (b *bot) onFluxer() (teamSpeak store.Instance) {
 	b.t.Helper()
 	teamSpeak = b.in
 	in, err := b.db.CreateInstance(b.t.Context(), store.InstanceSettings{
-		Name: "Stage", Nickname: "Stage Bot", ServerAddress: "https://fluxer.example.org", CommandPrefix: prefix,
+		Name: "Stage", Nickname: "Stage Bot", ServerAddress: "https://fluxer.example.org", CommandPrefix: "!",
 	}, store.InstanceIdentity{Platform: voice.Fluxer, Secret: "token"}, now)
 	if err != nil {
 		b.t.Fatal(err)
@@ -28,7 +28,7 @@ func (b *bot) onFluxer(prefix string) (teamSpeak store.Instance) {
 func TestGuestGrantsApplyOnFluxer(t *testing.T) {
 	t.Run("Host-wide", func(t *testing.T) {
 		b := newBot(t, "!")
-		b.onFluxer("!")
+		b.onFluxer()
 		b.grant(access.Grant{Subject: access.Subject{Kind: access.SubjectGuests}})
 		if got := b.say(stranger, "!stop"); got != "stopped" {
 			t.Errorf("!stop = %q, want stopped", got)
@@ -36,7 +36,7 @@ func TestGuestGrantsApplyOnFluxer(t *testing.T) {
 	})
 	t.Run("one Instance", func(t *testing.T) {
 		b := newBot(t, "!")
-		teamSpeak := b.onFluxer("!")
+		teamSpeak := b.onFluxer()
 		b.grant(access.Grant{Subject: access.Subject{Kind: access.SubjectGuests}, Instance: b.in.ID})
 		if got := b.say(stranger, "!stop"); got != "stopped" {
 			t.Errorf("!stop on the Fluxer Instance = %q, want stopped", got)
@@ -48,7 +48,7 @@ func TestGuestGrantsApplyOnFluxer(t *testing.T) {
 	})
 	t.Run("another Instance", func(t *testing.T) {
 		b := newBot(t, "!")
-		teamSpeak := b.onFluxer("!")
+		teamSpeak := b.onFluxer()
 		b.grant(access.Grant{Subject: access.Subject{Kind: access.SubjectGuests}, Instance: teamSpeak.ID})
 		if got := b.say(stranger, "!stop"); got == "stopped" {
 			t.Error("the TeamSpeak Instance's Grant applied on the Fluxer Instance")
@@ -83,7 +83,7 @@ func (b *bot) linkCode() string {
 
 func TestAFluxerAccountLinkedInOneCommunityCountsInAllOfItsInstallationAndNoOther(t *testing.T) {
 	b := newBot(t, "!")
-	teamSpeak := b.onFluxer("!")
+	teamSpeak := b.onFluxer()
 	if got := b.say(anna, "!stop"); got == "stopped" || !strings.Contains(got, "!link") {
 		t.Fatalf("before linking: !stop = %q, want a refusal that points to !link", got)
 	}
@@ -119,7 +119,7 @@ func TestAFluxerAccountLinkedInOneCommunityCountsInAllOfItsInstallationAndNoOthe
 func TestATeamSpeakIdentityIsNobodysOnFluxer(t *testing.T) {
 	b := newBot(t, "!")
 	b.link(aliceTS)
-	teamSpeak := b.onFluxer("!")
+	teamSpeak := b.onFluxer()
 	if got := b.say(aliceTS, "!stop"); got == "stopped" {
 		t.Error("a Fluxer account passed for the User with the same UID on TeamSpeak")
 	}
@@ -139,7 +139,7 @@ func TestATeamSpeakIdentityIsNobodysOnFluxer(t *testing.T) {
 
 func TestACodeSentInTheVoiceChannelOnFluxerIsUsedUpAtOnce(t *testing.T) {
 	b := newBot(t, "!")
-	b.onFluxer("!")
+	b.onFluxer()
 	code := b.linkCode()
 
 	got := b.r.Handle(t.Context(), b.in.ID, voice.Message{Text: "!link " + code, From: anna, ChannelID: "11"})
@@ -162,7 +162,7 @@ func TestResetOnFluxerWorksByDirectMessageOnly(t *testing.T) {
 	var w whispers
 	b.r = chat.New(chat.Options{Store: b.db, SourceURL: sourceURL, PublicURL: publicURL, Whisper: w.send,
 		Now: func() time.Time { return now }}, stop)
-	b.onFluxer("!")
+	b.onFluxer()
 	b.say(anna, "!link "+b.linkCode())
 
 	got := b.r.Handle(t.Context(), b.in.ID, voice.Message{Text: "!reset", From: anna, ChannelID: "11"})
@@ -182,7 +182,7 @@ func TestResetOnFluxerWorksByDirectMessageOnly(t *testing.T) {
 
 func TestALinkedUserPlaysLinksOnFluxer(t *testing.T) {
 	b, p, l, _ := newLinkBot(t, both...)
-	b.onFluxer("!")
+	b.onFluxer()
 	if got := b.say(anna, "!ytstream https://x/song"); !strings.Contains(got, "!link") || len(l.asked) != 0 {
 		t.Errorf("!ytstream from someone unlinked = %q, want a refusal", got)
 	}

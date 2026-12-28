@@ -81,7 +81,7 @@
     e.preventDefault();
     await act(async () => {
       const v = newIdentity(u);
-      await linkVoiceIdentity(u.id, platforms[v.platform].botAccounts ? v : { ...v, installation: "" });
+      await linkVoiceIdentity(u.id, platforms[v.platform].installations ? v : { ...v, installation: "" });
       typeIdentity(u, { uid: "" });
     });
   }
@@ -296,7 +296,7 @@
                     <option value={id}>{p.name}</option>
                   {/each}
                 </select>
-                {#if platforms[newIdentity(u).platform].botAccounts}
+                {#if platforms[newIdentity(u).platform].installations}
                   <Input
                     class="h-8 w-auto min-w-40 flex-1"
                     placeholder="fluxer.example.org"
@@ -310,7 +310,7 @@
                 {/if}
                 <Input
                   class="h-8 w-auto min-w-40 flex-1"
-                  placeholder={platforms[newIdentity(u).platform].botAccounts ? "User ID" : "TeamSpeak UID"}
+                  placeholder={platforms[newIdentity(u).platform].uid}
                   aria-label="Voice identity to link to {u.username}"
                   required
                   bind:value={() => newIdentity(u).uid, (uid) => typeIdentity(u, { uid })}

@@ -80,9 +80,7 @@ func TestAnInstanceIsOnTeamSpeakUnlessItNamesAVoicePlatform(t *testing.T) {
 }
 
 func TestOneHostRunsInstancesOfTwoVoicePlatforms(t *testing.T) {
-	h := newHost(t)
-	fluxer := newFluxer()
-	h = h.restartedWith(voice.Platforms{voice.TeamSpeak3: h.platform, voice.Fluxer: fluxer})
+	h, fluxer := newFluxerHost(t)
 	lounge, stage := h.create(loungeJSON), h.addFluxerInstance()
 	if stage.Platform != "fluxer" {
 		t.Errorf("platform = %q, want fluxer", stage.Platform)
@@ -105,8 +103,7 @@ func TestOneHostRunsInstancesOfTwoVoicePlatforms(t *testing.T) {
 }
 
 func TestTheVoicePlatformOfAnInstanceCantBeChanged(t *testing.T) {
-	h := newHost(t)
-	h = h.restartedWith(voice.Platforms{voice.TeamSpeak3: h.platform, voice.Fluxer: newFluxer()})
+	h, _ := newFluxerHost(t)
 	in := h.create(loungeJSON)
 	target := fmt.Sprintf("/api/v1/instances/%d", in.ID)
 
@@ -123,8 +120,7 @@ func TestTheVoicePlatformOfAnInstanceCantBeChanged(t *testing.T) {
 }
 
 func TestWhatOnlyTeamSpeakHasIsRefusedOnFluxer(t *testing.T) {
-	h := newHost(t)
-	h = h.restartedWith(voice.Platforms{voice.TeamSpeak3: h.platform, voice.Fluxer: newFluxer()})
+	h, _ := newFluxerHost(t)
 	stage := h.addFluxerInstance()
 	target := fmt.Sprintf("/api/v1/instances/%d", stage.ID)
 	for name, c := range map[string]struct{ method, target, body string }{

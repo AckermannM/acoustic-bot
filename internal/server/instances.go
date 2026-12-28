@@ -260,7 +260,7 @@ func validateInstance(platform voice.PlatformID, set store.InstanceSettings) str
 		return `Alone mode is "off", "mute" or "stop".`
 	case len(set.FollowUID) > 255:
 		return "The Voice identity to follow is at most 255 bytes."
-	case set.FollowUID != "" && platform.Properties().Installations && !accountIDPattern.MatchString(set.FollowUID):
+	case set.FollowUID != "" && platform.Properties().NumericUIDs && !numericUID.MatchString(set.FollowUID):
 		return "To follow someone on " + platform.Properties().Name + ", give their user ID, which is a number."
 	}
 	return ""

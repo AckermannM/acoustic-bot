@@ -61,7 +61,8 @@ func fromFluxer(e *fluxer.APIError) bool { return e.Code != "FORBIDDEN" && e.Cod
 
 // refusals say what the codes of refused voice commands mean, and which of
 // them trying again won't fix. Fluxer's source lists them; its documentation
-// has only some.
+// has only some. What Fluxer calls a voice server is a media server here, as a
+// Voice server is the community.
 var refusals = map[string]struct {
 	permanent bool
 	reason    string
@@ -71,18 +72,18 @@ var refusals = map[string]struct {
 	"VOICE_MEMBER_TIMED_OUT":              {false, "the bot account is timed out in the community"},
 	"VOICE_CONNECTION_LIMIT_REACHED":      {false, "the bot account has too many voice connections"},
 	"VOICE_UPDATE_RATE_LIMITED":           {false, "too many attempts to join a voice channel in a short time"},
-	"VOICE_TOKEN_FAILED":                  {false, "the installation's voice server isn't available"},
-	"VOICE_ENGINE_UNAVAILABLE":            {false, "the installation's voice server isn't available"},
-	"VOICE_NOT_CONFIGURED":                {true, "the installation has no voice server"},
+	"VOICE_TOKEN_FAILED":                  {false, "the installation's media server isn't available"},
+	"VOICE_ENGINE_UNAVAILABLE":            {false, "the installation's media server isn't available"},
+	"VOICE_NOT_CONFIGURED":                {true, "the installation has no media server"},
 	"VOICE_CHANNEL_NOT_FOUND":             {true, "the community has no such voice channel"},
 	"VOICE_AGE_RESTRICTED":                {true, "the voice channel is age-restricted, and the bot account isn't allowed in"},
 	"VOICE_ACCOUNT_VERIFICATION_REQUIRED": {true, "the bot account must be verified first"},
 	"VOICE_UNCLAIMED_ACCOUNT":             {true, "the bot account must be claimed first"},
 	fluxer.VoiceP2PConsentRequired:        {true, reasonPeerToPeer},
 	fluxer.VoiceP2PUnavailable:            {true, reasonPeerToPeer},
-	// What a bot gets from Fluxer's own voice server, the successor of
+	// What a bot gets from Fluxer's own media server, the successor of
 	// LiveKit (ADR 0006).
-	"VOICE_E2EE_REQUIRED": {true, "the installation uses Fluxer's new voice server, which doesn't let bots in"},
+	"VOICE_E2EE_REQUIRED": {true, "the installation uses Fluxer's new media server, which doesn't let bots in"},
 }
 
 // Why a bot can't join a channel, also shown in the channel list.

@@ -27,6 +27,8 @@ type community struct {
 
 // access is what decides what the bot account may do in a community.
 type access struct {
+	// communityID is the community's ID.
+	communityID string
 	// owner is the ID of the community's owner, and roles its roles by ID.
 	owner string
 	roles map[string]fluxer.Role
@@ -40,7 +42,7 @@ type access struct {
 
 func newCommunity(id string) *community {
 	return &community{id: id, loaded: make(chan struct{}), channels: map[string]fluxer.Channel{},
-		access: access{roles: map[string]fluxer.Role{}}}
+		access: access{communityID: id, roles: map[string]fluxer.Role{}}}
 }
 
 // listen keeps c up to date with the events on r. It calls changed when
@@ -138,18 +140,21 @@ func nicknameOf(m fluxer.Member) string {
 	return *m.Nick
 }
 
-// limits says why the bot account can't join the voice channel ch of the
-// community with that ID, and why nobody would hear it there; "" for what
-// nothing is known to stop.
-func (a *access) limits(communityID string, ch fluxer.Channel) (unavailable, silenced string) {
+// guild returns the community as fluxer-go works out permissions with it.
+func (a *access) guild() fluxer.Guild {
+	return fluxer.Guild{ID: a.communityID, OwnerID: a.owner, Roles: slices.Collect(maps.Values(a.roles))}
+}
+
+// limits says why the bot account can't join the voice channel ch, and why
+// nobody would hear it there; "" for what nothing is known to stop.
+func (a *access) limits(ch fluxer.Channel) (unavailable, silenced string) {
 	if ch.RTCP2P {
 		unavailable = reasonPeerToPeer
 	}
 	if a.mine == nil {
 		return unavailable, ""
 	}
-	g := fluxer.Guild{ID: communityID, OwnerID: a.owner, Roles: slices.Collect(maps.Values(a.roles))}
-	may := fluxer.ChannelPermissions(g, a.self, a.mine, ch)
+	may := fluxer.ChannelPermissions(a.guild(), a.self, a.mine, ch)
 	if !may.Has(fluxer.PermViewChannel) || !may.Has(fluxer.PermConnect) {
 		unavailable = cmp.Or(unavailable, reasonMayNotJoin)
 	}
@@ -157,6 +162,13 @@ func (a *access) limits(communityID string, ch fluxer.Channel) (unavailable, sil
 		silenced = reasonMayNotTalk
 	}
 	return unavailable, silenced
+}
+
+// self returns the bot account's user ID, "" before the gateway has said it.
+func (c *community) self() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.access.self
 }
 
 // nickname returns the bot account's nickname in the community, "" for none,
@@ -168,8 +180,7 @@ func (c *community) nickname() (nickname string, mayChange bool) {
 	if a.mine == nil {
 		return a.nickname, false
 	}
-	g := fluxer.Guild{ID: c.id, OwnerID: a.owner, Roles: slices.Collect(maps.Values(a.roles))}
-	return a.nickname, fluxer.BasePermissions(g, a.self, a.mine).Has(fluxer.PermChangeNickname)
+	return a.nickname, fluxer.BasePermissions(a.guild(), a.self, a.mine).Has(fluxer.PermChangeNickname)
 }
 
 // voiceChannels returns the community's voice channels in the order Fluxer
@@ -177,7 +188,7 @@ func (c *community) nickname() (nickname string, mayChange bool) {
 func (c *community) voiceChannels() []voice.Channel {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return voiceChannels(c.id, &c.access, slices.Collect(maps.Values(c.channels)))
+	return voiceChannels(&c.access, slices.Collect(maps.Values(c.channels)))
 }
 
 // voiceChannel returns the voice channel with that ID.
@@ -188,7 +199,7 @@ func (c *community) voiceChannel(id string) (voice.Channel, bool) {
 	if !ok || ch.Type != fluxer.ChannelVoice {
 		return voice.Channel{}, false
 	}
-	return describe(c.id, &c.access, ch, c.channels[ch.ParentID]), true
+	return describe(&c.access, ch, c.channels[ch.ParentID]), true
 }
 
 // barred says why the bot can't join the channel with that ID, or "".
@@ -201,10 +212,9 @@ func (c *community) barred(id string) string {
 }
 
 // voiceChannels picks the voice channels from all channels of a community in
-// which the bot account has access a,
-// in the order Fluxer shows them: those outside a category first, then
-// category by category.
-func voiceChannels(communityID string, a *access, all []fluxer.Channel) []voice.Channel {
+// which the bot account has access a, in the order Fluxer shows them: those
+// outside a category first, then category by category.
+func voiceChannels(a *access, all []fluxer.Channel) []voice.Channel {
 	byID := make(map[string]fluxer.Channel, len(all))
 	for _, ch := range all {
 		byID[ch.ID] = ch
@@ -215,7 +225,7 @@ func voiceChannels(communityID string, a *access, all []fluxer.Channel) []voice.
 	})
 	out := make([]voice.Channel, len(chs))
 	for i, ch := range chs {
-		out[i] = describe(communityID, a, ch, byID[ch.ParentID])
+		out[i] = describe(a, ch, byID[ch.ParentID])
 	}
 	return out
 }
@@ -230,9 +240,9 @@ func byPosition(a, b fluxer.Channel) int {
 
 // describe returns a voice channel as the voice seam has it. Its category, if
 // any, is part of the path but no channel one could join.
-func describe(communityID string, a *access, ch, category fluxer.Channel) voice.Channel {
+func describe(a *access, ch, category fluxer.Channel) voice.Channel {
 	out := voice.Channel{ID: ch.ID, Name: ch.Name, Path: ch.Name, Bitrate: cmp.Or(ch.Bitrate, defaultBitrate)}
-	out.Unavailable, out.Silenced = a.limits(communityID, ch)
+	out.Unavailable, out.Silenced = a.limits(ch)
 	if category.Name != "" {
 		out.Path = category.Name + "/" + ch.Name
 	}

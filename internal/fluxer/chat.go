@@ -35,11 +35,8 @@ func newChat() chat {
 
 // listenToChat delivers what the bot should read of the events on r.
 func (s *session) listenToChat(r *fluxer.Router) {
-	// Only the gateway's goroutine uses it.
-	var self string
-	fluxer.On(r, func(e *fluxer.Ready) { self = e.User.ID })
 	fluxer.On(r, func(e *fluxer.MessageCreate) {
-		if e.Author.ID == self || e.Author.Bot || e.WebhookID != "" ||
+		if e.Author.ID == s.community.self() || e.Author.Bot || e.WebhookID != "" ||
 			e.Type != fluxer.MessageDefault && e.Type != fluxer.MessageReply {
 			return
 		}

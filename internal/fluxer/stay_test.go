@@ -242,10 +242,10 @@ func TestARefusedJoinSaysWhyAndWhetherToTryAgain(t *testing.T) {
 		"VOICE_CHANNEL_FULL":             {false, "channel is full"},
 		"VOICE_MEMBER_TIMED_OUT":         {false, "timed out"},
 		"VOICE_CONNECTION_LIMIT_REACHED": {false, "too many voice connections"},
-		"VOICE_E2EE_REQUIRED":            {true, "new voice server"},
+		"VOICE_E2EE_REQUIRED":            {true, "new media server"},
 		"VOICE_P2P_CONSENT_REQUIRED":     {true, "peer-to-peer"},
 		"VOICE_P2P_UNAVAILABLE":          {true, "peer-to-peer"},
-		"VOICE_NOT_CONFIGURED":           {true, "no voice server"},
+		"VOICE_NOT_CONFIGURED":           {true, "no media server"},
 		"VOICE_ENGINE_UNAVAILABLE":       {false, "isn't available"},
 		"VOICE_CHANNEL_NOT_FOUND":        {true, "no such voice channel"},
 		"VOICE_SOMETHING_NEW":            {false, "VOICE_SOMETHING_NEW"},
@@ -339,13 +339,7 @@ func TestAMuteBotSaysSo(t *testing.T) {
 	}
 
 	// Each change is announced, so that what shows it follows.
-	drain := func() {
-		select {
-		case <-session.Changes():
-		default:
-		}
-	}
-	drain()
+	drain(session)
 	s.Mute(true)
 	eventually(t, "a moderator's mute shows", quiet)
 	<-session.Changes()

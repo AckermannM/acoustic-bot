@@ -6,8 +6,16 @@ export type PlatformTraits = {
   name: string;
   /** What the Voice server calls the Instance's public identity. */
   identity: string;
-  /** Whether it uses a bot account in a community, instead of a generated identity and passwords. */
+  /** Whether it uses a bot account in a community, instead of a generated identity. */
   botAccounts: boolean;
+  /** Whether its Voice servers and channels can have passwords. */
+  passwords: boolean;
+  /** Whether it consists of installations that each have accounts of their own. */
+  installations: boolean;
+  /** Whether its Voice servers have server groups, which Grants can go to. */
+  serverGroups: boolean;
+  /** What a Voice identity on it is, as a hint where one is typed. */
+  uid: string;
   /** Where the Instance shows what plays, besides its channel's chat. */
   nowPlayingIn: string;
   /** Whom Follow me follows, in the words of the platform. */
@@ -21,6 +29,10 @@ export const platforms: Record<Platform, PlatformTraits> = {
     name: "TeamSpeak 3",
     identity: "TeamSpeak UID",
     botAccounts: false,
+    passwords: true,
+    installations: false,
+    serverGroups: true,
+    uid: "TeamSpeak UID",
     nowPlayingIn: "the Instance's description on the Voice server",
     follow: "A client's TeamSpeak UID: the Instance moves to whichever channel they move to.",
     tellsBots: false,
@@ -29,6 +41,10 @@ export const platforms: Record<Platform, PlatformTraits> = {
     name: "Fluxer",
     identity: "Bot account ID",
     botAccounts: true,
+    passwords: false,
+    installations: true,
+    serverGroups: false,
+    uid: "User ID",
     nowPlayingIn: "the bot account's custom status",
     follow:
       "Someone's Fluxer user ID, a number they get with \"Copy user ID\" in their own account menu: the Instance moves to whichever voice channel they move to, if the bot account can join it.",

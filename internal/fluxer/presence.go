@@ -16,11 +16,9 @@ const lookUpSize = 100
 
 // presence is who is in which voice channel of the Session's community.
 type presence struct {
-	community string
+	community *community
 
 	mu sync.Mutex
-	// self is the bot account's user ID.
-	self string
 	// devices are the connections to voice, the bot's own left out, by
 	// connection ID: someone can be in voice with several devices.
 	devices map[string]device
@@ -45,7 +43,7 @@ type person struct {
 	known bool
 }
 
-func newPresence(community string) *presence {
+func newPresence(community *community) *presence {
 	return &presence{community: community, devices: map[string]device{}, people: map[string]person{}}
 }
 
@@ -54,14 +52,9 @@ func newPresence(community string) *presence {
 // voice of whom Fluxer said no more than that; neither may block. The answer
 // to lookUp arrives as an event.
 func (p *presence) listen(r *fluxer.Router, changed func(), lookUp func(userIDs []string)) {
-	fluxer.On(r, func(e *fluxer.Ready) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.self = e.User.ID
-	})
 	// update runs f under p.mu, for an event of the guild with that ID.
 	update := func(guildID string, f func()) {
-		if guildID != p.community {
+		if guildID != p.community.id {
 			return
 		}
 		p.mu.Lock()
@@ -141,7 +134,7 @@ func (p *presence) strangers() []string {
 
 // put notes where a connection is now, "" being out of voice. p.mu is held.
 func (p *presence) put(s fluxer.VoiceState) {
-	if s.UserID == "" || s.UserID == p.self {
+	if s.UserID == "" || s.UserID == p.community.self() {
 		return
 	}
 	id := cmp.Or(s.ConnectionID, s.UserID)

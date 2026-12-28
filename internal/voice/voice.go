@@ -12,10 +12,6 @@ import (
 
 // Platform connects Instances to the Voice servers of one Voice platform.
 type Platform interface {
-	// NewIdentity generates a fresh identity for a new Instance, or returns
-	// ErrNoNewIdentity on a platform whose identities can't be generated,
-	// such as Fluxer's bot accounts.
-	NewIdentity(ctx context.Context) (Identity, error)
 	// Connect connects to a Voice server and returns once the server view
 	// is ready, with the Session in the channel cfg names if the server has
 	// it. It
@@ -31,6 +27,13 @@ type Identity struct {
 	// Public is what the Voice server shows of it, such as a TeamSpeak UID
 	// or a bot account's user ID.
 	Public string
+}
+
+// IdentityGenerator is the part of an adapter whose platform lets anyone make
+// an identity, unlike one with Properties.BotAccounts.
+type IdentityGenerator interface {
+	// NewIdentity generates a fresh identity for a new Instance.
+	NewIdentity(ctx context.Context) (Identity, error)
 }
 
 // AccountChecker is the part of an adapter whose platform has
@@ -217,8 +220,8 @@ var (
 	ErrRefused = errors.New("refused by the Voice server")
 )
 
-// ErrNoNewIdentity is returned by NewIdentity on a platform whose identities
-// can't be generated.
+// ErrNoNewIdentity says that a platform's identities can't be generated: its
+// adapter is no IdentityGenerator.
 var ErrNoNewIdentity = errors.New("identities can't be generated on this Voice platform")
 
 var (

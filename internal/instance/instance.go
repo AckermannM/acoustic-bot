@@ -357,7 +357,11 @@ func (m *Manager) NewIdentity(ctx context.Context, platform voice.PlatformID) (v
 	if err != nil {
 		return voice.Identity{}, err
 	}
-	return p.NewIdentity(ctx)
+	generator, ok := p.(voice.IdentityGenerator)
+	if !ok {
+		return voice.Identity{}, voice.ErrNoNewIdentity
+	}
+	return generator.NewIdentity(ctx)
 }
 
 // CheckAccount signs in to the installation at address with a bot account's

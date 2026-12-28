@@ -46,11 +46,6 @@ var (
 	_ voice.AccountChecker = Platform{}
 )
 
-// NewIdentity always fails: a bot account is made on Fluxer.
-func (p Platform) NewIdentity(context.Context) (voice.Identity, error) {
-	return voice.Identity{}, voice.ErrNoNewIdentity
-}
-
 // Connect signs in to the installation and joins the voice channel cfg names
 // by ID. fluxer-go repairs a dropped gateway connection by itself; when the
 // Session is over, the Instance decides whether to try again.

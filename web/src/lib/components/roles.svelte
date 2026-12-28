@@ -8,6 +8,7 @@
   import { Label } from "$lib/components/ui/label/index.js";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { isOn, type FeatureKey, type Features } from "$lib/features";
+  import { platforms } from "$lib/instance-settings";
   import {
     createGrant,
     createRole,
@@ -240,8 +241,7 @@
   const scopeLabel = (id: number | null) =>
     id === null ? "Host-wide" : (instances.find((i) => i.id === id)?.name ?? `Instance ${id}`);
 
-  // Only TeamSpeak has server groups.
-  const hasServerGroups = (i: Instance) => i.platform === "teamspeak3";
+  const hasServerGroups = (i: Instance) => platforms[i.platform].serverGroups;
   const voiceServers = $derived([...new Set(instances.filter(hasServerGroups).map((i) => i.serverAddress))]);
 
   let confirmDialog = $state<ConfirmDialog>();
