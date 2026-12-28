@@ -10,13 +10,30 @@ export type PlatformTraits = {
   botAccounts: boolean;
   /** Whether what plays can be announced in chat and shown on the Instance. */
   nowPlaying: boolean;
-  /** Whether it reacts to who is in its channel: Follow me, Alone mode and ducking. */
-  presence: boolean;
+  /** Whom Follow me follows, in the words of the platform. */
+  follow: string;
+  /** Whether it tells bots from people, so that a bot in the channel is no company. */
+  tellsBots: boolean;
 };
 
 export const platforms: Record<Platform, PlatformTraits> = {
-  teamspeak3: { name: "TeamSpeak 3", identity: "TeamSpeak UID", botAccounts: false, nowPlaying: true, presence: true },
-  fluxer: { name: "Fluxer", identity: "Bot account ID", botAccounts: true, nowPlaying: false, presence: false },
+  teamspeak3: {
+    name: "TeamSpeak 3",
+    identity: "TeamSpeak UID",
+    botAccounts: false,
+    nowPlaying: true,
+    follow: "A client's TeamSpeak UID: the Instance moves to whichever channel they move to.",
+    tellsBots: false,
+  },
+  fluxer: {
+    name: "Fluxer",
+    identity: "Bot account ID",
+    botAccounts: true,
+    nowPlaying: false,
+    follow:
+      "Someone's Fluxer user ID, a number they get with \"Copy user ID\" in their own account menu: the Instance moves to whichever voice channel they move to, if the bot account can join it.",
+    tellsBots: true,
+  },
 };
 
 /** Everything the form holds, whichever platform it is for. */
@@ -49,12 +66,16 @@ export type InstanceFields = {
  * Instance (isNew unset) nothing that is fixed once it is created.
  */
 export function settingsFor(platform: Platform, f: InstanceFields, isNew: boolean): InstanceSettings {
-  const { botAccounts, nowPlaying, presence } = platforms[platform];
-  const { name, nickname, commandPrefix, rememberChannel, returnAfterKick, serverAddress } = f;
+  const { botAccounts, nowPlaying } = platforms[platform];
+  const { name, nickname, commandPrefix, serverAddress } = f;
+  const { talkDuckVolume, aloneMode, followUid, rememberChannel, returnAfterKick } = f;
   return {
     name,
     nickname,
     commandPrefix,
+    talkDuckVolume,
+    aloneMode,
+    followUid,
     rememberChannel,
     returnAfterKick,
     ...(isNew ? { platform } : {}),
@@ -72,7 +93,6 @@ export function settingsFor(platform: Platform, f: InstanceFields, isNew: boolea
           channelPassword: f.channelPassword,
         }),
     ...(nowPlaying ? { nowPlayingInChat: f.nowPlayingInChat, nowPlayingInDescription: f.nowPlayingInDescription } : {}),
-    ...(presence ? { talkDuckVolume: f.talkDuckVolume, aloneMode: f.aloneMode, followUid: f.followUid } : {}),
   };
 }
 

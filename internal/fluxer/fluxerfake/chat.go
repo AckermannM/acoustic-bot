@@ -11,7 +11,15 @@ import (
 // AddPerson adds someone with that nickname, "" for none, to a community and
 // returns their account.
 func (s *Server) AddPerson(community, id, username, nickname string) fluxergo.User {
-	u := fluxergo.User{ID: id, Username: username}
+	return s.addMember(community, fluxergo.User{ID: id, Username: username}, nickname)
+}
+
+// AddBot adds another bot account to a community.
+func (s *Server) AddBot(community, id, username string) {
+	s.addMember(community, fluxergo.User{ID: id, Username: username, Bot: true}, "")
+}
+
+func (s *Server) addMember(community string, u fluxergo.User, nickname string) fluxergo.User {
 	m := fluxergo.Member{User: &u, Roles: []string{}}
 	if nickname != "" {
 		m.Nick = &nickname

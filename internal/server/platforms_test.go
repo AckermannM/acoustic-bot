@@ -132,6 +132,7 @@ func TestWhatOnlyTeamSpeakHasIsRefusedOnFluxer(t *testing.T) {
 		"a Voice server's password": {http.MethodPatch, target, `{"serverPassword":"x"}`},
 		"a channel password":        {http.MethodPatch, target, `{"channelPassword":"x"}`},
 		"a move with a password":    {http.MethodPost, target + "/move", `{"channelId":"21","channelPassword":"x"}`},
+		"a TeamSpeak UID to follow": {http.MethodPatch, target, `{"followUid":"ZGVtb3VpZGZvcnRlc3Rz="}`},
 		"a bot token for TeamSpeak": {http.MethodPost, "/api/v1/instances", strings.Replace(loungeJSON, "{", `{"token":"x",`, 1)},
 		"a server-group Grant": {http.MethodPost, "/api/v1/grants", mustJSON(map[string]any{
 			"roleId": h.role("Curator").ID, "instanceId": stage.ID,

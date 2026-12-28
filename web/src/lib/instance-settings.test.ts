@@ -63,7 +63,17 @@ describe("settingsFor", () => {
       communityId: "500",
       channelId: "20",
     });
-    for (const f of ["serverPassword", "channelPassword", "channel", "followUid"]) expect(s).not.toHaveProperty(f);
+    for (const f of ["serverPassword", "channelPassword", "channel"]) expect(s).not.toHaveProperty(f);
+  });
+
+  it.each(["teamspeak3", "fluxer"] as const)("sends how an Instance on %s behaves in its channel", (platform) => {
+    expect(settingsFor(platform, fields, false)).toMatchObject({
+      talkDuckVolume: 40,
+      aloneMode: "mute",
+      followUid: "uid=",
+      rememberChannel: true,
+      returnAfterKick: false,
+    });
   });
 
   it("sends an existing Fluxer Instance a new token once one is typed", () => {

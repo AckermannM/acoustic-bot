@@ -3,6 +3,7 @@ package instance_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -151,6 +152,36 @@ func TestAloneInItsChannelTheInstanceStopsAndResumesTheTrackWhereItWas(t *testin
 	})
 }
 
+// Two Instances in one channel must not keep each other playing, nor turn
+// each other down.
+func TestAnotherBotIsNeitherCompanyNorTalk(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p, _ := newBehavingManager(t, func() *audiotest.Source { return audiotest.Tone(60*framesPerSecond, 1000) })
+		m.SetVolume(7, 100)
+		m.SetBehaviour(7, instance.Behaviour{TalkDuck: 50, Alone: store.AloneMute})
+		p.Join(voice.Client{ID: "20", UID: "uid-bot", Nickname: "Other Bot", ChannelID: "2", Bot: true})
+		p.Join(bob)
+		m.Connect(7, cfg)
+		synctest.Wait()
+		if err := m.Play(7, track); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Second)
+		p.Talk("20", true)
+		time.Sleep(5 * time.Second)
+		p.Leave(bob.ID)
+		time.Sleep(5 * time.Second)
+		p.Join(bob)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		got := levels(p.Live()[0])
+		if a, b, c := at(got, 8), at(got, 13), at(got, 18); a != 1000 || b != 0 || c != 1000 {
+			t.Errorf("levels %d, %d, %d while the bot plays, once Bob left it alone with the bot, and with Bob back; want 1000, 0, 1000", a, b, c)
+		}
+	})
+}
+
 func TestSomeoneJoiningDoesntResumeATrackAUserPaused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m, p, _ := newBehavingManager(t, func() *audiotest.Source { return audiotest.Ramp(20 * framesPerSecond) })
@@ -258,6 +289,31 @@ func TestAMovedInstanceRemembersItsChannel(t *testing.T) {
 		synctest.Wait()
 		if c := p.Live()[0].Config(); c.ChannelID != "1" || c.ChannelPassword != "spacer-secret" {
 			t.Errorf("reconnected to channel %q with password %q, want the remembered one", c.ChannelID, c.ChannelPassword)
+		}
+	})
+}
+
+// Someone else can put a Fluxer bot in a channel it can't join by itself.
+// Remembering that one would leave the Instance nowhere to come back to.
+func TestAChannelTheInstanceCantJoinIsntRemembered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLibrary(t, store.InstanceSettings{Channel: "Music"})
+		m, p := newManagerWithLibrary(t, l)
+		p.Channels = append(slices.Clone(channels), voice.Channel{ID: "4", Name: "Staff", Path: "Staff", Unavailable: "it may not join"})
+		m.SetBehaviour(l.in.ID, instance.Behaviour{TalkDuck: 50, RememberChannel: true})
+		m.Connect(l.in.ID, cfg)
+		synctest.Wait()
+
+		p.Live()[0].Drag("3")
+		synctest.Wait()
+		p.Live()[0].Drag("4")
+		synctest.Wait()
+		in, err := l.db.Instance(t.Context(), l.in.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set := in.Settings; set.ChannelID != "3" {
+			t.Errorf("channel ID = %q, want 3, the last one it can join", set.ChannelID)
 		}
 	})
 }

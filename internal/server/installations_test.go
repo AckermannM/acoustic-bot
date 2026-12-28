@@ -81,3 +81,37 @@ func TestSoundsPlayWhereTheUsersOwnAccountIs(t *testing.T) {
 		sh.clock.add(time.Minute)
 	}
 }
+
+// Follow me is after one account: not after somebody who has the same UID on
+// another platform or installation.
+func TestAnInstanceFollowsOnlyTheAccountOnItsOwnVoiceServer(t *testing.T) {
+	sh := newSoundHost(t)
+	org, com := newFluxer(), newFluxer()
+	sh.host = sh.restartedWith(voice.Platforms{
+		voice.TeamSpeak3: sh.platform,
+		voice.Fluxer:     voicetest.Installations{"https://fluxer.example.org": org, "https://fluxer.example.com": com},
+	})
+	sh.connected(inMusicJSON)
+	stage := sh.fluxerAt("Org", "https://fluxer.example.org")
+	sh.fluxerAt("Com", "https://fluxer.example.com")
+	sh.mustDo(http.MethodPatch, fmt.Sprintf("/api/v1/instances/%d", stage.ID), `{"followUid":"501"}`)
+	for _, p := range []*voicetest.Platform{sh.platform, org, com} {
+		p.Join(voice.Client{ID: "501", UID: "501", ChannelID: "20"})
+	}
+
+	sh.platform.MoveClient("501", "3")
+	com.MoveClient("501", "21")
+	time.Sleep(50 * time.Millisecond)
+	if moves := org.Live()[0].Moves(); len(moves) != 0 {
+		t.Errorf("moves = %v after the same UID moved elsewhere, want none", moves)
+	}
+	org.MoveClient("501", "21")
+	for deadline := time.Now().Add(5 * time.Second); org.Live()[0].Channel().ID != "21"; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the Instance didn't follow the account")
+		}
+	}
+	if n := len(com.Live()[0].Moves()) + len(sh.platform.Live()[0].Moves()); n != 0 {
+		t.Errorf("%d moves of the other Instances, want none", n)
+	}
+}
