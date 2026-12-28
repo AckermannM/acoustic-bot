@@ -62,6 +62,7 @@ type Server struct {
 	refuse      string
 	refuseRoom  error
 	holdRooms   chan struct{}
+	heldRooms   []string
 	endpoint    string
 	next        int
 }
@@ -72,10 +73,12 @@ type connection struct {
 	// channel is the channel the bot is shown in, "" while it isn't in the
 	// room yet.
 	channel string
+	// token is that of its latest grant.
+	token string
 }
 
 type grant struct {
-	connection, community, channel string
+	connection, community, channel, token string
 }
 
 // New starts an installation whose bot account is in no community. It stops
@@ -300,7 +303,10 @@ func (s *Server) grant(connID, community, channel string) {
 	s.mu.Lock()
 	s.next++
 	token := fmt.Sprintf("%s%d", VoiceTokenPrefix, s.next)
-	s.grants[token] = grant{connection: connID, community: community, channel: channel}
+	s.grants[token] = grant{connection: connID, community: community, channel: channel, token: token}
+	if c := s.connections[connID]; c != nil {
+		c.token = token
+	}
 	endpoint := s.endpoint
 	s.mu.Unlock()
 	s.API.Dispatch("VOICE_SERVER_UPDATE", fluxergo.VoiceServerUpdate{
@@ -341,12 +347,13 @@ func (s *Server) RefuseRoom(err error) {
 	s.refuseRoom = err
 }
 
-// HoldRooms makes joining a room take until release is called.
-func (s *Server) HoldRooms() (release func()) {
+// HoldRooms makes joining the rooms of these channels, or of all for none,
+// take until release is called.
+func (s *Server) HoldRooms(channels ...string) (release func()) {
 	hold := make(chan struct{})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.holdRooms = hold
+	s.holdRooms, s.heldRooms = hold, channels
 	return sync.OnceFunc(func() { close(hold) })
 }
 
@@ -436,9 +443,10 @@ type Room struct {
 // JoinRoom is the adapter's way into a room.
 func (s *Server) JoinRoom(ctx context.Context, _, token string, events fluxer.RoomEvents) (fluxer.Room, error) {
 	s.mu.Lock()
-	hold := s.holdRooms
+	hold, held := s.holdRooms, s.heldRooms
+	channel := s.grants[token].channel
 	s.mu.Unlock()
-	if hold != nil {
+	if hold != nil && (len(held) == 0 || slices.Contains(held, channel)) {
 		select {
 		case <-hold:
 		case <-ctx.Done():
@@ -472,13 +480,17 @@ func (s *Server) JoinRoom(ctx context.Context, _, token string, events fluxer.Ro
 const showDelay = 10 * time.Millisecond
 
 // show reports the bot in the channel of the room it joined, unless it has
-// left since.
+// left since or been granted another room: Fluxer ignores someone who joins
+// with a grant that a later one has replaced.
 func (s *Server) show(g grant) {
 	time.Sleep(showDelay)
 	s.order.Lock()
 	defer s.order.Unlock()
 	s.mu.Lock()
 	c := s.connections[g.connection]
+	if c != nil && c.token != g.token {
+		c = nil
+	}
 	if c != nil {
 		c.channel = g.channel
 	}
