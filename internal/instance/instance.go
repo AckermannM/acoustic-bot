@@ -42,6 +42,9 @@ type Status struct {
 	// Error is why the last attempt failed or the connection ended, if it
 	// did on its own.
 	Error string `json:"error,omitempty"`
+	// NicknameProblem is why the Instance goes by another name than its
+	// nickname while connected, "" if nothing is known to be wrong.
+	NicknameProblem string `json:"nicknameProblem,omitempty"`
 	// Playing is the Track the Instance plays, paused while it
 	// reconnects.
 	Playing *Track `json:"playing"`
@@ -391,7 +394,8 @@ func (m *Manager) Connect(id int64, cfg voice.Config) {
 	}
 	delete(m.ended, id)
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &run{m: m, id: id, cfg: cfg, cancel: cancel, done: make(chan struct{}), status: Status{State: Connecting}}
+	r := &run{m: m, id: id, cfg: cfg, cancel: cancel, done: make(chan struct{}),
+		announcing: make(chan struct{}, 1), status: Status{State: Connecting}}
 	m.runs[id] = r
 	go r.loop(ctx)
 	defer m.Changed(id)
@@ -418,7 +422,8 @@ func (m *Manager) Disconnect(ctx context.Context, id int64) error {
 }
 
 // Reconfigure gives a running Instance new settings for its next attempt,
-// including one after a drop. It doesn't touch a live connection.
+// including one after a drop. Of a live connection, it changes only the
+// nickname, on a platform where that works (voice.Renamer).
 // Reconfiguring an Instance that isn't running does nothing.
 func (m *Manager) Reconfigure(id int64, cfg voice.Config) {
 	m.mu.Lock()
@@ -428,8 +433,12 @@ func (m *Manager) Reconfigure(id int64, cfg voice.Config) {
 		return
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	renamed := r.cfg.Nickname != cfg.Nickname
 	r.cfg = cfg
-	r.mu.Unlock()
+	if s, ok := r.session.(voice.Renamer); ok && renamed {
+		s.SetNickname(cfg.Nickname)
+	}
 }
 
 // Move moves the connected Instance to the channel with that ID. Should
@@ -1236,8 +1245,9 @@ type run struct {
 	// changes of the description, so that only the latest of each is
 	// announced.
 	announced, described uint64
-	// announceMu keeps announcements in order.
-	announceMu sync.Mutex
+	// announcing has a value while something is announced, which keeps
+	// announcements in order.
+	announcing chan struct{}
 	// stopped is set once the run ends; nothing plays after it.
 	stopped bool
 	// ducked is set while others talk in the Instance's channel, muted
@@ -1250,8 +1260,10 @@ type run struct {
 	followTried string
 	// here is the channel the Session was last seen in, "" until it is.
 	here string
-	// shown is that channel as last announced to the Watchers.
-	shown voice.Channel
+	// shown is that channel as last announced to the Watchers, and
+	// misnamed the Status.NicknameProblem.
+	shown    voice.Channel
+	misnamed string
 	// present are the UIDs of the clients last seen in that channel,
 	// sorted. Watchers hear when they change: that changes who may play
 	// a Sound there.
@@ -1568,6 +1580,15 @@ func (r *run) startPlayerLocked() error {
 	return nil
 }
 
+// nicknameProblem says why s goes by another name than its nickname, "" if
+// nothing is known to be wrong.
+func nicknameProblem(s voice.Session) string {
+	if r, ok := s.(voice.Renamer); ok {
+		return r.NicknameProblem()
+	}
+	return ""
+}
+
 // bitrateOf is the bitrate for music in the Session's channel: the channel's
 // own, up to what the encoder makes use of. Without a Session it is the
 // highest, until there is one.
@@ -1639,8 +1660,12 @@ func (r *run) announceLocked(count *Track, chat, desc string) {
 			log.Error("look up now-playing settings", "err", err)
 			return
 		}
-		r.announceMu.Lock()
-		defer r.announceMu.Unlock()
+		r.announcing <- struct{}{}
+		defer func() { <-r.announcing }()
+		// The announcement before may have taken long, such as to wait out
+		// a rate limit: this one has its own time.
+		ctx, cancel = context.WithTimeout(context.Background(), nowPlayingTimeout)
+		defer cancel()
 		r.mu.Lock()
 		s := r.session
 		latestChat, latestDesc := chatSeq == r.announced, descSeq == r.described
@@ -1705,6 +1730,7 @@ func (r *run) getStatus() Status {
 	if r.session != nil {
 		ch := r.session.Channel()
 		st.Channel = &ch
+		st.NicknameProblem = nicknameProblem(r.session)
 	}
 	st.PositionAt = time.Now()
 	if r.player != nil {
@@ -1822,6 +1848,14 @@ func (r *run) connectOnce(ctx context.Context) (bool, error) {
 	r.setStatus(s, Status{State: Connected})
 	go r.chat(ctx, s)
 	r.mu.Lock()
+	if renamer, ok := s.(voice.Renamer); ok && r.cfg.Nickname != cfg.Nickname {
+		// It was edited during the attempt.
+		renamer.SetNickname(r.cfg.Nickname)
+	}
+	if r.player != nil && r.player.Playing() != nil {
+		// What the last Session showed may have ended with it.
+		r.describeLocked()
+	}
 	first := !r.started
 	r.started = true
 	r.mu.Unlock()

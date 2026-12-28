@@ -62,6 +62,8 @@ describe("settingsFor", () => {
       token: "bot-token",
       communityId: "500",
       channelId: "20",
+      nowPlayingInChat: true,
+      nowPlayingInDescription: true,
     });
     for (const f of ["serverPassword", "channelPassword", "channel", "followUid"]) expect(s).not.toHaveProperty(f);
   });

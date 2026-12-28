@@ -34,6 +34,8 @@ type access struct {
 	// while they aren't known.
 	self string
 	mine []string
+	// nickname is the bot account's in the community, "" for none.
+	nickname string
 }
 
 func newCommunity(id string) *community {
@@ -124,7 +126,16 @@ func (a *access) setRoles(roles []fluxer.Role) {
 func (a *access) setMember(m fluxer.Member) {
 	if m.User != nil && m.User.ID == a.self {
 		a.mine = append([]string{}, m.Roles...)
+		a.nickname = nicknameOf(m)
 	}
+}
+
+// nicknameOf returns a member's nickname, "" for none.
+func nicknameOf(m fluxer.Member) string {
+	if m.Nick == nil {
+		return ""
+	}
+	return *m.Nick
 }
 
 // limits says why the bot account can't join the voice channel ch of the
@@ -146,6 +157,19 @@ func (a *access) limits(communityID string, ch fluxer.Channel) (unavailable, sil
 		silenced = reasonMayNotTalk
 	}
 	return unavailable, silenced
+}
+
+// nickname returns the bot account's nickname in the community, "" for none,
+// and whether it may change it.
+func (c *community) nickname() (nickname string, mayChange bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a := &c.access
+	if a.mine == nil {
+		return a.nickname, false
+	}
+	g := fluxer.Guild{ID: c.id, OwnerID: a.owner, Roles: slices.Collect(maps.Values(a.roles))}
+	return a.nickname, fluxer.BasePermissions(g, a.self, a.mine).Has(fluxer.PermChangeNickname)
 }
 
 // voiceChannels returns the community's voice channels in the order Fluxer

@@ -88,6 +88,9 @@ const (
 	reasonMayNotTalk = "the bot account isn't allowed to speak there"
 )
 
+// reasonMayNotRename is why the bot has another name than its nickname.
+const reasonMayNotRename = "the bot account isn't allowed to change its nickname in the community"
+
 // classifyVoice does so for a voice command the gateway refused.
 func classifyVoice(e *fluxer.GatewayError) error {
 	r, known := refusals[e.Code]

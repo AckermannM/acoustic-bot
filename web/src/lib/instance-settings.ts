@@ -8,15 +8,15 @@ export type PlatformTraits = {
   identity: string;
   /** Whether it uses a bot account in a community, instead of a generated identity and passwords. */
   botAccounts: boolean;
-  /** Whether what plays can be announced in chat and shown on the Instance. */
-  nowPlaying: boolean;
+  /** Where the Instance shows what plays, besides its channel's chat. */
+  nowPlayingIn: string;
   /** Whether it reacts to who is in its channel: Follow me, Alone mode and ducking. */
   presence: boolean;
 };
 
 export const platforms: Record<Platform, PlatformTraits> = {
-  teamspeak3: { name: "TeamSpeak 3", identity: "TeamSpeak UID", botAccounts: false, nowPlaying: true, presence: true },
-  fluxer: { name: "Fluxer", identity: "Bot account ID", botAccounts: true, nowPlaying: false, presence: false },
+  teamspeak3: { name: "TeamSpeak 3", identity: "TeamSpeak UID", botAccounts: false, nowPlayingIn: "the Instance's description on the Voice server", presence: true },
+  fluxer: { name: "Fluxer", identity: "Bot account ID", botAccounts: true, nowPlayingIn: "the bot account's custom status", presence: false },
 };
 
 /** Everything the form holds, whichever platform it is for. */
@@ -49,12 +49,15 @@ export type InstanceFields = {
  * Instance (isNew unset) nothing that is fixed once it is created.
  */
 export function settingsFor(platform: Platform, f: InstanceFields, isNew: boolean): InstanceSettings {
-  const { botAccounts, nowPlaying, presence } = platforms[platform];
-  const { name, nickname, commandPrefix, rememberChannel, returnAfterKick, serverAddress } = f;
+  const { botAccounts, presence } = platforms[platform];
+  const { name, nickname, commandPrefix, nowPlayingInChat, nowPlayingInDescription } = f;
+  const { rememberChannel, returnAfterKick, serverAddress } = f;
   return {
     name,
     nickname,
     commandPrefix,
+    nowPlayingInChat,
+    nowPlayingInDescription,
     rememberChannel,
     returnAfterKick,
     ...(isNew ? { platform } : {}),
@@ -71,7 +74,6 @@ export function settingsFor(platform: Platform, f: InstanceFields, isNew: boolea
           channelId: f.channelBy === "id" ? f.channelId : "",
           channelPassword: f.channelPassword,
         }),
-    ...(nowPlaying ? { nowPlayingInChat: f.nowPlayingInChat, nowPlayingInDescription: f.nowPlayingInDescription } : {}),
     ...(presence ? { talkDuckVolume: f.talkDuckVolume, aloneMode: f.aloneMode, followUid: f.followUid } : {}),
   };
 }

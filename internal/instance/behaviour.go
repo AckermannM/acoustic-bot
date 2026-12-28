@@ -179,7 +179,7 @@ type reaction struct {
 	// announce is set when the Watchers must know: the Voice identities in
 	// the Instance's channel changed, which changes who may play a Sound
 	// there, or the channel itself did, such as whether the Instance is heard
-	// in it.
+	// in it, or why it goes by another name than its nickname.
 	announce bool
 }
 
@@ -195,8 +195,9 @@ func (r *run) reactLocked(s voice.Session, b Behaviour, ch voice.Channel, talkin
 		return todo
 	}
 	here := ch.ID
-	if !slices.Equal(r.present, present) || r.shown != ch {
-		r.present, r.shown, todo.announce = present, ch, true
+	misnamed := nicknameProblem(s)
+	if !slices.Equal(r.present, present) || r.shown != ch || r.misnamed != misnamed {
+		r.present, r.shown, r.misnamed, todo.announce = present, ch, misnamed, true
 	}
 	muted := alone && b.Alone == store.AloneMute
 	if r.ducked != talking || r.muted != muted {
