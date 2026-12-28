@@ -40,7 +40,7 @@ type InstanceSettings struct {
 	SoundDuckVolume int
 	// AloneMode is what the Instance does while alone in its channel.
 	AloneMode AloneMode
-	// FollowUID is the Voice identity of the client whose channel the
+	// FollowUID is the UID, on the Instance's Voice server, of the client whose channel the
 	// Instance moves to whenever they move; "" follows nobody.
 	FollowUID string
 	// RememberChannel makes the channel the Instance is moved to its

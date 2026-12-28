@@ -21,10 +21,13 @@
     setOwner,
     unlinkVoiceIdentity,
     type Invite,
+    type Platform,
     type Session,
     type User,
   } from "$lib/api";
+  import { platforms } from "$lib/instance-settings";
   import { tokenUrl } from "$lib/token-links";
+  import { whereItCounts } from "$lib/voice-identities";
 
   let { session, emailEnabled }: { session: Session; emailEnabled: boolean } = $props();
   const owner = $derived(session.user.owner);
@@ -66,14 +69,20 @@
     });
   }
 
-  // The UID being typed in for each User, by User ID.
-  let newUid = $state<Record<number, string>>({});
+  // The Voice identity being typed in for each User, by User ID.
+  type NewIdentity = { platform: Platform; installation: string; uid: string };
+  const noIdentity: NewIdentity = { platform: "teamspeak3", installation: "", uid: "" };
+  let newIdentities = $state<Record<number, NewIdentity>>({});
+  const newIdentity = (u: User) => newIdentities[u.id] ?? noIdentity;
+  const typeIdentity = (u: User, typed: Partial<NewIdentity>) =>
+    (newIdentities[u.id] = { ...newIdentity(u), ...typed });
 
   async function link(e: SubmitEvent, u: User) {
     e.preventDefault();
     await act(async () => {
-      await linkVoiceIdentity(u.id, newUid[u.id] ?? "");
-      newUid[u.id] = "";
+      const v = newIdentity(u);
+      await linkVoiceIdentity(u.id, platforms[v.platform].botAccounts ? v : { ...v, installation: "" });
+      typeIdentity(u, { uid: "" });
     });
   }
 
@@ -260,12 +269,15 @@
               <ul class="grid gap-1">
                 {#each u.voiceIdentities as v (v.id)}
                   <li class="flex items-center gap-1">
-                    <code class="break-all text-xs">{v.uid}</code>
+                    <span class="grid">
+                      <span class="text-xs text-muted-foreground">{whereItCounts(v)}</span>
+                      <code class="break-all text-xs">{v.uid}</code>
+                    </span>
                     <Button
                       size="sm"
                       variant="ghost"
                       class="text-destructive"
-                      aria-label="Unlink {v.uid} from {u.username}"
+                      aria-label="Unlink {v.uid} on {whereItCounts(v)} from {u.username}"
                       onclick={() => act(() => unlinkVoiceIdentity(u.id, v.id))}
                     >
                       Unlink
@@ -273,13 +285,35 @@
                   </li>
                 {/each}
               </ul>
-              <form class="mt-1 flex gap-1" onsubmit={(e) => link(e, u)}>
+              <form class="mt-1 flex flex-wrap gap-1" onsubmit={(e) => link(e, u)}>
+                <select
+                  class="h-8 rounded-md border bg-background px-2 text-sm"
+                  aria-label="Voice platform of the identity to link to {u.username}"
+                  value={newIdentity(u).platform}
+                  onchange={(e) => typeIdentity(u, { platform: e.currentTarget.value as Platform })}
+                >
+                  {#each Object.entries(platforms) as [id, p] (id)}
+                    <option value={id}>{p.name}</option>
+                  {/each}
+                </select>
+                {#if platforms[newIdentity(u).platform].botAccounts}
+                  <Input
+                    class="h-8 w-auto min-w-40 flex-1"
+                    placeholder="fluxer.example.org"
+                    aria-label="Installation of the identity to link to {u.username}"
+                    maxlength={255}
+                    required
+                    bind:value={
+                      () => newIdentity(u).installation, (installation) => typeIdentity(u, { installation })
+                    }
+                  />
+                {/if}
                 <Input
-                  class="h-8 min-w-40"
-                  placeholder="TeamSpeak UID"
+                  class="h-8 w-auto min-w-40 flex-1"
+                  placeholder={platforms[newIdentity(u).platform].botAccounts ? "User ID" : "TeamSpeak UID"}
                   aria-label="Voice identity to link to {u.username}"
                   required
-                  bind:value={newUid[u.id]}
+                  bind:value={() => newIdentity(u).uid, (uid) => typeIdentity(u, { uid })}
                 />
                 <Button type="submit" size="sm" variant="secondary">Link</Button>
               </form>

@@ -66,8 +66,8 @@ type instanceInfo struct {
 	// AloneMode is what it does while alone in its channel: "off", "mute"
 	// or "stop".
 	AloneMode store.AloneMode `json:"aloneMode"`
-	// FollowUID is the Voice identity whose channel it follows; "" for
-	// nobody.
+	// FollowUID is the UID, on the Instance's Voice server, of whose channel
+	// it follows; "" for nobody.
 	FollowUID string `json:"followUid"`
 	// RememberChannel makes a channel it is moved to its channel.
 	RememberChannel bool `json:"rememberChannel"`
@@ -442,7 +442,7 @@ const notWhereIAmMessage = "You aren't in a channel with an Instance you may use
 // none it answers 409. It serves both this route and a Sound played or
 // stopped "where I am".
 func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller, n need) (store.Instance, bool) {
-	for _, id := range a.o.Instances.Where(c.voiceUIDs) {
+	for _, id := range a.o.Instances.Where(c.voiceIdentities) {
 		in, err := a.o.Store.Instance(r.Context(), id)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -462,7 +462,7 @@ func (a *api) whereIAm(w http.ResponseWriter, r *http.Request, c *caller, n need
 // isHere reports whether the channel of the Instance id holds one of c's
 // linked Voice identities.
 func (a *api) isHere(c *caller, id int64) bool {
-	return slices.Contains(a.o.Instances.Where(c.voiceUIDs), id)
+	return slices.Contains(a.o.Instances.Where(c.voiceIdentities), id)
 }
 
 func (a *api) getInstance(w http.ResponseWriter, r *http.Request, c *caller) {

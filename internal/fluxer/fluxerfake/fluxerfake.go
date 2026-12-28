@@ -64,7 +64,9 @@ type Server struct {
 	holdRooms   chan struct{}
 	heldRooms   []string
 	endpoint    string
-	next        int
+	// people are the voice states of everyone but the bot.
+	people []fluxergo.VoiceState
+	next   int
 }
 
 // connection is a connection of the bot to voice.
@@ -244,8 +246,9 @@ func (s *Server) announceCommunities() {
 	for _, id := range ids {
 		g := s.API.Guild(id)
 		member, _ := s.API.GuildMember(id, BotID)
+		states, people := s.peopleIn(id)
 		s.API.Dispatch("GUILD_CREATE", fluxergo.GuildState{ID: id, Properties: g, Roles: g.Roles, Channels: g.Channels,
-			Members: []fluxergo.Member{member}, MemberCount: 1, VoiceStates: s.states(id)})
+			Members: append(people, member), MemberCount: 1 + len(people), VoiceStates: append(s.states(id), states...)})
 	}
 }
 

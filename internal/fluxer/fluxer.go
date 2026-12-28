@@ -19,7 +19,7 @@
 //     answers plain
 //   - nowplaying.go announces what plays and shows it as the custom status
 //   - nickname.go sets the bot account's nickname in the community
-//   - presence.go is the rest of voice.Session
+//   - presence.go knows who is in which voice channel
 //   - errors.go says which failures are worth another attempt
 package fluxer
 

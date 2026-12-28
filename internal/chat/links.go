@@ -67,9 +67,6 @@ func (r *Router) linkCommand(c Call, name string, timeout time.Duration,
 	if link == "" {
 		return fmt.Sprintf("Send %s%s <link>, such as a YouTube link.", c.Prefix(), name)
 	}
-	if p := c.platform(); !p.VoiceIdentities {
-		return fmt.Sprintf("Only Users can do that, and for now everyone on %s is a Guest.", p.Name)
-	}
 	if c.User == nil {
 		return sentence(egress.ErrNotAUser) + fmt.Sprintf(" Send %slink with a code from the web UI.", c.Prefix())
 	}
