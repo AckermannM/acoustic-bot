@@ -68,7 +68,8 @@ func (a *api) checkAccount(w http.ResponseWriter, r *http.Request, _ *caller) {
 
 // noInstallationMsg asks for the address of an installation.
 func noInstallationMsg(platform voice.PlatformID) string {
-	return "Give the address of the " + platform.Properties().Name + " installation, such as fluxer.example.org."
+	p := platform.Properties()
+	return "Give the address of the " + p.Name + " installation, such as " + p.ExampleAddress + "."
 }
 
 // account looks up the bot account with that token, or answers what is wrong

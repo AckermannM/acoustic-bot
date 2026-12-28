@@ -202,3 +202,90 @@ func TestTheDescriptionIsSetAgainAfterAReconnect(t *testing.T) {
 		}
 	})
 }
+
+// Nothing else would take the text away: later changes find the setting off.
+func TestSwitchingNowPlayingInTheDescriptionOffClearsItAtOnce(t *testing.T) {
+	for _, platform := range []voice.PlatformID{voice.TeamSpeak3, voice.Fluxer} {
+		t.Run(string(platform), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := newLibrary(t, store.InstanceSettings{NowPlayingInDescription: true})
+				p := &voicetest.Platform{Channels: channels}
+				m := instance.NewManager(instance.Options{
+					Platforms:  voice.Platforms{platform: p},
+					Backoff:    backoff,
+					Store:      l.db,
+					NewEncoder: audiotest.NewEncoderFunc(),
+					Decode:     func(string, time.Duration) (io.ReadCloser, error) { return audiotest.Tone(minute, 100), nil },
+				})
+				t.Cleanup(func() { m.Shutdown(t.Context()) })
+				on := cfg
+				on.Platform = platform
+				m.Connect(l.in.ID, on)
+				synctest.Wait()
+				if err := m.Play(l.in.ID, l.tracks[0]); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if d := p.Live()[0].Description(); d == "" {
+					t.Fatal("nothing is shown with the setting on")
+				}
+
+				l.showNowPlaying(t, false)
+				m.HideNowPlaying(l.in.ID)
+				synctest.Wait()
+				if d := p.Live()[0].Description(); d != "" {
+					t.Errorf("description after switching it off = %q, want none", d)
+				}
+
+				// Whatever plays next stays unmentioned.
+				if err := m.Play(l.in.ID, l.tracks[1]); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if d := p.Live()[0].Description(); d != "" {
+					t.Errorf("description of the next Track = %q, want none", d)
+				}
+			})
+		})
+	}
+}
+
+// The Voice server may keep a description while the Instance is away.
+func TestADescriptionSwitchedOffDuringAnOutageIsClearedAfterIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLibrary(t, store.InstanceSettings{NowPlayingInDescription: true})
+		m, p := newManagerWithLibrary(t, l)
+		m.Connect(l.in.ID, cfg)
+		synctest.Wait()
+		if err := m.Play(l.in.ID, l.tracks[0]); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if err := m.Pause(l.in.ID); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		p.Live()[0].Drop(errors.New("connection timed out"))
+		synctest.Wait()
+		l.showNowPlaying(t, false)
+		m.HideNowPlaying(l.in.ID)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := p.Live()[0].Descriptions(); n != 1 {
+			t.Errorf("the description was set %d times after the reconnect, want it cleared once", n)
+		}
+		if d := p.Live()[0].Description(); d != "" {
+			t.Errorf("description after the reconnect = %q, want none", d)
+		}
+	})
+}
+
+// showNowPlaying changes the setting for the description.
+func (l *library) showNowPlaying(t *testing.T, on bool) {
+	t.Helper()
+	set := l.in.Settings
+	set.NowPlayingInDescription = on
+	if err := l.db.UpdateInstance(t.Context(), l.in.ID, set, nil); err != nil {
+		t.Fatal(err)
+	}
+}

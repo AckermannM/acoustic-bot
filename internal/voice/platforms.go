@@ -44,6 +44,13 @@ type Properties struct {
 	// each hand out UIDs of their own: the same UID on two of them is two
 	// people. Without it a UID is the same person on every Voice server.
 	Installations bool
+	// NumericUIDs is whether every UID is a number.
+	NumericUIDs bool
+	// ServerGroups is whether its Voice servers have server groups, which
+	// Grants can go to.
+	ServerGroups bool
+	// ExampleAddress is what the address of a Voice server may look like.
+	ExampleAddress string
 	// KeepsChat is whether the chat of a channel is kept, for whoever may
 	// read it later.
 	KeepsChat bool
@@ -67,6 +74,8 @@ var properties = map[PlatformID]Properties{
 		Name:            "TeamSpeak 3",
 		Passwords:       true,
 		VoiceIdentities: true,
+		ServerGroups:    true,
+		ExampleAddress:  "ts.example.org",
 		// TeamSpeak drops a larger voice frame without an error.
 		MaxOpusFrame: 484,
 		// TeamSpeak bans an IP that connects several times in quick
@@ -83,6 +92,8 @@ var properties = map[PlatformID]Properties{
 		BotAccounts:     true,
 		VoiceIdentities: true,
 		Installations:   true,
+		NumericUIDs:     true,
+		ExampleAddress:  "fluxer.example.org",
 		KeepsChat:       true,
 
 		normaliseAddress: fluxerOrigin,

@@ -34,7 +34,7 @@ func TestAnInstanceKeepsItsVoicePlatform(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.UpdateInstance(ctx, created.ID, lounge, ""); err != nil {
+		if err := s.UpdateInstance(ctx, created.ID, lounge, nil); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.Instance(ctx, created.ID)
@@ -55,7 +55,7 @@ func TestAFluxerInstanceKeepsItsCommunityAndToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateInstance(ctx, created.ID, lounge, ""); err != nil {
+	if err := s.UpdateInstance(ctx, created.ID, lounge, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Instance(ctx, created.ID)
@@ -148,7 +148,7 @@ func TestUpdatingAnInstanceKeepsItsIdentity(t *testing.T) {
 	changed := lounge
 	changed.Nickname, changed.ChannelPassword = "Renamed", ""
 	changed.Channel, changed.ChannelID = "", "42"
-	if err := s.UpdateInstance(ctx, in.ID, changed, ""); err != nil {
+	if err := s.UpdateInstance(ctx, in.ID, changed, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Instance(ctx, in.ID)
@@ -158,13 +158,13 @@ func TestUpdatingAnInstanceKeepsItsIdentity(t *testing.T) {
 	if got.Settings != changed || got.Identity.Secret != "identity-secret" {
 		t.Errorf("Instance = %+v, want %+v with the same identity", got, changed)
 	}
-	if err := s.UpdateInstance(ctx, in.ID, changed, "new-secret"); err != nil {
+	if err := s.UpdateInstance(ctx, in.ID, changed, new("new-secret")); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.Instance(ctx, in.ID); err != nil || got.Identity.Secret != "new-secret" || got.Identity.Public != "uid-1" || got.Settings != changed {
 		t.Errorf("Instance with a new secret = %+v, %v; want only that changed", got, err)
 	}
-	if err := s.UpdateInstance(ctx, in.ID+1, changed, ""); !errors.Is(err, store.ErrNotFound) {
+	if err := s.UpdateInstance(ctx, in.ID+1, changed, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("updating a missing Instance: err = %v, want ErrNotFound", err)
 	}
 }

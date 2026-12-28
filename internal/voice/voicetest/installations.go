@@ -11,11 +11,6 @@ import (
 // with people of its own, by their normalised address.
 type Installations map[string]*Platform
 
-// NewIdentity always fails: accounts are made on the installations.
-func (Installations) NewIdentity(context.Context) (voice.Identity, error) {
-	return voice.Identity{}, voice.ErrNoNewIdentity
-}
-
 // Connect connects to the installation at cfg.Address.
 func (in Installations) Connect(ctx context.Context, cfg voice.Config) (voice.Session, error) {
 	p, ok := in[cfg.Platform.NormaliseAddress(cfg.Address)]

@@ -162,10 +162,10 @@ func (s *Store) Instance(ctx context.Context, id int64) (Instance, error) {
 	return in, err
 }
 
-// UpdateInstance replaces the Instance's settings. Its identity stays, but a
-// secret other than "" replaces the identity's, such as a bot account's new
+// UpdateInstance replaces the Instance's settings. Its identity stays, but
+// newSecret, if not nil, replaces the identity's, such as a bot account's new
 // token. An idle or startup source that doesn't exist is ErrNotFound.
-func (s *Store) UpdateInstance(ctx context.Context, id int64, set InstanceSettings, secret string) error {
+func (s *Store) UpdateInstance(ctx context.Context, id int64, set InstanceSettings, newSecret *string) error {
 	return fkErr(one(s.db.ExecContext(ctx, `
 		UPDATE instances SET name = ?, nickname = ?, server_address = ?, server_password = ?,
 			channel = ?, channel_id = ?, channel_password = ?, command_prefix = ?,
@@ -173,14 +173,14 @@ func (s *Store) UpdateInstance(ctx context.Context, id int64, set InstanceSettin
 			idle_track_id = ?, idle_playlist_id = ?, startup_track_id = ?, startup_playlist_id = ?,
 			talk_duck_volume = ?, sound_duck_volume = ?, alone_mode = ?, follow_uid = ?,
 			remember_channel = ?, return_after_kick = ?,
-			identity_secret = ifnull(nullif(?, ''), identity_secret)
+			identity_secret = ifnull(?, identity_secret)
 		WHERE id = ?`,
 		set.Name, set.Nickname, set.ServerAddress, set.ServerPassword, set.Channel, set.ChannelID,
 		set.ChannelPassword, set.CommandPrefix, set.NowPlayingInChat, set.NowPlayingInDescription,
 		nullID(set.IdleSource.Track), nullID(set.IdleSource.Playlist),
 		nullID(set.StartupSource.Track), nullID(set.StartupSource.Playlist),
 		set.TalkDuckVolume, set.SoundDuckVolume, aloneMode(set.AloneMode), set.FollowUID,
-		set.RememberChannel, set.ReturnAfterKick, secret, id)))
+		set.RememberChannel, set.ReturnAfterKick, newSecret, id)))
 }
 
 // SetInstanceChannel makes the channel with that ID, and its password, the

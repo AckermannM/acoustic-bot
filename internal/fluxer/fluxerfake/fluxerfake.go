@@ -64,6 +64,8 @@ type Server struct {
 	holdRooms   chan struct{}
 	heldRooms   []string
 	endpoint    string
+	// fronts are the open gateway connections of the bot.
+	fronts map[*websocket.Conn]struct{}
 	// people are the voice states of everyone but the bot.
 	people []fluxergo.VoiceState
 	next   int
@@ -87,6 +89,7 @@ type grant struct {
 // when the test ends.
 func New(t testing.TB) *Server {
 	s := &Server{API: fluxertest.NewServer(Token), connections: map[string]*connection{}, grants: map[string]grant{},
+		fronts:   map[*websocket.Conn]struct{}{},
 		endpoint: "https://voice.fluxer.invalid/livekit"}
 	// As a real installation: with fluxer-go's shorter one, a busy machine
 	// answers too late, and the bot drops the connection.
@@ -180,6 +183,14 @@ func (s *Server) serveGateway(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = front.CloseNow() }()
+	s.mu.Lock()
+	s.fronts[front] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.fronts, front)
+	}()
 
 	fromServer := make(chan struct{})
 	go func() {
@@ -221,6 +232,16 @@ func (s *Server) serveGateway(w http.ResponseWriter, r *http.Request) {
 	}
 	cancel()
 	<-fromServer
+}
+
+// CloseGateway closes the bot's gateway connection with a code and a reason.
+func (s *Server) CloseGateway(code websocket.StatusCode, reason string) {
+	s.mu.Lock()
+	fronts := slices.Collect(maps.Keys(s.fronts))
+	s.mu.Unlock()
+	for _, front := range fronts {
+		_ = front.Close(code, reason)
+	}
 }
 
 func text(raw json.RawMessage) string {
@@ -590,10 +611,19 @@ func (r *Room) Lose(reason string) {
 // Removed is the reason LiveKit gives when the server took the bot out.
 const Removed = "removed by server"
 
-// Falter makes the room reconnect, as when the network fails, without an end.
+// Falter makes the room reconnect, as when the network fails, until Recover or
+// Lose.
 func (r *Room) Falter() {
 	r.breakOff()
 	r.events.Reconnecting()
+}
+
+// Recover ends what Falter began: the room works again.
+func (r *Room) Recover() {
+	r.mu.Lock()
+	r.broken = false
+	r.mu.Unlock()
+	r.events.Reconnected()
 }
 
 func (r *Room) breakOff() {

@@ -411,3 +411,24 @@ func TestClearingTheQueueNeedsPlaybackControlAndKeepsTheTrackPlaying(t *testing.
 		t.Errorf("clearing an empty Queue removed %d, want 0", got.Removed)
 	}
 }
+
+func TestSwitchingNowPlayingInTheDescriptionOffClearsItWhileATrackPlays(t *testing.T) {
+	h := newHost(t)
+	_, base, tr := h.connectedWithTracks("A")
+	h.owner.do(http.MethodPatch, base, `{"nowPlayingInDescription":true}`)
+	h.owner.do(http.MethodPost, base+"/play", trackJSON(tr["A"]))
+	session := h.platform.Live()[0]
+	waitForDescription := func(ok func(string) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !ok(session.Description()); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("description = %q", session.Description())
+			}
+		}
+	}
+	waitForDescription(func(d string) bool { return d != "" })
+	if res := h.owner.do(http.MethodPatch, base, `{"nowPlayingInDescription":false}`); res.Code != http.StatusOK {
+		t.Fatalf("edit: status = %d", res.Code)
+	}
+	waitForDescription(func(d string) bool { return d == "" })
+}

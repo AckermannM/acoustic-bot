@@ -15,11 +15,11 @@ import (
 func discover(ctx context.Context, address string) (*fluxer.Instance, error) {
 	origin, err := fluxer.NormalizeOrigin(voice.Fluxer.NormaliseAddress(address))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", voice.ErrRefused, err)
+		return nil, fmt.Errorf("%w: %w", voice.ErrRefused, explainDiscovery(err))
 	}
 	in, err := fluxer.Discover(ctx, origin)
 	if err != nil {
-		return nil, fmt.Errorf("find the Fluxer installation: %w", err)
+		return nil, fmt.Errorf("find the Fluxer installation: %w", explainDiscovery(err))
 	}
 	return in, nil
 }

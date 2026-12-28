@@ -20,13 +20,13 @@
 //   - nowplaying.go announces what plays and shows it as the custom status
 //   - nickname.go sets the bot account's nickname in the community
 //   - presence.go knows who is in which voice channel
-//   - errors.go says which failures are worth another attempt
+//   - errors.go says which failures are worth another attempt, problems.go
+//     puts them in words that repeat nothing a server sent
 package fluxer
 
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -46,11 +46,6 @@ var (
 	_ voice.AccountChecker = Platform{}
 )
 
-// NewIdentity always fails: a bot account is made on Fluxer.
-func (p Platform) NewIdentity(context.Context) (voice.Identity, error) {
-	return voice.Identity{}, voice.ErrNoNewIdentity
-}
-
 // Connect signs in to the installation and joins the voice channel cfg names
 // by ID. fluxer-go repairs a dropped gateway connection by itself; when the
 // Session is over, the Instance decides whether to try again.
@@ -68,7 +63,7 @@ func (p Platform) Connect(ctx context.Context, cfg voice.Config) (voice.Session,
 	if _, err := client.Guild(ctx, cfg.Community); err != nil {
 		return nil, classifyAPI(err)
 	}
-	s := newSession(in, client, cfg, cmp.Or(p.Log, slog.Default()), p.joinRoom())
+	s := newSession(in, client, cfg, p.log(), p.joinRoom())
 	if err := s.start(ctx, cfg.ChannelID); err != nil {
 		s.close(err)
 		return nil, err
@@ -80,8 +75,12 @@ func (p Platform) joinRoom() JoinRoom {
 	if p.JoinRoom != nil {
 		return p.JoinRoom
 	}
-	return joinLiveKit(cmp.Or(p.Log, slog.Default()))
+	return joinLiveKit(p.log())
+}
+
+func (p Platform) log() *slog.Logger {
+	return slog.New(shortErrors{cmp.Or(p.Log, slog.Default()).Handler()})
 }
 
 // errNotConnected fails what needs a Session that hasn't ended.
-var errNotConnected = errors.New("not connected to Fluxer")
+var errNotConnected = say("not connected to Fluxer")

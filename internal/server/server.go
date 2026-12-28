@@ -82,7 +82,7 @@ type Store interface {
 	CreateInstance(ctx context.Context, set store.InstanceSettings, id store.InstanceIdentity, now time.Time) (store.Instance, error)
 	Instances(ctx context.Context) ([]store.Instance, error)
 	Instance(ctx context.Context, id int64) (store.Instance, error)
-	UpdateInstance(ctx context.Context, id int64, set store.InstanceSettings, secret string) error
+	UpdateInstance(ctx context.Context, id int64, set store.InstanceSettings, newSecret *string) error
 	SetInstanceConnected(ctx context.Context, id int64, connected bool) error
 	SetInstanceVolume(ctx context.Context, id int64, volume int) error
 	SetInstanceRepeat(ctx context.Context, id int64, mode store.RepeatMode) error

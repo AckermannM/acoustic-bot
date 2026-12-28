@@ -47,13 +47,14 @@ type session struct {
 var _ voice.Session = (*session)(nil)
 
 func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, log *slog.Logger, join JoinRoom) *session {
+	community := newCommunity(cfg.Community)
 	s := &session{
 		log:         log,
 		client:      client,
 		gateway:     in.NewSession(cfg.Identity),
 		events:      fluxer.NewRouter(),
-		community:   newCommunity(cfg.Community),
-		presence:    newPresence(cfg.Community),
+		community:   community,
+		presence:    newPresence(community),
 		gatewayDone: make(chan struct{}),
 		done:        make(chan struct{}),
 		chat:        newChat(),
@@ -64,6 +65,7 @@ func newSession(in *fluxer.Instance, client *fluxer.Client, cfg voice.Config, lo
 	}
 	s.nickname = newNickname(client, s.community, s.changed, log)
 	s.nickname.set(cfg.Nickname)
+	// First, as the others ask it who the bot account is.
 	s.community.listen(s.events, func() {
 		s.nickname.recheck()
 		s.changed()

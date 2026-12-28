@@ -214,8 +214,10 @@ type Session struct {
 	replies     []Reply
 	said        []string
 	description string
-	nickname    string
-	misnamed    string
+	// descriptions counts how often the description was set.
+	descriptions int
+	nickname     string
+	misnamed     string
 }
 
 // Reply is an answer a Session sent.
@@ -277,6 +279,7 @@ func (s *Session) SetDescription(_ context.Context, text string) error {
 		return errors.New("voicetest: not connected")
 	}
 	s.description = text
+	s.descriptions++
 	return nil
 }
 
@@ -285,6 +288,13 @@ func (s *Session) Description() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.description
+}
+
+// Descriptions returns how often the description was set or cleared.
+func (s *Session) Descriptions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.descriptions
 }
 
 // SetNickname gives the Session another nickname.

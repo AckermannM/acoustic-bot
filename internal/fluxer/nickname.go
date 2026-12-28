@@ -143,7 +143,7 @@ func (n *nickname) ask(ctx context.Context) bool {
 	case isRefusal && refused.Code == "COMMUNICATION_DISABLED":
 		problem = "the bot account is timed out in the community"
 	case isRefusal && refused.Status >= http.StatusBadRequest && refused.Status < http.StatusInternalServerError:
-		problem = "Fluxer refused the nickname: " + refused.Code
+		problem = "Fluxer refused the nickname, with " + statusOf(refused)
 	case err != nil:
 		problem, answered = "Fluxer didn't take the nickname; it is tried again in a minute", false
 	default:

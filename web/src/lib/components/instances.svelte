@@ -212,7 +212,7 @@
                 {/each}
               </select>
             </label>
-            {#if !platforms[i.platform].botAccounts}
+            {#if platforms[i.platform].passwords}
               <label class="grid gap-1 text-sm">
                 Channel password
                 <input

@@ -8,6 +8,7 @@ Not tested: a run from the server acoustic-bot is deployed on, which also runs F
 
 ## Rules
 
+- **Fluxer is a core feature, like TeamSpeak, and has no Feature switch** (ADR 0004): a **Host** without a Fluxer **Instance** never contacts Fluxer unless a **User** checks a **bot account** to create one.
 - **A moderator's disconnect and a failure look the same on the gateway:** both say the bot left voice. LiveKit's "removed by server" can come too late to wait for. So the state of the room decides: still healthy means someone disconnected the bot, already broken or recently reconnecting means a failure.
 - **The adapter subscribes to everyone's audio and throws it away.** LiveKit only says who is speaking among the participants one subscribes to, and ducking needs that. That means voices: videos and the sound of shared screens aren't subscribed to.
 - **Another bot is neither company nor talk.** An **Instance** whose channel holds only bots counts as alone, and what a bot plays doesn't duck the music; otherwise two Instances in one channel would keep each other playing and turn each other down. This differs from TeamSpeak, which doesn't tell bots from people: there, another bot counts as a person, as before.

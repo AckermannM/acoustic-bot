@@ -34,7 +34,10 @@ type Platform struct {
 	Log *slog.Logger
 }
 
-var _ voice.Platform = Platform{}
+var (
+	_ voice.Platform          = Platform{}
+	_ voice.IdentityGenerator = Platform{}
+)
 
 // NewIdentity generates a fresh TeamSpeak identity.
 func (p Platform) NewIdentity(ctx context.Context) (voice.Identity, error) {

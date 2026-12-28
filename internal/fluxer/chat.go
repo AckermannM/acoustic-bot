@@ -35,11 +35,8 @@ func newChat() chat {
 
 // listenToChat delivers what the bot should read of the events on r.
 func (s *session) listenToChat(r *fluxer.Router) {
-	// Only the gateway's goroutine uses it.
-	var self string
-	fluxer.On(r, func(e *fluxer.Ready) { self = e.User.ID })
 	fluxer.On(r, func(e *fluxer.MessageCreate) {
-		if e.Author.ID == self || e.Author.Bot || e.WebhookID != "" ||
+		if e.Author.ID == s.community.self() || e.Author.Bot || e.WebhookID != "" ||
 			e.Type != fluxer.MessageDefault && e.Type != fluxer.MessageReply {
 			return
 		}
@@ -117,7 +114,7 @@ func (s *session) Reply(ctx context.Context, m voice.Message, text string) error
 	case m.Private:
 		dm, err := s.client.CreateDM(ctx, m.From.ID)
 		if err != nil {
-			return fmt.Errorf("open a direct message: %w", err)
+			return fmt.Errorf("open a direct message: %w", explain(err))
 		}
 		channel = dm.ID
 	default:
@@ -138,5 +135,5 @@ func (s *session) write(ctx context.Context, channelID, text string) error {
 		AllowedMentions: &fluxer.AllowedMentions{Parse: []string{}},
 		Flags:           fluxer.FlagSuppressEmbeds,
 	})
-	return err
+	return explain(err)
 }

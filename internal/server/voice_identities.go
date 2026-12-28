@@ -92,18 +92,18 @@ func (req voiceIdentityRequest) key() (voice.IdentityKey, string) {
 		return voice.IdentityKey{}, "Give the Voice identity, such as a TeamSpeak UID."
 	case !p.Installations && installation != "":
 		return voice.IdentityKey{}, "A Voice identity on " + p.Name + " has no installation."
-	case p.Installations && !accountIDPattern.MatchString(uid):
+	case p.NumericUIDs && !numericUID.MatchString(uid):
 		return voice.IdentityKey{}, "A " + p.Name + " user ID is a number."
 	}
 	k := platform.IdentityKey(installation, uid)
 	if !k.Valid() || len(k.Installation) > maxInstallationLen {
-		return voice.IdentityKey{}, "Give the address of the " + p.Name + " installation, such as fluxer.example.org."
+		return voice.IdentityKey{}, noInstallationMsg(platform)
 	}
 	return k, ""
 }
 
-// accountIDPattern is what the user IDs of an installation look like.
-var accountIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
+// numericUID is what UIDs look like on a platform where they are numbers.
+var numericUID = regexp.MustCompile(`^[0-9]{1,20}$`)
 
 // maxInstallationLen bounds an installation's address, as an Instance's.
 const maxInstallationLen = 255
