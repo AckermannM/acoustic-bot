@@ -1,6 +1,7 @@
 package fluxer
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,10 +17,10 @@ var (
 	errKicked        = fmt.Errorf("%w: a moderator disconnected the bot account from voice", voice.ErrKicked)
 	// errLeftVoice ends a Session whose bot account is out of voice though
 	// nobody wanted that.
-	errLeftVoice = errors.New("the bot account lost its voice connection")
+	errLeftVoice = say("the bot account lost its voice connection")
 	// errNewGatewaySession ends a Session that is older than its gateway
 	// session, as after a restart of the installation.
-	errNewGatewaySession = errors.New("the installation has forgotten the bot account's connection, perhaps in a restart")
+	errNewGatewaySession = say("the installation has forgotten the bot account's connection, perhaps in a restart")
 )
 
 // classifyAPI wraps an error of the API, asked for the community, in the
@@ -35,7 +36,7 @@ func classifyAPI(err error) error {
 		(refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound) && fromFluxer(refused) {
 		return errNotAMember
 	}
-	return err
+	return explain(err)
 }
 
 // classifyGateway does so for the error a gateway session ended with. It only
@@ -47,7 +48,10 @@ func classifyGateway(err error) error {
 	if banned, ok := errors.AsType[*fluxer.BanError](err); ok {
 		return fmt.Errorf("%w: %w", voice.ErrBanned, banned)
 	}
-	return fmt.Errorf("%w: %w", voice.ErrRefused, err)
+	if closed, ok := errors.AsType[*fluxer.CloseError](err); ok {
+		return refusedFor(fmt.Sprintf("the installation closed the connection with code %d", closed.Code))
+	}
+	return fmt.Errorf("%w: %w", voice.ErrRefused, explain(err))
 }
 
 // fromFluxer reports whether Fluxer itself gave the answer, not a proxy in
@@ -96,11 +100,11 @@ func classifyVoice(e *fluxer.GatewayError) error {
 	r, known := refusals[e.Code]
 	switch {
 	case !known:
-		return fmt.Errorf("the Voice server refused the voice channel: %s", e.Code)
+		return say("the Voice server refused the voice channel: " + cmp.Or(codeOf(e.Code), "no reason given"))
 	case r.permanent:
 		return refusedFor(r.reason)
 	}
-	return errors.New(r.reason)
+	return say(r.reason)
 }
 
 // refusedFor is a refusal for good, for that reason.

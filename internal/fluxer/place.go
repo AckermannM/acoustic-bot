@@ -35,12 +35,12 @@ const (
 )
 
 var (
-	errTooSlow = errors.New("the Voice server didn't let the bot into the voice channel in time")
+	errTooSlow = say("the Voice server didn't let the bot into the voice channel in time")
 	// errLeaving cancels a join or move when the Session ends.
-	errLeaving = errors.New("the Session is ending")
+	errLeaving = say("the Session is ending")
 	// errSuperseded fails joining a room that the gateway has replaced with
 	// another meanwhile.
-	errSuperseded = errors.New("the bot account was moved again meanwhile")
+	errSuperseded = say("the bot account was moved again meanwhile")
 )
 
 // place is where the bot account is in voice. fluxer-go's voice module joins
@@ -310,7 +310,7 @@ func (p *place) connectRoom(ctx context.Context, endpoint, token string, _ *lksd
 // enterRoom joins the room at endpoint and makes it the bot's.
 func (p *place) enterRoom(ctx context.Context, endpoint, token string) (*joinedRoom, error) {
 	if endpoint == "" {
-		return nil, errors.New("the Voice server gave no address for the voice channel")
+		return nil, say("the Voice server gave no address for the voice channel")
 	}
 	r := &joinedRoom{token: token}
 	room, err := p.joinRoom(ctx, endpoint, token, RoomEvents{
@@ -320,7 +320,7 @@ func (p *place) enterRoom(ctx context.Context, endpoint, token string) (*joinedR
 		TalkingChanged: p.moved,
 	})
 	if err != nil {
-		return nil, err
+		return nil, explainRoom(err)
 	}
 	p.mu.Lock()
 	r.Room = room
@@ -473,7 +473,7 @@ func (p *place) attempt(ctx context.Context, f func(context.Context) error) (gra
 	if cause := context.Cause(ctx); err != nil && cause != nil {
 		err = cause
 	}
-	return c.granted, err
+	return c.granted, explain(err)
 }
 
 // leave takes the bot out of voice and waits until the gateway says it is,

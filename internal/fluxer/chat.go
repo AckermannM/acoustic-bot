@@ -117,7 +117,7 @@ func (s *session) Reply(ctx context.Context, m voice.Message, text string) error
 	case m.Private:
 		dm, err := s.client.CreateDM(ctx, m.From.ID)
 		if err != nil {
-			return fmt.Errorf("open a direct message: %w", err)
+			return fmt.Errorf("open a direct message: %w", explain(err))
 		}
 		channel = dm.ID
 	default:
@@ -138,5 +138,5 @@ func (s *session) write(ctx context.Context, channelID, text string) error {
 		AllowedMentions: &fluxer.AllowedMentions{Parse: []string{}},
 		Flags:           fluxer.FlagSuppressEmbeds,
 	})
-	return err
+	return explain(err)
 }

@@ -30,7 +30,7 @@ func (p Platform) CheckAccount(ctx context.Context, address, token string) (voic
 		return voice.Account{}, voice.ErrBadToken
 	}
 	if err != nil {
-		return voice.Account{}, fmt.Errorf("look up the bot account: %w", err)
+		return voice.Account{}, fmt.Errorf("look up the bot account: %w", explain(err))
 	}
 	account := voice.Account{
 		Address:     in.Origin,
@@ -40,23 +40,23 @@ func (p Platform) CheckAccount(ctx context.Context, address, token string) (voic
 	}
 	guilds, err := allGuilds(ctx, client)
 	if err != nil {
-		return voice.Account{}, fmt.Errorf("list the bot account's communities: %w", err)
+		return voice.Account{}, fmt.Errorf("list the bot account's communities: %w", explain(err))
 	}
 	for _, g := range guilds {
 		channels, err := client.GuildChannels(ctx, g.ID)
 		if err != nil {
-			return voice.Account{}, fmt.Errorf("list the channels of a community: %w", err)
+			return voice.Account{}, fmt.Errorf("list the channels of a community: %w", explain(err))
 		}
 		a, err := accessIn(ctx, client, g.ID, user.ID)
 		if err != nil {
-			return voice.Account{}, fmt.Errorf("look up the bot account's permissions in a community: %w", err)
+			return voice.Account{}, fmt.Errorf("look up the bot account's permissions in a community: %w", explain(err))
 		}
 		account.Communities = append(account.Communities, voice.Community{ID: g.ID, Name: g.Name, Channels: voiceChannels(g.ID, a, channels)})
 	}
 	if len(guilds) == 0 {
 		app, err := client.Application(ctx)
 		if err != nil {
-			return voice.Account{}, fmt.Errorf("look up the bot's application: %w", err)
+			return voice.Account{}, fmt.Errorf("look up the bot's application: %w", explain(err))
 		}
 		account.InviteLink = fluxer.BotInviteURL(in.API, app.ID, invitePermissions, "")
 	}
