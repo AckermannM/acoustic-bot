@@ -4,6 +4,12 @@ All notable changes to acoustic-bot: the Host, the Egress and the Stream Deck pl
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] - 2026-12-28
+
+Fluxer as a second Voice platform beside TeamSpeak 3, faster and clearer handling of links, and fixes for YouTube downloads and the Stream Deck plugin.
+
+**Before you upgrade:** back up the data volume. This release changes the database, and an older Host refuses it afterwards, so the only way back to 0.1.0-beta.1 is that backup ([docs/deployment.md](https://github.com/AckermannM/acoustic-bot/blob/main/docs/deployment.md#upgrading-and-rolling-back)). Upgrade the Host and its Egresses together.
+
 ### Added
 
 - **A Playlist starts at any of its Tracks.** In an open Playlist, double-click a Track, or press Enter on it, to play the Playlist from there on the Instance picked in the sidebar, in place of what plays, whenever "Play on" could. Tab reaches the Track rows, and ↑/↓ and Home/End move between them. In order, the Tracks before it are skipped; with Shuffle, every other Track follows in a random order. With Repeat, the Playlist then starts over as a whole.

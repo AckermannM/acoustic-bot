@@ -19,7 +19,7 @@ acoustic-bot is in beta: every release is `X.Y.Z-beta.N`, listed with its notes 
 
 | Tag | What it is |
 |---|---|
-| `0.1.0-beta.1` | Exactly that release. The Compose example pins one; this is what to run. |
+| `0.1.0-beta.2` | Exactly that release. The Compose example pins one; this is what to run. |
 | `beta` | The newest beta. |
 | `latest` | Until 1.0, the newest release, like `beta`. From 1.0, the newest plain release. |
 | `main` | An unreleased build of `main`, for trying out what comes next. No promises. |

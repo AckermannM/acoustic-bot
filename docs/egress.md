@@ -12,7 +12,7 @@ It ships as `ghcr.io/ackermannm/acoustic-bot-egress` for linux/amd64 and linux/a
 
 ## Versions
 
-**Run the same version as the Host.** The Egress is released with the Host under one version, and the image has the same tags: the exact version, such as `0.1.0-beta.1` (pin this one), `beta` for the newest beta, `latest` (until 1.0 the newest release, from 1.0 the newest plain one) and `main` for unreleased builds ([deployment.md](deployment.md#versions-and-image-tags)). The Host's version is under **About** in its web UI; `acoustic-bot-egress version` prints the Egress's.
+**Run the same version as the Host.** The Egress is released with the Host under one version, and the image has the same tags: the exact version, such as `0.1.0-beta.2` (pin this one), `beta` for the newest beta, `latest` (until 1.0 the newest release, from 1.0 the newest plain one) and `main` for unreleased builds ([deployment.md](deployment.md#versions-and-image-tags)). The Host's version is under **About** in its web UI; `acoustic-bot-egress version` prints the Egress's.
 
 To upgrade, change the tag (or replace the binary) to the Host's new version and restart the Egress. It keeps its credential.
 
@@ -63,11 +63,11 @@ docker run -d --name acoustic-bot-egress --restart unless-stopped \
   -e ACOUSTIC_URL=https://music.example.org \
   -e ACOUSTIC_PAIRING_TOKEN=<token> \
   -v acoustic-bot-egress:/data \
-  ghcr.io/ackermannm/acoustic-bot-egress:0.1.0-beta.1
+  ghcr.io/ackermannm/acoustic-bot-egress:0.1.0-beta.2
 docker logs -f acoustic-bot-egress
 ```
 
-Use the Host's version in place of `0.1.0-beta.1`. Or with Compose, using [`deploy/egress/compose.yaml`](../deploy/egress/compose.yaml), which pins a version too:
+Use the Host's version in place of `0.1.0-beta.2`. Or with Compose, using [`deploy/egress/compose.yaml`](../deploy/egress/compose.yaml), which pins a version too:
 
 ```sh
 cd deploy/egress
@@ -96,7 +96,7 @@ Inside the container, install Docker Engine and run the command above. If you'd 
 Download the binary for your architecture (`amd64` or `arm64`) from the release of the Host's version and check it against the release's `SHA256SUMS`:
 
 ```sh
-version=0.1.0-beta.1 arch=amd64
+version=0.1.0-beta.2 arch=amd64
 base=https://github.com/AckermannM/acoustic-bot/releases/download/v$version
 curl -fLO "$base/acoustic-bot-egress-linux-$arch" -fLO "$base/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS
@@ -107,7 +107,7 @@ acoustic-bot-egress version
 Or build it from source at that release's tag (Go 1.27 or later):
 
 ```sh
-CGO_ENABLED=0 go install github.com/AckermannM/acoustic-bot/cmd/acoustic-bot-egress@v0.1.0-beta.1
+CGO_ENABLED=0 go install github.com/AckermannM/acoustic-bot/cmd/acoustic-bot-egress@v0.1.0-beta.2
 sudo install -m 0755 ~/go/bin/acoustic-bot-egress /usr/local/bin/
 ```
 
