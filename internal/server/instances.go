@@ -554,14 +554,15 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 	if !a.sourcesExist(w, r, set) {
 		return
 	}
-	var token string
+	var newSecret *string
 	if e.Token != nil {
-		if token, ok = a.replacementToken(w, r, in, *e.Token); !ok {
+		token, ok := a.replacementToken(w, r, in, *e.Token)
+		if !ok {
 			return
 		}
-		in.Identity.Secret = token
+		in.Identity.Secret, newSecret = token, &token
 	}
-	err := a.o.Store.UpdateInstance(r.Context(), in.ID, set, token)
+	err := a.o.Store.UpdateInstance(r.Context(), in.ID, set, newSecret)
 	if errors.Is(err, store.ErrNotFound) {
 		// The Instance, or a source, went away meanwhile.
 		writeError(w, http.StatusNotFound, "No such Instance, or no such Track or Playlist for its sources.")
@@ -571,7 +572,11 @@ func (a *api) editInstance(w http.ResponseWriter, r *http.Request, c *caller) {
 		internalError(w, r, "update Instance", err)
 		return
 	}
+	switchedOff := in.Settings.NowPlayingInDescription && !set.NowPlayingInDescription
 	in.Settings = set
+	if switchedOff {
+		a.o.Instances.HideNowPlaying(in.ID)
+	}
 	a.o.Instances.Reconfigure(in.ID, instance.Config(in))
 	a.o.Instances.SetBehaviour(in.ID, instance.BehaviourOf(in.Settings))
 	a.o.Instances.Changed(in.ID)

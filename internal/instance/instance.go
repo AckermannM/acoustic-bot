@@ -441,6 +441,19 @@ func (m *Manager) Reconfigure(id int64, cfg voice.Config) {
 	}
 }
 
+// HideNowPlaying takes what plays out of the Instance's description, after the
+// setting that shows it there was switched off.
+func (m *Manager) HideNowPlaying(id int64) {
+	m.mu.Lock()
+	r := m.runs[id]
+	m.mu.Unlock()
+	if r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.announceLocked(nil, "", "")
+	}
+}
+
 // Move moves the connected Instance to the channel with that ID. Should
 // the connection drop, the Instance comes back to that channel.
 func (m *Manager) Move(ctx context.Context, id int64, channelID, password string) error {
@@ -1245,6 +1258,9 @@ type run struct {
 	// changes of the description, so that only the latest of each is
 	// announced.
 	announced, described uint64
+	// showing is set while the Voice server may show a description the run
+	// has set.
+	showing bool
 	// announcing has a value while something is announced, which keeps
 	// announcements in order.
 	announcing chan struct{}
@@ -1637,7 +1653,8 @@ func (r *run) describeLocked() {
 
 // announceLocked counts a play of count, if not nil, sends chat to the
 // channel and sets the description to desc, as the Instance's settings
-// ask, in the background. The chat message goes out only while no newer
+// ask, in the background; a description set before the setting was switched
+// off is cleared. The chat message goes out only while no newer
 // Track was announced, and the description is set only while no newer one
 // was. r.mu is held.
 func (r *run) announceLocked(count *Track, chat, desc string) {
@@ -1678,12 +1695,34 @@ func (r *run) announceLocked(count *Track, chat, desc string) {
 				log.Warn("couldn't announce a Track in chat", "err", err)
 			}
 		}
-		if in.Settings.NowPlayingInDescription && latestDesc {
-			if err := s.SetDescription(ctx, desc); err != nil {
+		if latestDesc {
+			if err := r.showDescription(ctx, s, desc, in.Settings.NowPlayingInDescription); err != nil {
 				log.Warn("couldn't set the description", "err", err)
 			}
 		}
 	}()
+}
+
+// showDescription sets the description to desc if the setting for it is on,
+// and otherwise clears what the run has set before. One caller at a time.
+func (r *run) showDescription(ctx context.Context, s voice.Session, desc string, on bool) error {
+	r.mu.Lock()
+	showing := r.showing
+	r.showing = showing || on && desc != ""
+	r.mu.Unlock()
+	switch {
+	case !on && !showing:
+		return nil
+	case !on:
+		desc = ""
+	}
+	if err := s.SetDescription(ctx, desc); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.showing = desc != ""
+	r.mu.Unlock()
+	return nil
 }
 
 // countLocked counts a play of t without announcing it, in the
